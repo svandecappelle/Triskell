@@ -11,6 +11,7 @@ import { GitView } from './git';
 import { LanguageClients } from './lsp';
 import { Panel } from './panel';
 import { SearchView } from './search';
+import { SessionKeeper } from './session';
 import { TestsView } from './tests';
 import { BUILTIN } from '../shared/themes';
 import { applyTheme as setTheme, currentTheme, onSystemTheme } from './theme';
@@ -28,6 +29,7 @@ const debug = new DebugView(editors);
 const tests = new TestsView();
 const tools = new ToolsView();
 const panel = new Panel();
+const session = new SessionKeeper(editors);
 
 // ---- disposition ----
 const views = {
@@ -189,7 +191,8 @@ editors.editor.onDidChangeCursorPosition(updateCursor);
 async function openFolder(path?: string | null): Promise<void> {
   const target = path ?? (await attempt(() => api.pickFolder()));
   if (!target) return;
-  if (editors.dirtyCount) {
+  // Le texte non enregistré est gardé avec la session ; on ne demande que si c'est impossible.
+  if (!(await session.save()) && editors.dirtyCount) {
     const choice = await api.confirm(`${editors.dirtyCount} fichier(s) non enregistré(s)`, 'Changer de dossier fermera tous les onglets.', ['Tout enregistrer', 'Annuler']);
     if (choice !== 0) return;
     await editors.saveAll();
@@ -198,6 +201,7 @@ async function openFolder(path?: string | null): Promise<void> {
   await attempt(async () => {
     await debug.stop();
     const opened = await api.openFolder(target);
+    session.pause();
     editors.closeAll();
     panel.closeTerminals();
     tests.reset();
@@ -209,6 +213,7 @@ async function openFolder(path?: string | null): Promise<void> {
     workbench.hidden = false;
     showView('explorer');
     await explorer.reset();
+    await session.restore();
     void git.refresh();
     await lsp.restart();
   });
@@ -342,13 +347,14 @@ addEventListener('keydown', (e) => {
   runCommand(id);
 }, true);
 on('menu', runCommand);
+on('closing', () => void session.save().then((saved) => api.readyToClose(saved)));
 
 // ---- démarrage ----
 showView('explorer');
 void (async () => {
   await loadSettings();
   await renderWelcome();
-  const initial = await api.initialFolder();
+  const initial = (await api.initialFolder()) ?? (await api.lastFolder());
   if (initial) await openFolder(initial);
 })();
 

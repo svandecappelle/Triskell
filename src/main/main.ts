@@ -120,6 +120,7 @@ async function start(): Promise<void> {
   ipcMain.handle('call', async (event, method: string, args: unknown[]) => {
     if (!event.senderFrame?.url.startsWith(`${ORIGIN}/`)) throw new Error('Origine refusée');
     if (method === 'setDirty') return void (dirty = Number(args[0]));
+    if (method === 'readyToClose') return finishClosing(args[0] === true);
     if (method === 'initialFolder') return initialFolder();
     if (!Object.hasOwn(api, method)) throw new Error(`Méthode inconnue : ${method}`);
     return (api as Record<string, (...a: any[]) => unknown>)[method](...args);
@@ -130,18 +131,36 @@ async function start(): Promise<void> {
     if (/^https?:/.test(url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
+  // Avant de fermer, l'interface enregistre la session : le texte non enregistré sera retrouvé.
+  let waiting: NodeJS.Timeout | undefined;
+  let closing = false;
   window.on('close', (e) => {
-    if (!dirty) return;
+    if (closing || window.webContents.isCrashed()) return;
+    e.preventDefault();
+    if (waiting) return;
+    waiting = setTimeout(() => finishClosing(false), 5000);
+    window.webContents.send('closing', null);
+  });
+  function finishClosing(saved: boolean): void {
+    if (!waiting) return;
+    clearTimeout(waiting);
+    waiting = undefined;
+    if (saved || !dirty || confirmLoss()) {
+      closing = true;
+      window.close();
+    }
+  }
+  const confirmLoss = (): boolean => {
     const choice = dialog.showMessageBoxSync(window, {
       type: 'warning',
       message: `${dirty} fichier(s) non enregistré(s)`,
-      detail: 'Quitter maintenant fera perdre ces modifications.',
+      detail: 'La session n’a pas pu être sauvegardée : quitter maintenant fera perdre ces modifications.',
       buttons: ['Annuler', 'Quitter sans enregistrer'],
       defaultId: 0,
       cancelId: 0,
     });
-    if (choice === 0) e.preventDefault();
-  });
+    return choice === 1;
+  };
   window.on('closed', dispose);
   await window.loadURL(`${ORIGIN}/index.html`);
 }

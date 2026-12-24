@@ -39,6 +39,12 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 | Ctrl+`+`, Ctrl+`-`, Ctrl+0, Ctrl+molette | taille du texte de la zone active : éditeur, barre latérale (arbre des fichiers) ou panneau inférieur (terminal). La molette agit sur la zone survolée |
 | Maj+clic dans la marge | point d'arrêt conditionnel |
 
+## Reprise de session
+
+En rouvrant un dossier, vous retrouvez ses onglets, la position du curseur, les points d'arrêt et le texte non enregistré, même après un arrêt brutal.
+Sans dossier indiqué au lancement, le dernier dossier approuvé est rouvert.
+Les sessions sont dans `~/.config/Triskell/sessions`, lisibles par vous seul.
+
 ## Git
 
 - **Valider** : fichier par fichier, bloc par bloc (barre au-dessus d'une comparaison), corriger ou annuler le dernier commit.

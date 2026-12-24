@@ -1,6 +1,7 @@
 import * as monaco from 'monaco-editor';
 import type { Breakpoints } from '../shared/dap';
 import { BUILTIN, COLOR_KEYS, SYNTAX_KEYS } from '../shared/themes';
+import type { Session } from '../shared/types';
 import { api, basename, languageOf, relative, workspace } from './context';
 import { ask, attempt, cleanError, h, icon, iconButton, toast } from './ui';
 
@@ -57,6 +58,8 @@ export class EditorArea {
   onActive: (path: string | null) => void = () => {};
   onBreakpoints: (path: string) => void = () => {};
   onSaved: (path: string) => void = () => {};
+  /** Onglets, curseur, défilement, texte ou points d'arrêt : la session a changé. */
+  onSession: () => void = () => {};
   formatter: (model: monaco.editor.ITextModel) => Promise<void> = async () => {};
 
   private readonly diffEditor: monaco.editor.IStandaloneDiffEditor;
@@ -102,6 +105,8 @@ export class EditorArea {
       else this.toggleBreakpoint(line);
     });
     this.editor.onDidChangeModelContent(() => this.trackBreakpoints());
+    this.editor.onDidChangeCursorPosition(() => this.onSession());
+    this.editor.onDidScrollChange(() => this.onSession());
     monaco.editor.registerEditorOpener({
       openCodeEditor: async (_source, resource, target) => {
         if (resource.scheme !== 'file') return false;
@@ -176,8 +181,11 @@ export class EditorArea {
     return pending;
   }
 
-  private async createTab(path: string): Promise<Tab> {
-    const { text, mtime } = await api.readFile(path);
+  private async createTab(path: string, unsaved?: { text: string; mtime: number }): Promise<Tab> {
+    const { text, mtime } = await api.readFile(path).catch((e) => {
+      if (unsaved) return { text: '', mtime: unsaved.mtime };
+      throw e;
+    });
     const uri = monaco.Uri.file(path);
     let model = monaco.editor.getModel(uri);
     if (!model) model = this.createModel(uri, text);
@@ -191,9 +199,44 @@ export class EditorArea {
       readOnly: !path.startsWith(`${workspace.root}/`) && !path.endsWith('/triskell/settings.json'),
     };
     model.onDidChangeContent(() => this.renderTabs());
+    if (unsaved && unsaved.text !== model.getValue()) {
+      // Annuler (Ctrl+Z) ramène au texte du disque ; la date d'origine fait signaler un conflit s'il a changé entre-temps.
+      model.pushEditOperations([], [{ range: model.getFullModelRange(), text: unsaved.text }], () => null);
+      model.pushStackElement();
+      tab.mtime = unsaved.mtime;
+    }
     this.tabs.push(tab);
     this.renderTabs();
     return tab;
+  }
+
+  session(): Session {
+    return {
+      tabs: this.tabs.filter((t) => t.model).map((t) => ({
+        path: t.path,
+        view: (t === this.active ? this.editor.saveViewState() : t.view) ?? undefined,
+        unsaved: this.isDirty(t) ? { text: t.model!.getValue(), mtime: t.mtime } : undefined,
+      })),
+      active: this.path ?? undefined,
+      breakpoints: [...this.breakpoints].flatMap(([path, list]) => list.map(({ line, condition }) => ({ path, line, condition }))),
+    };
+  }
+
+  /** Rouvre les onglets ; rend les chemins dont le texte n'était pas enregistré. */
+  async restore(session: Session): Promise<string[]> {
+    const recovered: string[] = [];
+    for (const { path, line, condition } of session.breakpoints) this.breakpoints.set(path, [...(this.breakpoints.get(path) ?? []), { line, condition }]);
+    for (const { path, view, unsaved } of session.tabs) {
+      // Un fichier supprimé depuis ne revient que s'il portait du texte à sauver.
+      const tab = await (unsaved ? this.createTab(path, unsaved) : this.load(path)).catch(() => undefined);
+      if (!tab) continue;
+      tab.view = view as Tab['view'];
+      if (unsaved && this.isDirty(tab)) recovered.push(path);
+    }
+    const active = this.tabs.find((t) => t.path === session.active) ?? this.tabs[0];
+    if (active) this.show(active);
+    for (const path of this.breakpoints.keys()) this.onBreakpoints(path);
+    return recovered;
   }
 
   /** Ligne du curseur dans la version modifiée de la comparaison affichée. */
@@ -270,6 +313,7 @@ export class EditorArea {
     );
     this.tabBar.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     void api.setDirty(this.dirtyCount);
+    this.onSession();
   }
 
   async save(tab = this.active): Promise<void> {
@@ -393,6 +437,7 @@ export class EditorArea {
   }
 
   renderBreakpoints(): void {
+    this.onSession();
     const list = (this.path && this.breakpoints.get(this.path)) || [];
     this.bpDecorations.set(
       list.map((b) => ({

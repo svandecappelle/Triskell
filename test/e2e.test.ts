@@ -1,5 +1,5 @@
 /** Parcours dans l'application réelle, sans affichage. Captures dans $TRISKELL_SHOTS ; $TRISKELL_BINARY teste un paquet construit. */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { describe, expect, test, type TestContext } from 'vitest';
@@ -8,18 +8,17 @@ import { DEBUG_PYTHON, FILES, has, project, sh, tempDir, until } from './fixture
 const repo = join(__dirname, '..');
 const packaged = process.env.TRISKELL_BINARY;
 
-async function launch(ctx: TestContext, root: string, options: { trusted?: boolean; theme?: string } = {}) {
-  const home = tempDir('triskell-home-');
+async function launch(ctx: TestContext, root: string, options: { trusted?: boolean; theme?: string; home?: string; folder?: boolean } = {}) {
+  const home = options.home ?? tempDir('triskell-home-');
   mkdirSync(join(home, 'config', 'triskell'), { recursive: true });
   writeFileSync(join(home, 'config', 'triskell', 'settings.json'), JSON.stringify({ theme: options.theme ?? 'dark', tools: { python: DEBUG_PYTHON } }));
-  writeFileSync(join(home, 'state.json'), JSON.stringify({ trusted: options.trusted === false ? [] : [root], recent: [] }));
+  if (!options.home) writeFileSync(join(home, 'state.json'), JSON.stringify({ trusted: options.trusted === false ? [] : [root], recent: [] }));
   const app: ElectronApplication = await _electron.launch({
     executablePath: packaged ?? join(repo, 'node_modules', 'electron', 'dist', 'electron'),
     // --no-sandbox : uniquement ici, sur un projet créé par le test.
-    args: ['--no-sandbox', '--ozone-platform=headless', ...(packaged ? [] : [repo]), root],
+    args: ['--no-sandbox', '--ozone-platform=headless', ...(packaged ? [] : [repo]), ...(options.folder === false ? [] : [root])],
     env: { ...process.env, TRISKELL_USER_DATA: home, XDG_CONFIG_HOME: join(home, 'config'), TRISKELL_NO_SHELL_ENV: '1', SHELL: '/bin/bash' } as Record<string, string>,
   });
-  ctx.onTestFinished(() => app.evaluate(({ app }) => app.exit(0)).catch(() => {}));
   // Répond aux boîtes de dialogue natives par le premier bouton, ou « Édition seule ».
   await app.evaluate(({ dialog }, response) => {
     dialog.showMessageBox = (async () => ({ response, checkboxChecked: false })) as any;
@@ -32,12 +31,15 @@ async function launch(ctx: TestContext, root: string, options: { trusted?: boole
   const shot = async (name: string): Promise<void> => {
     if (process.env.TRISKELL_SHOTS) await page.screenshot({ path: join(process.env.TRISKELL_SHOTS, `${name}.png`) });
   };
-  ctx.onTestFailed(async () => {
-    await shot(`echec-${ctx.task.name.slice(0, 6).replace(/\W/g, '')}`).catch(() => {});
-    if (errors.length) console.log(errors.join('\n'));
+  ctx.onTestFinished(async () => {
+    if (ctx.task.result?.state === 'fail') {
+      await shot(`echec-${ctx.task.name.slice(0, 12).replace(/\W/g, '')}`).catch(() => {});
+      if (errors.length) console.log(errors.join('\n'));
+    }
+    await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
   });
   await page.waitForSelector('.workbench:not([hidden]) .tree .row');
-  return { app, page, errors, shot };
+  return { app, page, errors, shot, home };
 }
 
 const openFile = async (page: Page, name: string) => {
@@ -370,6 +372,108 @@ describe.concurrent('application', () => {
     await until(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor === 'rgb(32, 48, 64)'), 'thème du projet');
     expect(app.windows()).toHaveLength(1);
     expect(errors).toEqual([]);
+  });
+
+  test('session : arrêt brutal, fermeture normale, fichier changé ou supprimé entre-temps', async (ctx) => {
+    const root = project();
+    const first = await launch(ctx, root);
+    let { page } = first;
+    const { home } = first;
+    const tabs = () => page.locator('.tab').allInnerTexts().then((all) => all.map((t) => t.trim()));
+    const dirty = () => page.locator('.tab.dirty').allInnerTexts().then((all) => all.map((t) => t.trim()));
+    const session = () => {
+      const [file] = readdirSync(join(home, 'sessions')).filter((f) => f.endsWith('.json'));
+      return { file: join(home, 'sessions', file), data: JSON.parse(readFileSync(join(home, 'sessions', file), 'utf8')) };
+    };
+    await openFile(page, 'main.pl');
+    await openFile(page, 'app.py');
+    await openFile(page, 'go.mod');
+    await openFile(page, 'main.go');
+    await cursor(page, 7, 3);
+    await page.keyboard.press('F9');
+    await openFile(page, 'app.py');
+    await cursor(page, 5, 1);
+    await page.keyboard.type('# brouillon\n');
+    await until(() => session().data.tabs.some((t: any) => t.unsaved?.text.includes('# brouillon')), 'session écrite pendant la frappe');
+    expect(statSync(session().file).mode & 0o777).toBe(0o600);
+
+    // Arrêt brutal, puis relance sans indiquer de dossier.
+    const dead = new Promise((r) => first.app.process().once('exit', r));
+    first.app.process().kill('SIGKILL');
+    await dead;
+    const second = await launch(ctx, root, { home, folder: false });
+    page = second.page;
+    await page.waitForSelector('.toast:has-text("app.py")');
+    expect(await tabs()).toEqual(['main.pl', 'app.py', 'go.mod', 'main.go']);
+    expect(await dirty()).toEqual(['app.py']);
+    await page.waitForSelector('.tab.active:has-text("app.py")');
+    expect(await value(page)).toContain('# brouillon');
+    expect(readFileSync(join(root, 'app.py'), 'utf8')).toBe(FILES['app.py']);
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.getPosition().lineNumber)).toBe(6);
+    await second.shot('session');
+    // Annuler ramène au contenu du disque.
+    await cursor(page, 6);
+    await page.keyboard.press('Control+z');
+    await until(async () => (await value(page)) === FILES['app.py'] && !(await dirty()).length, 'annulation');
+    await page.keyboard.press('Control+Shift+z');
+    await until(async () => (await dirty()).length === 1, 'rétablissement');
+    await page.click('.tab:has-text("main.go")');
+    expect(await page.evaluate(() => (window as any).__triskell.editors.breakpoints.size)).toBe(1);
+    await page.waitForSelector('.bp');
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.getPosition())).toMatchObject({ lineNumber: 7, column: 3 });
+    await cursor(page, 1);
+    await page.keyboard.type('// à garder\n');
+    await page.click('.tab:has-text("main.pl") .codicon-close');
+    expect(second.errors).toEqual([]);
+
+    // Fermeture normale : aucune question, rien de perdu.
+    const closed = new Promise((r) => second.app.process().once('exit', r));
+    await second.app.evaluate(({ BrowserWindow, dialog }) => {
+      dialog.showMessageBoxSync = () => { throw new Error('question inattendue'); };
+      setTimeout(() => BrowserWindow.getAllWindows()[0].close(), 0);
+    });
+    await closed;
+    writeFileSync(join(root, 'app.py'), 'changé = 1\n');
+    rmSync(join(root, 'go.mod'));
+    rmSync(join(root, 'main.go'));
+    const third = await launch(ctx, root, { home });
+    page = third.page;
+    await page.waitForSelector('.tab');
+    await until(async () => (await tabs()).join() === 'app.py,main.go', 'onglets');
+    expect(await dirty()).toEqual(['app.py', 'main.go']);
+    await page.waitForSelector('.tab.active:has-text("main.go")');
+    expect(await value(page)).toMatch(/^\/\/ à garder/);
+    await page.keyboard.press('Control+s');
+    await until(async () => (await dirty()).join() === 'app.py', 'fichier supprimé recréé');
+    // Le premier bouton (« Garder ma version ») répond à la question sur le conflit.
+    await third.app.evaluate(({ dialog }) => {
+      const show = dialog.showMessageBox as any;
+      dialog.showMessageBox = ((...a: any[]) => ((globalThis as any).question = a[1].message, show(...a))) as any;
+    });
+    await page.click('.tab:has-text("app.py")');
+    await page.keyboard.press('Control+s');
+    await until(async () => !(await dirty()).length, 'conflit réglé');
+    expect(await third.app.evaluate(() => (globalThis as any).question)).toContain('a changé sur le disque');
+    expect(readFileSync(join(root, 'app.py'), 'utf8')).toContain('# brouillon');
+
+    // Changer de dossier garde le brouillon du premier, sans le mêler au second.
+    await cursor(page, 1);
+    await page.keyboard.type('# second brouillon\n');
+    const other = tempDir('triskell-autre-');
+    writeFileSync(join(other, 'b.txt'), 'b\n');
+    const go = async (folder: string) => {
+      await third.app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [path] })) as any; }, folder);
+      await page.keyboard.press('Control+o');
+    };
+    await go(other);
+    await page.waitForSelector('.tree .row:has-text("b.txt")');
+    expect(await tabs()).toEqual([]);
+    await openFile(page, 'b.txt');
+    await page.waitForTimeout(1000);
+    await go(root);
+    await until(async () => (await tabs()).join() === 'app.py,main.go', 'retour au premier dossier');
+    expect(await value(page)).toContain('# second brouillon');
+    expect(third.errors).toEqual([]);
   });
 
   test('Git : blocs, historique, branches, conflit, remises et envoi', async (ctx) => {

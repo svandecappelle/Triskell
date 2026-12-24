@@ -134,6 +134,18 @@ export interface LspServer {
   settings: Record<string, any>;
 }
 
+/** Onglets d'un dossier, retrouvés à sa réouverture. */
+export interface Session {
+  tabs: {
+    path: string;
+    /** Position du curseur et défilement, au format de Monaco. */
+    view?: unknown;
+    /** Texte non enregistré, et date du fichier dont il part. */
+    unsaved?: { text: string; mtime: number };
+  }[];
+  active?: string;
+  breakpoints: { path: string; line: number; condition?: string }[];
+}
 export interface MainEvents {
   'fs-changed': string[];
   'proc-message': { id: number; msg: any };
@@ -144,4 +156,6 @@ export interface MainEvents {
   'test-event': TestEvent;
   'install-log': string;
   menu: string;
+  /** La fenêtre va se fermer : enregistrer la session puis appeler readyToClose. */
+  closing: null;
 }

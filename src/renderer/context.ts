@@ -10,7 +10,7 @@ interface Bridge {
 }
 const bridge = (window as unknown as { triskell: Bridge }).triskell;
 
-export const api = new Proxy({} as Remote<Api> & { setDirty(n: number): Promise<void>; initialFolder(): Promise<string | null> }, {
+export const api = new Proxy({} as Remote<Api> & { setDirty(n: number): Promise<void>; readyToClose(saved: boolean): Promise<void>; initialFolder(): Promise<string | null> }, {
   get: (_t, method: string) => (...args: unknown[]) => bridge.call(method, args),
 });
 export function on<K extends keyof MainEvents>(event: K, callback: (payload: MainEvents[K]) => void): void {

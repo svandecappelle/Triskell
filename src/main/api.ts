@@ -2,13 +2,14 @@ import { dialog, shell, type BrowserWindow } from 'electron';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import * as pty from 'node-pty';
-import type { GitStash, LaunchConfig, LspServer, MainEvents, TestItem } from '../shared/types';
+import type { GitStash, LaunchConfig, LspServer, MainEvents, Session, TestItem } from '../shared/types';
 import { debugPlan, type DebugRequest, expand, perlIncludes, preflight } from './debug';
 import * as files from './files';
 import * as git from './git';
 import type { CustomTheme } from '../shared/themes';
 import { Processes } from './processes';
 import { resourcesDir, serverSpecs } from './servers';
+import { Sessions } from './session';
 import { ensureSettingsFile, loadSettings, saveUserSetting, userSettingsPath, workspaceSettingsPath } from './settings';
 import { TestRunner } from './testing';
 import { installTool, resolveTool, toolStatus } from './tools';
@@ -38,6 +39,7 @@ export function createApi(window: BrowserWindow, userData: string) {
   let nextTerm = 0;
   const terms = new Map<number, pty.IPty>();
   const processes = new Processes(emit);
+  const sessions = new Sessions(join(userData, 'sessions'));
 
   const settings = () => loadSettings(root, trusted);
   const workspace = () => {
@@ -97,6 +99,13 @@ export function createApi(window: BrowserWindow, userData: string) {
       runner = new TestRunner(real, settings, resourcesDir(), (e) => emit('test-event', e));
       window.setTitle(`${basename(real)} — Triskell`);
       return { root: real, name: basename(real), trusted };
+    },
+    /** Dossier à rouvrir au lancement ; un dossier non approuvé reposerait sa question. */
+    lastFolder: (): string | null => state.recent.slice(0, 1).find((p) => existsSync(p) && state.trusted.includes(p)) ?? null,
+    sessionLoad: () => sessions.load(workspace()),
+    sessionSave(folder: string, session: Session): Promise<void> {
+      if (folder !== root) throw new Error('La session ne correspond pas au dossier ouvert');
+      return sessions.save(folder, session);
     },
     recent: () => state.recent.filter((p) => existsSync(p)),
     settings,
