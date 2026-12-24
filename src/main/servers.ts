@@ -19,6 +19,9 @@ export function serverSpecs(root: string, settings: Settings): { server: LspServ
   const gopls = resolveTool('gopls', settings, root);
   if (gopls) {
     out.push({ server: { id: 'gopls', language: 'go', settings: { gopls: settings.lsp.gopls } }, spec: { command: gopls, args: ['serve'], cwd: root } });
+  } else {
+    const go = resolveTool('go', settings, root);
+    if (go) out.push({ server: { id: 'triskell-go', language: 'go', settings: {} }, spec: { ...nodeProcess(join(__dirname, 'go-lsp.js'), [go]), cwd: root } });
   }
   out.push({
     server: {

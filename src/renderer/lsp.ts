@@ -120,7 +120,7 @@ export class LanguageClients {
     }
     this.clients = [];
     this.crashes.clear();
-    for (const m of monaco.editor.getModels()) for (const id of ['gopls', 'basedpyright', 'ruff', 'perlnavigator']) monaco.editor.setModelMarkers(m, id, []);
+    for (const m of monaco.editor.getModels()) for (const id of ['gopls', 'triskell-go', 'basedpyright', 'ruff', 'perlnavigator']) monaco.editor.setModelMarkers(m, id, []);
     this.publishState();
     if (!workspace.trusted) return;
     const servers = await api.lspServers();

@@ -1,0 +1,101 @@
+/** Erreurs Go obtenues du seul outil `go` : syntaxe, références introuvables, types, imports. */
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, relative, resolve } from 'node:path';
+import type { Diagnostic } from 'vscode-languageserver-protocol';
+import { exec } from '../main/exec';
+
+export interface GoError {
+  file: string;
+  line: number;
+  column: number;
+  message: string;
+}
+
+/** « fichier:ligne:colonne: message », suivi de lignes indentées. Les autres lignes sont ignorées. */
+export function parseErrors(text: string, dir: string): GoError[] {
+  const out: GoError[] = [];
+  for (const line of text.split('\n')) {
+    const m = /^(.+?\.go):(\d+)(?::(\d+))?: (.+)$/.exec(line);
+    if (m) out.push({ file: resolve(dir, m[1]), line: Number(m[2]), column: Number(m[3] ?? 1), message: m[4] });
+    else if (out.length && /^\s+\S/.test(line)) out[out.length - 1].message += `\n${line.trim()}`;
+  }
+  return out;
+}
+
+/** Go compte les colonnes en octets, LSP en unités UTF-16. */
+export function toDiagnostic(e: GoError, text: string): Diagnostic {
+  const lines = text.split('\n');
+  const line = Math.min(Math.max(e.line, 1), lines.length) - 1;
+  const source = lines[line].replace(/\r$/, '');
+  const start = Buffer.from(source).subarray(0, Math.max(e.column, 1) - 1).toString().length;
+  const rest = source.slice(start);
+  // « undefined: fmt.Printn » pointe sur Printn ou sur fmt : on souligne l'expression entière.
+  const word = /^"[^"]*"|^[\p{L}\p{N}_]+(?:\.[\p{L}\p{N}_]+)*/u.exec(rest)?.[0].length ?? 1;
+  return { range: { start: { line, character: start }, end: { line, character: start + word } }, message: e.message, severity: 1, source: 'go' };
+}
+
+const inModule = (dir: string): boolean => existsSync(join(dir, 'go.mod')) || (dirname(dir) !== dir && inModule(dirname(dir)));
+
+/** Objets JSON mis bout à bout par `go list -json`. */
+function parseStream(text: string): any[] {
+  const body = text.trim();
+  // Les objets imbriqués sont indentés : « }\n{ » ne sépare que ceux du premier niveau.
+  return body ? JSON.parse(`[${body.replaceAll('}\n{', '},{')}]`) : [];
+}
+
+/**
+ * Vérifie le paquet d'un dossier, tests compris, avec le texte non enregistré des fichiers ouverts.
+ * Rend les diagnostics de chaque fichier ouvert de ce dossier.
+ */
+export async function checkPackage(go: string, dir: string, open: Map<string, string>, signal?: AbortSignal): Promise<Map<string, Diagnostic[]>> {
+  const mine = [...open].filter(([f]) => dirname(f) === dir);
+  const temp = mkdtempSync(join(tmpdir(), 'triskell-go-'));
+  try {
+    const Replace: Record<string, string> = {};
+    [...open].forEach(([file, text], i) => writeFileSync((Replace[file] = join(temp, `${i}.go`)), text));
+    const overlay = join(temp, 'overlay.json');
+    writeFileSync(overlay, JSON.stringify({ Replace }));
+    // GOPROXY=off : une vérification ne télécharge rien et ne reste pas bloquée sur un proxy muet.
+    const options = { cwd: dir, env: { PWD: dir, GOPROXY: 'off' }, signal };
+    // Hors module, chaque fichier est un programme indépendant.
+    const targets = inModule(dir) || process.env.GO111MODULE === 'off' ? ['.'] : mine.map(([f]) => basename(f));
+    const list = Promise.all(targets.map((t) =>
+      exec(go, ['list', '-e', '-test', '-export', '-gcflags=-e', '-overlay', overlay, '-json=Error,DepsErrors', t], options)));
+    // Un import introuvable empêche la compilation : gofmt garde la main sur la syntaxe.
+    const gofmt = join(dirname(go), 'gofmt');
+    const syntax = Promise.all(mine.map(async ([file, input]) => {
+      const r = await exec(existsSync(gofmt) ? gofmt : 'gofmt', ['-e'], { ...options, input });
+      return parseErrors(r.stderr.replaceAll('<standard input>', file), dir);
+    }));
+    // Le compilateur cite les copies temporaires, en chemin absolu ou relatif.
+    const original = (text: string) => Object.entries(Replace).reduce(
+      (t, [file, copy]) => t.replaceAll(copy, file).replaceAll(relative(dir, copy), relative(dir, file)), text);
+    const errors: GoError[] = [];
+    const general = new Set<string>();
+    for (const r of await list) {
+      if (r.code !== 0 && !r.stdout.trim()) general.add(original(r.stderr).trim());
+      for (const p of parseStream(r.stdout)) {
+        for (const e of [p.Error, ...(p.DepsErrors ?? [])]) {
+          if (!e) continue;
+          const found = parseErrors(original(e.Pos ? `${e.Pos}: ${e.Err}` : e.Err), dir);
+          if (found.length) errors.push(...found);
+          else general.add(original(e.Err).trim());
+        }
+      }
+    }
+    for (const list of await syntax) {
+      for (const e of list) if (!errors.some((x) => x.file === e.file && /^syntax error/.test(x.message))) errors.push({ ...e, message: `syntax error: ${e.message}` });
+    }
+    const elsewhere = errors.find((e) => dirname(e.file) !== dir);
+    if (elsewhere) general.add(`Vérification incomplète, erreur dans ${elsewhere.file}:${elsewhere.line} : ${elsewhere.message}`);
+    return new Map(mine.map(([file, text]) => {
+      const own = new Map(errors.filter((e) => e.file === file).map((e) => [`${e.line}:${e.column}:${e.message}`, toDiagnostic(e, text)]));
+      const packageLine = Math.max(text.split('\n').findIndex((l) => l.startsWith('package ')), 0) + 1;
+      const rest = [...general].filter(Boolean).map((message) => ({ ...toDiagnostic({ file, line: packageLine, column: 1, message }, text), severity: 2 as const }));
+      return [file, [...own.values(), ...rest]];
+    }));
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}

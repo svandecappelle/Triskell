@@ -21,7 +21,7 @@ export class ToolsView {
     this.list.replaceChildren(
       ...(missing.length > 1 ? [h('div', { class: 'form' }, h('button', { class: 'primary', disabled: !!this.busy, onclick: () => void this.install(missing) }, `Installer les ${missing.length} outils manquants`))] : []),
       ...[...Map.groupBy(tools, (t) => t.language)].flatMap(([language, list]) => [h('div', { class: 'group' }, LANGUAGES[language]), ...list.map((t) => this.row(t))]),
-      h('p', { class: 'hint' }, 'L’analyse Python et Perl est intégrée. Les autres outils sont installés dans un dossier propre à Triskell, sans modifier votre système.'),
+      h('p', { class: 'hint' }, 'La vérification des erreurs est intégrée pour les trois langages ; gopls ajoute la complétion et la navigation en Go. Les autres outils sont installés dans un dossier propre à Triskell, sans modifier votre système.'),
     );
   }
 

@@ -11,6 +11,7 @@ await Promise.all([
   build({ ...node, entryPoints: ['src/main/main.ts'], outfile: 'dist/main.js', external: ['electron', 'node-pty'] }),
   build({ ...node, entryPoints: ['src/preload/preload.ts'], outfile: 'dist/preload.js', external: ['electron'] }),
   build({ ...node, entryPoints: ['src/perl-dap/main.ts'], outfile: 'dist/perl-dap.js', loader: { '.pl': 'text' } }),
+  build({ ...node, entryPoints: ['src/go-lsp/main.ts'], outfile: 'dist/go-lsp.js' }),
   build({ ...web, entryPoints: { app: 'src/renderer/app.ts' }, format: 'esm', outdir: 'dist/renderer' }),
   build({ ...web, entryPoints: { 'editor.worker': 'node_modules/monaco-editor/esm/vs/editor/editor.worker.js' }, format: 'iife', outdir: 'dist/renderer' }),
   cp('src/renderer/index.html', 'dist/renderer/index.html'),

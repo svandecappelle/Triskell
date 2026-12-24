@@ -91,6 +91,32 @@ describe.concurrent('application', () => {
     expect(errors).toEqual([]);
   });
 
+  test('erreurs signalées pendant la frappe : Go, Python et Perl', async (ctx) => {
+    const root = project();
+    const { page, errors, shot } = await launch(ctx, root);
+    const go = has('gopls') ? 'gopls' : 'triskell-go';
+    for (const [file, server, code, expected] of [
+      ['app.py', 'basedpyright', 'import absent\nprint(inconnu)\n', ['absent', 'inconnu']],
+      ['main.pl', 'perlnavigator', 'use strict;\nuse lib "lib";\nuse Calc;\nCalc::nope();\npas_la();\n', ['Calc::nope', 'pas_la']],
+      ['main.go', go, 'package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Printn(1)\n\tpasLa()\n}\n', ['Printn', 'pasLa']],
+    ] as const) {
+      await openFile(page, file);
+      await ready(page, server);
+      await page.evaluate((t) => (window as any).__triskell.editors.editor.getModel().setValue(t), code);
+      let seen: string[] = [];
+      await until(async () => (seen = await markers(page, file)) && expected.every((e) => seen.some((m) => m.includes(e))), `${file} : ${expected.join(', ')}`).catch((e) => {
+        throw new Error(`${e.message}\nReçu : ${seen.join(' | ')}`);
+      });
+    }
+    await page.click('.status button[title="Problèmes"]');
+    await page.waitForSelector('.row:has-text("undefined: pasLa")');
+    await shot('erreurs');
+    // La correction efface les erreurs, sans enregistrer.
+    await page.evaluate((t) => (window as any).__triskell.editors.editor.getModel().setValue(t), FILES['main.go']);
+    await until(async () => (await markers(page, 'main.go')).length === 0, 'erreurs effacées');
+    expect(errors).toEqual([]);
+  });
+
   test('Perl : complétion, définition, erreur de syntaxe, exécution et débogage', async (ctx) => {
     const root = project();
     const { page, errors, shot } = await launch(ctx, root);
