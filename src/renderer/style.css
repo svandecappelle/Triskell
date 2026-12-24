@@ -42,7 +42,7 @@ textarea { resize: vertical; }
 .activity button.active { color: var(--accent); box-shadow: inset 2px 0 var(--accent); }
 .activity .codicon { font-size: 22px; }
 .sidebar { width: 280px; background: var(--side); display: flex; flex-shrink: 0; }
-.view { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.view { zoom: var(--zoom-sidebar, 1); flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .view > header { display: flex; align-items: center; gap: 2px; padding: 6px 8px 6px 12px; height: 36px; }
 .view h2 { font-size: 13px; font-weight: 600; margin: 0; flex: 1; }
 .handle { background: var(--line); flex-shrink: 0; position: relative; }
@@ -103,6 +103,7 @@ textarea { resize: vertical; }
 .panel-tabs > button:not(.icon-button), .term-list button { background: none; border: 0; border-radius: 0; height: 32px; color: var(--muted); }
 .panel-tabs button.active { color: var(--text); box-shadow: inset 0 -2px var(--accent); }
 .panel-body { flex: 1; min-height: 0; }
+.panel-body:not(.terminals) { zoom: var(--zoom-panel, 1); }
 .output, .console-text { margin: 0; padding: 6px 12px; overflow: auto; font: 12px/1.5 'JetBrains Mono', 'DejaVu Sans Mono', monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .console { display: flex; flex-direction: column; } .console-text { flex: 1; } .console input { border-width: 1px 0 0; border-radius: 0; font-family: monospace; }
 .c-stderr { color: var(--error); } .c-console, .c-input { color: var(--muted); } .c-result { color: var(--accent); }
@@ -111,6 +112,7 @@ textarea { resize: vertical; }
 .status { height: 24px; display: flex; align-items: center; gap: 14px; padding: 0 10px; background: var(--side); border-top: 1px solid var(--line); font-size: 12px; }
 .status button { background: none; border: 0; padding: 0 4px; height: 100%; display: flex; align-items: center; gap: 4px; }
 .status button:empty { display: none; } .status button:hover { background: var(--hover); }
+.zooms { display: flex; height: 100%; }
 .status .codicon { font-size: 14px; } .server { display: flex; align-items: center; gap: 3px; margin-left: 8px; }
 .debugging .status { background: var(--warning); color: #221a08; }
 

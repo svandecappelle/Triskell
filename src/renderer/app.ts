@@ -14,6 +14,7 @@ import { TestsView } from './tests';
 import { BUILTIN } from '../shared/themes';
 import { applyTheme as setTheme, currentTheme, onSystemTheme } from './theme';
 import { ToolsView } from './tools';
+import { Zoom } from './zoom';
 import { ask, attempt, h, icon, pick, toast } from './ui';
 
 const editors = new EditorArea();
@@ -45,7 +46,7 @@ const status = {
   problems: h('button', { title: 'Problèmes', onclick: () => panel.show('problems') }),
   debug: h('span', {}),
   spacer: h('span', { class: 'spacer' }),
-  zoom: h('button', { title: 'Rétablir la taille de police (Ctrl+0)', onclick: () => editors.zoom(0) }),
+  zoom: h('span', { class: 'zooms' }),
   cursor: h('span', {}),
   language: h('span', {}),
   servers: h('button', { title: 'Journal des serveurs de langage', onclick: () => (panel.setOutput(lsp.log || 'Journal vide.'), panel.show('output')) }),
@@ -82,6 +83,18 @@ function resizable(handle: HTMLElement, apply: (e: PointerEvent) => void): void 
 resizable(sideHandle, (e) => (sidebar.style.width = `${Math.max(180, Math.min(innerWidth * 0.6, e.clientX - activity.offsetWidth))}px`));
 resizable(panelHandle, (e) => (panel.element.style.height = `${Math.max(80, Math.min(innerHeight * 0.8, innerHeight - 24 - e.clientY))}px`));
 
+// ---- taille du texte par zone ----
+const UI_SIZE = 13;
+const scale = (name: string) => (size: number) => document.documentElement.style.setProperty(name, String(size / UI_SIZE));
+const zoom = new Zoom([
+  { label: 'Éditeur', key: 'zoom', element: editors.element, min: 6, max: 60, normal: () => workspace.settings.fontSize, apply: (size) => editors.setFontSize(size) },
+  { label: 'Barre latérale', key: 'zoom-sidebar', element: sidebar, min: 8, max: 32, normal: () => UI_SIZE, apply: scale('--zoom-sidebar') },
+  { label: 'Panneau inférieur', key: 'zoom-panel', element: panel.element, min: 8, max: 32, normal: () => UI_SIZE, apply: (size) => (scale('--zoom-panel')(size), panel.setFontSize(size)) },
+]);
+const ZOOM_ICONS: Record<string, string> = { zoom: 'zoom-in', 'zoom-sidebar': 'layout-sidebar-left', 'zoom-panel': 'layout-panel' };
+zoom.onChange = (zoomed) => status.zoom.replaceChildren(...zoomed.map(({ area, size }) =>
+  h('button', { title: `${area.label} : rétablir la taille normale`, onclick: () => zoom.change(0, area) }, icon(ZOOM_ICONS[area.key]), `${size} px`)));
+
 // ---- thème et réglages ----
 function applyTheme(id?: string): void {
   setTheme(id);
@@ -96,6 +109,7 @@ async function loadSettings(): Promise<void> {
   workspace.settings = settings;
   applyTheme();
   editors.applySettings();
+  zoom.refresh();
   debug.applySettings();
 }
 
@@ -112,7 +126,6 @@ editors.onSaved = (path) => {
   void git.refresh();
   if (path.endsWith('/settings.json') && /\.?triskell\/settings\.json$/.test(path)) void loadSettings().then(() => attempt(() => lsp.restart()));
 };
-editors.onZoom = (size, zoomed) => status.zoom.replaceChildren(...(zoomed ? [icon('zoom-in'), `${size} px`] : []));
 editors.formatter = async (model) => {
   if (model === editors.editor.getModel()) await editors.editor.getAction('editor.action.formatDocument')?.run();
 };
@@ -222,9 +235,9 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   } },
   'view.git': { label: 'Afficher Git', run: () => showView('git') },
   'view.panel': { label: 'Panneau inférieur', keys: 'ctrl+j', run: () => panel.toggle() },
-  'editor.zoomIn': { label: 'Agrandir la police de l’éditeur', keys: 'ctrl+=', run: () => editors.zoom(1) },
-  'editor.zoomOut': { label: 'Réduire la police de l’éditeur', keys: 'ctrl+-', run: () => editors.zoom(-1) },
-  'editor.zoomReset': { label: 'Rétablir la taille de police', keys: 'ctrl+0', run: () => editors.zoom(0) },
+  'zoom.in': { label: 'Agrandir le texte de la zone active', keys: 'ctrl+=', run: () => zoom.change(1) },
+  'zoom.out': { label: 'Réduire le texte de la zone active', keys: 'ctrl+-', run: () => zoom.change(-1) },
+  'zoom.reset': { label: 'Rétablir la taille du texte de la zone active', keys: 'ctrl+0', run: () => zoom.change(0) },
   'editor.format': { label: 'Mettre en forme', keys: 'ctrl+shift+i', run: () => editors.action('editor.action.formatDocument') },
   'editor.rename': { label: 'Renommer le symbole', run: () => editors.action('editor.action.rename') },
   'editor.definition': { label: 'Aller à la définition', run: () => editors.action('editor.action.revealDefinition') },
@@ -246,7 +259,7 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'tools.show': { label: 'Outils de langage', run: () => showView('tools') },
 };
 // « + » demande Maj sur la rangée du haut, pas sur le pavé numérique ; en AZERTY, « 0 » se tape avec Maj.
-const ALIASES = { 'ctrl++': 'editor.zoomIn', 'ctrl+shift++': 'editor.zoomIn', 'ctrl+à': 'editor.zoomReset', 'ctrl+shift+0': 'editor.zoomReset' };
+const ALIASES = { 'ctrl++': 'zoom.in', 'ctrl+shift++': 'zoom.in', 'ctrl+à': 'zoom.reset', 'ctrl+shift+0': 'zoom.reset' };
 const NEEDS_NO_FOLDER = new Set(['folder.open', 'view.panel', 'theme.pick']);
 
 function runCommand(id: string): void {

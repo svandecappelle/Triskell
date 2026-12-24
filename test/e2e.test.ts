@@ -233,7 +233,7 @@ describe.concurrent('application', () => {
     await page.waitForSelector('.workbench:not([hidden]) .tree .row');
     expect(await size()).toBe(15);
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.zoomLevel)).toBe(0);
-    await page.evaluate(() => { for (let i = 0; i < 80; i++) (window as any).__triskell.runCommand('editor.zoomOut'); });
+    await page.evaluate(() => { for (let i = 0; i < 80; i++) (window as any).__triskell.runCommand('zoom.out'); });
     await until(async () => (await size()) === 6, 'borne basse');
     await openFile(page, 'main.go');
     await page.keyboard.press('Control+=');
@@ -241,6 +241,61 @@ describe.concurrent('application', () => {
     await page.keyboard.press('Control+0');
     expect(await size()).toBe(14);
     expect(await value(page)).toBe(FILES['main.go']);
+    expect(errors).toEqual([]);
+  });
+
+  test('zoom séparé de l’arbre des fichiers, du terminal et de l’éditeur', async (ctx) => {
+    const { page, errors, shot } = await launch(ctx, project());
+    await openFile(page, 'main.go');
+    const sizes = () => page.evaluate(() => {
+      const { editors, monaco } = (window as any).__triskell;
+      const row = document.querySelector('.tree .row')!.getBoundingClientRect().height;
+      const line = document.querySelector('.xterm-rows > div')?.getBoundingClientRect().height ?? 0;
+      return { editor: editors.editor.getOption(monaco.editor.EditorOption.fontSize) as number, row, line };
+    });
+    await page.keyboard.press('Control+Shift+T');
+    await page.waitForSelector('.xterm-rows > div');
+    await page.click('.xterm-screen');
+    await page.keyboard.type('stty size');
+    await page.keyboard.press('Enter');
+    const text = () => page.locator('.xterm-rows').innerText();
+    const grids = async () => [...(await text()).matchAll(/^(\d+) (\d+)\s*$/gm)].map((m) => Number(m[2]));
+    await until(async () => (await grids()).length === 1, 'taille du terminal');
+    const before = await sizes();
+    const [columns] = await grids();
+
+    // Terminal au clavier : lui seul grandit, et le shell connaît sa nouvelle largeur.
+    for (let i = 0; i < 4; i++) await page.keyboard.press('Control+=');
+    await until(async () => (await sizes()).line > before.line, 'terminal agrandi');
+    expect(await sizes()).toMatchObject({ editor: before.editor, row: before.row });
+    await page.waitForTimeout(200);
+    await page.keyboard.type('clear; stty size');
+    await page.keyboard.press('Enter');
+    await until(async () => (await grids()).some((c) => c < columns), 'largeur transmise au shell');
+
+    // Arbre : molette, puis clavier après un clic.
+    await page.hover('.tree .row');
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -120);
+    await page.keyboard.up('Control');
+    await until(async () => (await sizes()).row > before.row, 'arbre agrandi');
+    const once = (await sizes()).row;
+    await page.click('.tree .row:has-text("lib")');
+    await page.keyboard.press('Control+=');
+    await until(async () => (await sizes()).row > once, 'arbre agrandi au clavier');
+    expect((await sizes()).editor).toBe(before.editor);
+    await page.click('.tree .row:has-text("Calc.pm")');
+    await page.waitForSelector('.tab.active:has-text("Calc.pm")');
+    await shot('zoom-zones');
+    expect(await page.locator('.zooms button').allInnerTexts()).toEqual(['15 px', '17 px']);
+
+    // Mémorisation, puis retour à la normale zone par zone.
+    await page.reload();
+    await page.waitForSelector('.workbench:not([hidden]) .tree .row');
+    expect((await sizes()).row).toBeGreaterThan(once);
+    await page.locator('.zooms button').first().click();
+    await until(async () => (await sizes()).row === before.row, 'arbre rétabli');
+    expect(await page.locator('.zooms button').allInnerTexts()).toEqual(['17 px']);
     expect(errors).toEqual([]);
   });
 

@@ -50,9 +50,6 @@ export interface Position {
   column?: number;
 }
 
-const MIN_FONT = 6;
-const MAX_FONT = 60;
-
 export class EditorArea {
   readonly element: HTMLElement;
   readonly editor: monaco.editor.IStandaloneCodeEditor;
@@ -88,8 +85,6 @@ export class EditorArea {
     };
     this.editor = monaco.editor.create(this.codeHost, { ...options, model: null });
     this.diffEditor = monaco.editor.createDiffEditor(this.diffHost, { ...options, readOnly: true, originalEditable: false });
-    this.wheelZoom(this.codeHost);
-    this.wheelZoom(this.diffHost);
     this.bpDecorations = this.editor.createDecorationsCollection();
     this.currentLine = this.editor.createDecorationsCollection();
     this.element = h('main', { class: 'editor-area' }, this.tabBar, this.codeHost, this.diffHost, this.empty);
@@ -126,43 +121,14 @@ export class EditorArea {
     return this.tabs.filter((t) => this.isDirty(t)).length;
   }
 
-  /** Écart de zoom par rapport au réglage `fontSize`, propre au poste : settings.json n'est pas modifié. */
-  private zoomLevel = Number(localStorage.getItem('zoom')) || 0;
-  onZoom: (fontSize: number, zoomed: boolean) => void = () => {};
-
-  private get fontSize(): number {
-    return Math.max(MIN_FONT, Math.min(MAX_FONT, workspace.settings.fontSize + this.zoomLevel));
-  }
-
-  /** Agrandit ou réduit la police d'un nombre de pixels ; 0 rétablit la taille des réglages. */
-  zoom(step: number): void {
-    // Part de la taille affichée : les pas au-delà des bornes ne s'accumulent pas.
-    this.zoomLevel = step ? Math.max(MIN_FONT, Math.min(MAX_FONT, this.fontSize + step)) - workspace.settings.fontSize : 0;
-    localStorage.setItem('zoom', String(this.zoomLevel));
-    this.applySettings();
-  }
-
-  private wheelZoom(host: HTMLElement): void {
-    let travel = 0;
-    host.addEventListener('wheel', (e) => {
-      if (!e.ctrlKey) return;
-      e.preventDefault();
-      e.stopPropagation();
-      // Un cran de molette vaut un pas ; un pavé tactile envoie beaucoup de petits mouvements.
-      travel = Math.sign(travel) === -Math.sign(e.deltaY) ? e.deltaY : travel + e.deltaY;
-      if (Math.abs(travel) < 50) return;
-      this.zoom(travel < 0 ? 1 : -1);
-      travel = 0;
-    }, { capture: true, passive: false });
+  setFontSize(fontSize: number): void {
+    const options = { fontSize, fontFamily: "'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace" };
+    this.editor.updateOptions(options);
+    this.diffEditor.updateOptions(options);
   }
 
   applySettings(): void {
     const { tabSize } = workspace.settings;
-    const fontSize = this.fontSize;
-    const options = { fontSize, fontFamily: "'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace" };
-    this.editor.updateOptions(options);
-    this.diffEditor.updateOptions(options);
-    this.onZoom(fontSize, fontSize !== workspace.settings.fontSize);
     for (const t of this.tabs) t.model?.updateOptions({ tabSize });
   }
 

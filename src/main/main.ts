@@ -79,11 +79,11 @@ function menu(window: BrowserWindow): Menu {
         item('Choisir un thème…', 'theme.pick'),
         item('Personnaliser le thème…', 'theme.create'),
         sep,
-        item('Agrandir la police de l’éditeur', 'editor.zoomIn', 'Ctrl+='),
-        item('Réduire la police de l’éditeur', 'editor.zoomOut', 'Ctrl+-'),
-        item('Rétablir la taille de police', 'editor.zoomReset', 'Ctrl+0'),
+        item('Agrandir le texte (zone active)', 'zoom.in', 'Ctrl+='),
+        item('Réduire le texte (zone active)', 'zoom.out', 'Ctrl+-'),
+        item('Rétablir la taille du texte', 'zoom.reset', 'Ctrl+0'),
         sep,
-        // Sans raccourci : ceux du zoom servent à l'éditeur.
+        // Sans raccourci : ceux du zoom servent à la zone active.
         { label: 'Agrandir l’interface', click: () => (window.webContents.zoomLevel += 0.5) },
         { label: 'Réduire l’interface', click: () => (window.webContents.zoomLevel -= 0.5) },
         { label: 'Interface à la taille normale', click: () => (window.webContents.zoomLevel = 0) },

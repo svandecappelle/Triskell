@@ -30,6 +30,7 @@ export class Panel {
   private current?: Term;
   private history: string[] = [];
   private counts = '';
+  private fontSize = 13;
 
   constructor() {
     let at = 0;
@@ -99,7 +100,7 @@ export class Panel {
   // ---- terminal ----
   async newTerminal(): Promise<Term> {
     const id = await api.termCreate(80, 24);
-    const xterm = new Terminal({ fontFamily: "'JetBrains Mono', 'DejaVu Sans Mono', monospace", fontSize: 13, scrollback: 10_000, theme: termTheme() });
+    const xterm = new Terminal({ fontFamily: "'JetBrains Mono', 'DejaVu Sans Mono', monospace", fontSize: this.fontSize, scrollback: 10_000, theme: termTheme() });
     const fit = new FitAddon();
     xterm.loadAddon(fit);
     const host = h('div', { class: 'term' });
@@ -154,6 +155,13 @@ export class Panel {
 
   private fit(): void {
     if (this.current && this.terminals.clientHeight > 20) this.current.fit.fit();
+  }
+
+  setFontSize(size: number): void {
+    this.fontSize = size;
+    // Le terminal se redimensionne en lignes et colonnes ; le reste du panneau suit par la feuille de style.
+    for (const t of this.terms) t.xterm.options.fontSize = size;
+    this.fit();
   }
 
   applyTheme(): void {
