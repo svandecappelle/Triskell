@@ -19,7 +19,8 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 | | Go | Python | Perl |
 |---|---|---|---|
 | Erreurs de syntaxe, références introuvables | intégré (`go list`), ou gopls* | basedpyright (intégré), ruff* | PerlNavigator (intégré), `perl -c` |
-| Complétion, définition, références | gopls* | basedpyright (intégré) | PerlNavigator (intégré) |
+| Complétion | intégrée (`go/types`), ou gopls* | basedpyright (intégré) | PerlNavigator (intégré) |
+| Définition, références | gopls* | basedpyright (intégré) | PerlNavigator (intégré) |
 | Mise en forme | gopls* | ruff* | perltidy (paquet système) |
 | Débogage | Delve* | debugpy* | intégré, au-dessus de `perl -d` |
 | Tests | `go test` | pytest (dans le projet) | `prove` |

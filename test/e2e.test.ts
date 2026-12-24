@@ -117,6 +117,45 @@ describe.concurrent('application', () => {
     expect(errors).toEqual([]);
   });
 
+  test('champs et méthodes proposés en tapant : Go, Python et Perl', async (ctx) => {
+    const root = project();
+    const { page, errors, shot } = await launch(ctx, root);
+    for (const [file, server, code, typed, expected] of [
+      ['main.go', has('gopls') ? 'gopls' : 'triskell-go', 'package main\n\ntype Personne struct {\n\tNom string\n\tAge int\n}\n\nfunc (p Personne) Saluer() {}\n\nfunc main() {\n\tp := Personne{}\n\t\n}\n', 'p.', ['Nom', 'Age', 'Saluer']],
+      ['app.py', 'basedpyright', 'class Personne:\n    def __init__(self):\n        self.nom = "a"\n    def saluer(self): ...\n\n\np = Personne()\n\n', 'p.', ['nom', 'saluer']],
+      ['main.pl', 'perlnavigator', 'package Personne;\nsub new { return bless {}, shift }\nsub saluer { 1 }\npackage main;\nmy $p = Personne->new;\n\n', '$p->', ['saluer']],
+    ] as const) {
+      await openFile(page, file);
+      await ready(page, server);
+      await page.evaluate((t) => (window as any).__triskell.editors.editor.getModel().setValue(t), code);
+      const lines = code.split('\n');
+      const line = file === 'main.go' ? 12 : lines.length - 1;
+      // PerlNavigator ne connaît le type de $p qu'une fois le fichier modifié recompilé : on retape alors.
+      await until(async () => {
+        await cursor(page, line, lines[line - 1].length + 1);
+        await page.keyboard.type(typed, { delay: 60 });
+        if (await page.waitForSelector(`.suggest-widget.visible .monaco-list-row:has-text("${expected[0]}")`, { timeout: file === 'main.pl' ? 1500 : 10_000 }).catch(() => null)) return true;
+        await page.keyboard.press('Escape');
+        for (const _ of typed) await page.keyboard.press('Backspace');
+        return false;
+      }, `${file} : complétion`);
+      for (const label of expected) {
+        await page.waitForSelector(`.suggest-widget.visible .monaco-list-row:has-text("${label}")`).catch(async (e) => {
+          throw new Error(`${file} : ${label} absent. Affiché : ${await page.locator('.suggest-widget .monaco-list-row').allInnerTexts()}\n${e.message}`);
+        });
+      }
+      await shot(`membres-${server}`);
+      if (file === 'main.go') {
+        await page.keyboard.type('No');
+        await page.waitForSelector('.suggest-widget.visible .monaco-list-row.focused:has-text("Nom")');
+        await page.keyboard.press('Tab');
+        await until(async () => (await value(page)).includes('\tp.Nom\n'), 'champ inséré');
+      }
+      await page.keyboard.press('Escape');
+    }
+    expect(errors).toEqual([]);
+  });
+
   test('Perl : complétion, définition, erreur de syntaxe, exécution et débogage', async (ctx) => {
     const root = project();
     const { page, errors, shot } = await launch(ctx, root);

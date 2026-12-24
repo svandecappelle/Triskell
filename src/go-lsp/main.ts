@@ -1,14 +1,16 @@
-/** Serveur de langage Go minimal : diagnostics seulement, quand gopls n'est pas installé. */
+/** Serveur de langage Go minimal : erreurs et complétion, quand gopls n'est pas installé. */
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { encodeMessage, MessageDecoder } from '../shared/framing';
 import { RpcClient } from '../shared/rpc';
 import { checkPackage } from './check';
+import { byteOffset, Completer } from './complete';
 
-const go = process.argv[2] ?? 'go';
+const [, , go, helperSource] = process.argv;
 const rpc = new RpcClient((msg) => process.stdout.write(encodeMessage(msg)));
 const docs = new Map<string, { uri: string; text: string }>();
 const stopping = new AbortController();
+const completer = new Completer(go, helperSource, stopping.signal);
 
 const timers = new Map<string, NodeJS.Timeout>();
 const running = new Set<string>();
@@ -38,11 +40,13 @@ async function run(dir: string): Promise<void> {
   }
 }
 
-rpc.on('initialize', () => ({ capabilities: { textDocumentSync: { openClose: true, change: 1, save: true } }, serverInfo: { name: 'triskell-go' } }));
+rpc.on('initialize', () => ({ capabilities: { textDocumentSync: { openClose: true, change: 1, save: true }, completionProvider: { triggerCharacters: ['.'] } }, serverInfo: { name: 'triskell-go' } }));
 rpc.on('textDocument/didOpen', ({ textDocument: { uri, text } }) => {
   const file = fileURLToPath(uri);
   docs.set(file, { uri, text });
   schedule(dirname(file), 50);
+  // Prépare la première complétion ; un échec sera signalé quand elle sera demandée.
+  completer.helper(dirname(file)).catch(() => {});
 });
 rpc.on('textDocument/didChange', ({ textDocument: { uri }, contentChanges }) => {
   const file = fileURLToPath(uri);
@@ -54,8 +58,23 @@ rpc.on('textDocument/didClose', ({ textDocument: { uri } }) => {
   rpc.notify('textDocument/publishDiagnostics', { uri, diagnostics: [] });
 });
 // Un paquet modifié peut casser ceux qui l'importent.
-rpc.on('textDocument/didSave', scheduleAll);
-rpc.on('workspace/didChangeWatchedFiles', scheduleAll);
+const changed = () => {
+  completer.invalidate();
+  scheduleAll();
+};
+rpc.on('textDocument/didSave', changed);
+rpc.on('workspace/didChangeWatchedFiles', changed);
+rpc.on('textDocument/completion', async ({ textDocument: { uri }, position }) => {
+  const file = fileURLToPath(uri);
+  const doc = docs.get(file);
+  if (!doc) return [];
+  try {
+    return await completer.complete(file, byteOffset(doc.text, position), new Map([...docs].map(([f, d]) => [f, d.text])));
+  } catch (e) {
+    if (!stopping.signal.aborted) rpc.notify('window/logMessage', { type: 1, message: String(e) });
+    throw e;
+  }
+});
 rpc.on('shutdown', () => null);
 
 function stop(): void {

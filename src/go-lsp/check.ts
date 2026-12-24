@@ -38,10 +38,30 @@ export function toDiagnostic(e: GoError, text: string): Diagnostic {
 const inModule = (dir: string): boolean => existsSync(join(dir, 'go.mod')) || (dirname(dir) !== dir && inModule(dirname(dir)));
 
 /** Objets JSON mis bout à bout par `go list -json`. */
-function parseStream(text: string): any[] {
+export function parseStream(text: string): any[] {
   const body = text.trim();
   // Les objets imbriqués sont indentés : « }\n{ » ne sépare que ceux du premier niveau.
   return body ? JSON.parse(`[${body.replaceAll('}\n{', '},{')}]`) : [];
+}
+
+/** GOPROXY=off : l'analyse ne télécharge rien et ne reste pas bloquée sur un proxy muet. */
+export const goOptions = (dir: string, signal?: AbortSignal) => ({ cwd: dir, env: { PWD: dir, GOPROXY: 'off' } as NodeJS.ProcessEnv, signal });
+
+/** Hors module, chaque fichier est un programme indépendant. */
+export const targets = (dir: string, files: string[]) => (inModule(dir) || process.env.GO111MODULE === 'off' ? ['.'] : files.map((f) => basename(f)));
+
+/** Présente à `go` le texte non enregistré, par des copies temporaires. */
+export async function withOverlay<T>(open: Map<string, string>, use: (overlay: string, replace: Record<string, string>) => Promise<T>): Promise<T> {
+  const temp = mkdtempSync(join(tmpdir(), 'triskell-go-'));
+  try {
+    const Replace: Record<string, string> = {};
+    [...open].forEach(([file, text], i) => writeFileSync((Replace[file] = join(temp, `${i}.go`)), text));
+    const overlay = join(temp, 'overlay.json');
+    writeFileSync(overlay, JSON.stringify({ Replace }));
+    return await use(overlay, Replace);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -50,17 +70,9 @@ function parseStream(text: string): any[] {
  */
 export async function checkPackage(go: string, dir: string, open: Map<string, string>, signal?: AbortSignal): Promise<Map<string, Diagnostic[]>> {
   const mine = [...open].filter(([f]) => dirname(f) === dir);
-  const temp = mkdtempSync(join(tmpdir(), 'triskell-go-'));
-  try {
-    const Replace: Record<string, string> = {};
-    [...open].forEach(([file, text], i) => writeFileSync((Replace[file] = join(temp, `${i}.go`)), text));
-    const overlay = join(temp, 'overlay.json');
-    writeFileSync(overlay, JSON.stringify({ Replace }));
-    // GOPROXY=off : une vérification ne télécharge rien et ne reste pas bloquée sur un proxy muet.
-    const options = { cwd: dir, env: { PWD: dir, GOPROXY: 'off' }, signal };
-    // Hors module, chaque fichier est un programme indépendant.
-    const targets = inModule(dir) || process.env.GO111MODULE === 'off' ? ['.'] : mine.map(([f]) => basename(f));
-    const list = Promise.all(targets.map((t) =>
+  return withOverlay(open, async (overlay, Replace) => {
+    const options = goOptions(dir, signal);
+    const list = Promise.all(targets(dir, mine.map(([f]) => f)).map((t) =>
       exec(go, ['list', '-e', '-test', '-export', '-gcflags=-e', '-overlay', overlay, '-json=Error,DepsErrors', t], options)));
     // Un import introuvable empêche la compilation : gofmt garde la main sur la syntaxe.
     const gofmt = join(dirname(go), 'gofmt');
@@ -95,7 +107,5 @@ export async function checkPackage(go: string, dir: string, open: Map<string, st
       const rest = [...general].filter(Boolean).map((message) => ({ ...toDiagnostic({ file, line: packageLine, column: 1, message }, text), severity: 2 as const }));
       return [file, [...own.values(), ...rest]];
     }));
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
+  });
 }
