@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { GitBranch, GitChange, GitCommit, GitFile, GitHunk, GitOperation, GitStash, GitStatus } from '../shared/types';
+import type { GitBlameCommit, GitBranch, GitChange, GitCommit, GitFile, GitHunk, GitOperation, GitStash, GitStatus } from '../shared/types';
 import { exec } from './exec';
 
 /** Un nom venu de l'interface ne doit jamais passer pour une option. */
@@ -228,4 +228,31 @@ export async function applyHunk(root: string, path: string, staged: boolean, id:
   const patch = (await patches(root, path, staged)).find((p) => p.id === id);
   if (!patch) throw new Error('Le fichier a changé depuis l’affichage : comparaison actualisée');
   await git(root, ['apply', '--unidiff-zero', '--whitespace=nowarn', ...{ stage: ['--cached'], unstage: ['--cached', '-R'], discard: ['-R'] }[action], '-'], patch.text);
+}
+
+/** Texte dans l'index, ou null si le fichier n'y est pas ou n'est pas du texte. */
+export async function base(root: string, path: string): Promise<string | null> {
+  const r = await exec('git', ['show', `:${path}`], { cwd: root });
+  return r.code === 0 && !r.stdout.includes('\0') ? r.stdout : null;
+}
+
+/** Commit d'origine de chaque ligne du texte donné, enregistré ou non : `lines` renvoie à `commits`. */
+export async function blame(root: string, path: string, text: string): Promise<{ commits: GitBlameCommit[]; lines: number[] }> {
+  const raw = await git(root, ['blame', '--porcelain', '--contents', '-', '--', path], text);
+  const commits: GitBlameCommit[] = [];
+  const known = new Map<string, number>();
+  const lines: number[] = [];
+  let current = 0;
+  for (const l of raw.split('\n')) {
+    const header = /^([0-9a-f]{40,64}) \d+ (\d+)/.exec(l);
+    if (header) {
+      const hash = /^0+$/.test(header[1]) ? '' : header[1];
+      if (!known.has(hash)) known.set(hash, commits.push({ hash, author: '', time: 0, subject: '' }) - 1);
+      current = known.get(hash)!;
+      lines[Number(header[2]) - 1] = current;
+    } else if (l.startsWith('author ')) commits[current].author = l.slice(7);
+    else if (l.startsWith('author-time ')) commits[current].time = Number(l.slice(12));
+    else if (l.startsWith('summary ')) commits[current].subject = l.slice(8);
+  }
+  return { commits, lines };
 }

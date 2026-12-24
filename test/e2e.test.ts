@@ -377,6 +377,20 @@ describe.concurrent('application', () => {
     const remote = tempDir('triskell-distant-');
     sh(remote, 'git', 'init', '-q', '--bare');
     const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    // Lecture pendant que l'application travaille : sans verrou, et un état intermédiaire illisible ne compte pas.
+    const settled = (check: () => boolean, what: string) => until(() => {
+      try {
+        return check();
+      } catch {
+        return false;
+      }
+    }, what);
+    let view: ReturnType<Page['locator']>;
+    /** Bouton visible au survol ; la ligne peut se décaler si la liste s'actualise entre-temps. */
+    const rowAction = (row: string, title: string) => until(async () => {
+      await view.locator(row).hover();
+      return view.locator(`${row} [title="${title}"]`).click({ timeout: 1000 }).then(() => true, () => false);
+    }, title);
     for (const args of [['init', '-q', '-b', 'master'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false']]) git(...args);
     const lines = (change: Record<number, string> = {}) => Array.from({ length: 30 }, (_, i) => change[i + 1] ?? `ligne ${i + 1}`).join('\n') + '\n';
     const write = (text: string) => writeFileSync(join(root, 'texte.txt'), text);
@@ -389,7 +403,7 @@ describe.concurrent('application', () => {
     git('switch', '-q', 'master');
     write(lines({ 3: 'début', 28: 'fin' }));
     const { page, errors, shot } = await launch(ctx, root);
-    const view = page.locator('.view:not([hidden])');
+    view = page.locator('.view:not([hidden])');
     await page.click('.activity [title="Git"]');
 
     // Un seul des deux blocs est indexé.
@@ -404,7 +418,7 @@ describe.concurrent('application', () => {
     await page.waitForSelector('.diff-tools:has-text("Bloc 1 sur 1")');
     await page.fill('textarea[placeholder^="Message"]', 'fin seulement');
     await view.locator('text=Valider 1 fichier(s)').click();
-    await until(() => git('log', '-1', '--format=%s') === 'fin seulement', 'commit du bloc');
+    await settled(() => git('log', '-1', '--format=%s') === 'fin seulement', 'commit du bloc');
 
     // Correction du dernier commit : le message revient dans la zone de saisie.
     await view.locator('.commit:has-text("fin seulement")').waitFor();
@@ -412,27 +426,25 @@ describe.concurrent('application', () => {
     await until(async () => (await page.inputValue('textarea[placeholder^="Message"]')) === 'fin seulement', 'message repris');
     await page.fill('textarea[placeholder^="Message"]', 'fin corrigée');
     await view.locator('button:has-text("Corriger le commit")').click();
-    await until(() => git('log', '-1', '--format=%s') === 'fin corrigée' && git('rev-list', '--count', 'HEAD') === '2', 'commit corrigé');
+    await settled(() => git('log', '-1', '--format=%s') === 'fin corrigée' && git('rev-list', '--count', 'HEAD') === '2', 'commit corrigé');
 
     // Remise puis reprise.
     await view.locator('[title="Remiser les modifications"]').click();
     await page.fill('.pick input', 'de côté');
     await page.keyboard.press('Enter');
     await view.locator('.git-stashes .row:has-text("de côté")').waitFor();
-    expect(git('status', '--porcelain')).toBe('');
-    await view.locator('.git-stashes .row').hover();
-    await view.locator('[title="Reprendre et retirer de la liste"]').click();
-    await until(() => git('status', '--porcelain') === 'M texte.txt' && git('stash', 'list') === '', 'remise reprise');
+    expect(git('--no-optional-locks', 'status', '--porcelain')).toBe('');
+    await rowAction('.git-stashes .row', 'Reprendre et retirer de la liste');
+    await settled(() => git('--no-optional-locks', 'status', '--porcelain') === 'M texte.txt' && git('stash', 'list') === '', 'remise reprise');
     await view.locator('button:has-text("Tout valider (1)")').waitFor();
     await page.fill('textarea[placeholder^="Message"]', 'début');
     await view.locator('button:has-text("Tout valider (1)")').click();
-    await until(() => git('log', '-1', '--format=%s') === 'début', 'tout valider');
+    await settled(() => git('log', '-1', '--format=%s') === 'début', 'tout valider');
 
     // Fusion, puis graphe et détail d'un commit.
     await view.locator('button.group:has-text("Branches")').click();
-    await view.locator('.git-branches .row:has-text("autre")').hover();
-    await view.locator('.git-branches .row:has-text("autre") [title="Fusionner dans la branche actuelle"]').click();
-    await until(() => git('log', '-1', '--format=%p').split(' ').length === 2, 'fusion');
+    await rowAction('.git-branches .row:has-text("autre")', 'Fusionner dans la branche actuelle');
+    await settled(() => git('log', '-1', '--format=%p').split(' ').length === 2, 'fusion');
     await view.locator('.commit:has-text("côté autre")').click();
     await view.locator('.commit-detail .row:has-text("texte.txt")').click();
     await page.waitForSelector('.tab.active:has-text("texte.txt (")');
@@ -445,15 +457,13 @@ describe.concurrent('application', () => {
     git('commit', '-qam', 'côté conflit');
     git('switch', '-q', 'master');
     await view.locator('[title="Actualiser"]').click();
-    await view.locator('.git-branches .row:has-text("conflit")').hover();
-    await view.locator('.git-branches .row:has-text("conflit") [title="Fusionner dans la branche actuelle"]').click();
+    await rowAction('.git-branches .row:has-text("conflit")', 'Fusionner dans la branche actuelle');
     await view.locator('.notice:has-text("Fusion en cours")').waitFor();
     await shot('git-conflit');
-    await view.locator('.git-conflicts .row').hover();
-    await view.locator('[title="Prendre la version entrante"]').click();
+    await rowAction('.git-conflicts .row', 'Prendre la version entrante');
     await view.locator('.notice:has-text("Tous les conflits sont réglés")').waitFor();
     await view.locator('.notice >> text=Continuer').click();
-    await until(() => git('status', '--porcelain') === '' && git('log', '-1', '--format=%p').split(' ').length === 2, 'fusion terminée');
+    await settled(() => git('--no-optional-locks', 'status', '--porcelain') === '' && git('log', '-1', '--format=%p').split(' ').length === 2, 'fusion terminée');
     expect(readFileSync(join(root, 'texte.txt'), 'utf8')).toBe(lines({ 3: 'début', 15: 'version conflit', 28: 'fin' }));
 
     // Premier envoi : l'adresse du dépôt distant est demandée.
@@ -469,6 +479,75 @@ describe.concurrent('application', () => {
     await view.locator('text=Historique : app.py').waitFor();
     await until(async () => (await view.locator('.commit').count()) === 1, 'historique du fichier');
     expect(await page.locator('.toast.error').allInnerTexts()).toEqual(['Des fichiers sont en conflit : réglez-les dans la section « Conflits ».'].slice(0, await page.locator('.toast.error').count()));
+    expect(errors).toEqual([]);
+  });
+
+  test('Git dans l’éditeur : marques de la marge, blame, commit d’une ligne', async (ctx) => {
+    const root = project();
+    const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    for (const args of [['init', '-q'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'Camille Auteur'], ['config', 'commit.gpgsign', 'false'], ['add', '-A'], ['commit', '-qm', 'départ']]) git(...args);
+    writeFileSync(join(root, 'app.py'), FILES['app.py'].replace('import os', 'import sys'));
+    git('commit', '-qam', 'change <b>import</b>');
+    const { page, errors, shot } = await launch(ctx, root);
+    await openFile(page, 'app.py');
+    const marks = () => page.evaluate(() => ((window as any).__triskell.editors.editor.getModel().getAllDecorations() as any[])
+      .flatMap((d) => /git-(added|modified|deleted)/.exec(d.options.linesDecorationsClassName ?? '')?.[1] ?? []).sort() as string[]);
+    const edit = (text: string) => page.evaluate((t) => {
+      const { editor } = (window as any).__triskell.editors;
+      editor.getModel().pushEditOperations([], [{ range: editor.getModel().getFullModelRange(), text: t }], () => null);
+    }, text);
+    const saved = await value(page);
+
+    // Auteur de la ligne courante, sans toucher au texte.
+    await cursor(page, 1);
+    const inline = async () => (await page.locator('.blame-inline').allTextContents()).join('').replaceAll('\u00a0', ' ').trim();
+    await until(async () => (await inline()) === 'Camille Auteur, à l’instant · change <b>import</b>', 'auteur de la ligne 1');
+    await cursor(page, 4);
+    await until(async () => (await inline()) === 'Camille Auteur, à l’instant · départ', 'auteur de la ligne 4');
+    expect(await value(page)).toBe(saved);
+    expect(await marks()).toEqual([]);
+
+    // Les marques suivent la frappe, avant tout enregistrement.
+    const lines = saved.split('\n');
+    const next = [...lines];
+    next[0] = 'import json';
+    next.splice(6, 1); // une ligne vide supprimée
+    next.push('neuf = 1');
+    await edit(next.join('\n'));
+    await until(async () => (await marks()).join() === 'added,deleted,modified', 'trois sortes de marques').catch(async (e) => {
+      throw new Error(`${e.message} : ${await marks()}`);
+    });
+    await cursor(page, 1);
+    await until(async () => (await inline()) === 'Pas encore validé', 'ligne modifiée');
+    await page.keyboard.press('Alt+F5');
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.getPosition().lineNumber)).toBe(7);
+    await page.evaluate(() => (window as any).__triskell.runCommand('git.blameColumn'));
+    await page.waitForSelector('.blame-column:has-text("Camille")');
+    await shot('git-marge');
+    await page.evaluate(() => (window as any).__triskell.runCommand('git.blameColumn'));
+    await until(async () => (await page.locator('.blame-column').count()) === 0, 'colonne masquée');
+
+    // Un clic sur la marque ouvre la comparaison ; indexer efface les marques.
+    await page.keyboard.press('Control+s');
+    await page.evaluate(() => (window as any).__triskell.editors.editor.revealLine(1));
+    await page.locator('.git-mark.git-modified').click();
+    await page.waitForSelector('.diff-tools:has-text("Bloc 1 sur 3")');
+    git('add', '-A');
+    await openFile(page, 'app.py');
+    await until(async () => (await marks()).length === 0, 'marques effacées');
+
+    await cursor(page, 4);
+    await page.waitForSelector('.blame-inline');
+    await page.evaluate(() => (window as any).__triskell.runCommand('git.lineCommit'));
+    await page.locator('.git-pinned .commit-detail:has-text("départ")').waitFor();
+    expect(await page.locator('.git-pinned .commit-detail .row').count()).toBe(Object.keys(FILES).length);
+
+    // Un fichier non suivi n'a ni marque ni auteur.
+    writeFileSync(join(root, 'neuf.py'), 'x = 1\n');
+    await page.evaluate((p) => (window as any).__triskell.editors.open(p), join(root, 'neuf.py'));
+    await page.waitForSelector('.tab.active:has-text("neuf.py")');
+    await page.waitForTimeout(500);
+    expect([await marks(), await page.locator('.blame-inline').count()]).toEqual([[], 0]);
     expect(errors).toEqual([]);
   });
 

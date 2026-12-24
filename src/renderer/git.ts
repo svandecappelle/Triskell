@@ -1,5 +1,5 @@
 import { graph } from '../shared/git-graph';
-import type { GitBranch, GitChange, GitCommit, GitFile, GitHunk, GitStash, GitStatus } from '../shared/types';
+import type { GitBlameCommit, GitBranch, GitChange, GitCommit, GitFile, GitHunk, GitStash, GitStatus } from '../shared/types';
 import { api, basename, dirname, workspace } from './context';
 import type { EditorArea } from './editor';
 import { drawRow } from './git-graph';
@@ -10,7 +10,7 @@ const OPERATIONS = { merge: 'Fusion', rebase: 'Rebasage', 'cherry-pick': 'Report
 const PAGE = 50;
 
 const relativeFormat = new Intl.RelativeTimeFormat('fr', { numeric: 'auto' });
-function ago(time: number): string {
+export function ago(time: number): string {
   const seconds = time - Date.now() / 1000;
   for (const [unit, size] of [['year', 31_536_000], ['month', 2_592_000], ['day', 86_400], ['hour', 3600], ['minute', 60]] as const) {
     if (Math.abs(seconds) >= size) return relativeFormat.format(Math.round(seconds / size), unit);
@@ -47,6 +47,8 @@ export class GitView {
   private all = false;
   private file = '';
   private diffOpen?: OpenDiff;
+  /** Commit demandé depuis l'éditeur, montré même s'il est loin dans l'historique. */
+  private pinned?: GitBlameCommit;
 
   constructor(private readonly editors: EditorArea) {
     this.message.addEventListener('keydown', (e) => e.key === 'Enter' && e.ctrlKey && void this.commit());
@@ -106,6 +108,7 @@ export class GitView {
   reset(): void {
     this.status = undefined;
     this.diffOpen = undefined;
+    this.pinned = undefined;
     this.details.clear();
     this.file = '';
     this.limit = PAGE;
@@ -169,6 +172,11 @@ export class GitView {
       this.files('changes', 'Modifications', changes,
         tracked.length > 0 && iconButton('discard', 'Annuler toutes les modifications', () => void this.discardAll(tracked)),
         iconButton('add', 'Tout indexer', () => void this.act('indexation', () => api.gitStage(paths(changes))))),
+      this.pinned && this.section('pinned', `Commit ${this.pinned.hash.slice(0, 7)}`, () => [this.detail(this.details.get(this.pinned!.hash)!, `${this.pinned!.author}, ${ago(this.pinned!.time)}`, this.pinned!.hash.slice(0, 7))], iconButton('close', 'Fermer', () => {
+        this.details.delete(this.pinned!.hash);
+        this.pinned = undefined;
+        this.render();
+      })),
       stashes.length > 0 && this.section('stashes', `Remises (${stashes.length})`, () => stashes.map((x) => this.stashRow(x))),
       this.section('branches', `Branches (${branches.filter((b) => !b.remote).length})`, () => branches.map((b) => this.branchRow(b)), iconButton('add', 'Nouvelle branche', () => void this.newBranch())),
       this.section('history', this.file ? `Historique : ${basename(this.file)}` : 'Historique', () => this.history(commits),
@@ -367,7 +375,7 @@ export class GitView {
     const columns = Math.max(1, ...rows.map((r) => 1 + Math.max(r.lane, ...r.through, ...r.up, ...r.down)));
     return [
       ...commits.flatMap((c, i) => {
-        const detail = this.details.get(c.hash);
+        const detail = c.hash === this.pinned?.hash ? undefined : this.details.get(c.hash);
         return [
           this.row({ class: `commit ${detail ? 'selected' : ''}`, title: `${c.hash.slice(0, 10)} · ${c.author}, ${new Date(c.time * 1000).toLocaleString('fr')}\n${c.subject}`, oncontextmenu: (e: MouseEvent) => this.commitMenu(e, c) }, () => void this.toggleDetail(c.hash, () => api.gitShow(c.hash)),
             ...(rows[i] ? [drawRow(rows[i], columns)] : []),
@@ -381,7 +389,27 @@ export class GitView {
     ];
   }
 
+  async showCommit(commit: GitBlameCommit): Promise<void> {
+    const detail = await attempt(() => api.gitShow(commit.hash));
+    if (!detail) return;
+    this.details.set(commit.hash, detail);
+    this.pinned = commit;
+    this.collapsed.delete('pinned');
+    await this.refresh();
+    this.body.querySelector('.git-pinned')?.scrollIntoView({ block: 'start' });
+  }
+
+  /** Compare un fichier à l'index, à partir d'une ligne. */
+  async openChange(path: string, line: number): Promise<void> {
+    await this.refresh();
+    const file = this.status?.files.find((f) => !f.staged && this.full(f.path) === path);
+    if (!file) return toast('Enregistrez le fichier pour voir la comparaison');
+    await attempt(() => this.diff(file));
+    this.editors.revealDiffLine(line);
+  }
+
   private async toggleDetail(hash: string, load: () => Promise<{ message?: string; changes: GitChange[] }>): Promise<void> {
+    if (hash === this.pinned?.hash) return this.body.querySelector('.git-pinned')?.scrollIntoView({ block: 'start' });
     if (!this.details.delete(hash)) {
       const detail = await attempt(load);
       if (detail) this.details.set(hash, detail);

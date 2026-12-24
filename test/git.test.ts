@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import * as git from '../src/main/git';
+import { diffLines } from '../src/shared/line-diff';
 import { graph } from '../src/shared/git-graph';
 import { sh, tempDir } from './fixture';
 
@@ -185,4 +186,47 @@ test('graphe : fusion, colonnes réutilisées, racines', () => {
     { lane: 0, through: [], up: [0], down: [] },
     { lane: 0, through: [], up: [], down: [] },
   ]);
+});
+
+test('différences de lignes : reconstruction exacte et minimale sur des textes aléatoires', () => {
+  let seed = 7;
+  const random = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  const longest = (a: string[], b: string[]) => {
+    let row = new Array(b.length + 1).fill(0);
+    for (const x of a) row = b.reduce((next, y, j) => (next.push(x === y ? row[j] + 1 : Math.max(row[j + 1], next[j])), next), [0]);
+    return row[b.length];
+  };
+  for (let i = 0; i < 400; i++) {
+    const a = Array.from({ length: random(14) }, () => 'abcd'[random(4)]);
+    const b = Array.from({ length: random(14) }, () => 'abcd'[random(4)]);
+    const changes = diffLines(a, b);
+    const out: string[] = [];
+    let at = 0;
+    for (const c of changes) {
+      expect(c.oldStart).toBeGreaterThanOrEqual(at);
+      out.push(...a.slice(at, c.oldStart));
+      expect(out.length).toBe(c.start);
+      out.push(...b.slice(c.start, c.start + c.count));
+      at = c.oldStart + c.oldCount;
+    }
+    expect([...out, ...a.slice(at)]).toEqual(b);
+    expect(changes.reduce((n, c) => n + c.count + c.oldCount, 0)).toBe(a.length + b.length - 2 * longest(a, b));
+  }
+  const far = diffLines(Array.from({ length: 5000 }, (_, i) => `a${i}`), Array.from({ length: 5000 }, (_, i) => `b${i}`));
+  expect(far).toEqual([{ oldStart: 0, oldCount: 5000, start: 0, count: 5000 }]);
+});
+
+test.concurrent('blame du texte non enregistré, et référence absente hors de l’index', async () => {
+  const { root, write, commit } = repo();
+  write('*é.txt', 'un\ndeux\n');
+  const first = commit('premier : sujet');
+  write('*é.txt', 'un\ndeux bis\n');
+  const second = commit('second');
+  const { commits, lines } = await git.blame(root, '*é.txt', 'un\nnouveau\ndeux bis\n');
+  expect(lines.map((i) => commits[i].hash)).toEqual([first, '', second]);
+  expect(commits[lines[0]]).toMatchObject({ author: 'T', subject: 'premier : sujet' });
+  expect(await git.base(root, '*é.txt')).toBe('un\ndeux bis\n');
+  write('neuf', 'x');
+  expect(await git.base(root, 'neuf')).toBeNull();
+  await expect(git.blame(root, 'neuf', 'x')).rejects.toThrow();
 });

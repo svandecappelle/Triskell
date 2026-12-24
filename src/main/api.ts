@@ -219,6 +219,8 @@ export function createApi(window: BrowserWindow, userData: string) {
     gitStashDo: async (action: 'apply' | 'pop' | 'drop', stash: GitStash) => git.stashDo(await gitRoot(), action, stash),
     gitStashShow: async (hash: string) => git.stashShow(await gitRoot(), hash),
     gitContent: async (rev: string, path: string) => git.content(await gitRoot(), rev, path),
+    gitBase: async (path: string) => git.base(await gitRoot(), path),
+    gitBlame: async (path: string, text: string) => git.blame(await gitRoot(), path, text),
     gitHunks: async (path: string, staged: boolean) => git.hunks(await gitRoot(), path, staged),
     gitApplyHunk: async (path: string, staged: boolean, id: string, action: 'stage' | 'unstage' | 'discard') => git.applyHunk(await gitRoot(), path, staged, id, action),
   };

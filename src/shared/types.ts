@@ -82,6 +82,13 @@ export interface GitStash {
   time: number;
   message: string;
 }
+export interface GitBlameCommit {
+  /** Vide pour les lignes pas encore validées. */
+  hash: string;
+  author: string;
+  time: number;
+  subject: string;
+}
 export interface GitHunk {
   id: string;
   /** Première ligne et nombre de lignes du côté modifié. */

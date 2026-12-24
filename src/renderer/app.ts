@@ -6,6 +6,7 @@ import { api, basename, languageOf, on, relative, workspace } from './context';
 import { DebugView } from './debug';
 import { EditorArea } from './editor';
 import { Explorer } from './explorer';
+import { Annotations } from './annotations';
 import { GitView } from './git';
 import { LanguageClients } from './lsp';
 import { Panel } from './panel';
@@ -22,6 +23,7 @@ const lsp = new LanguageClients(editors);
 const explorer = new Explorer();
 const search = new SearchView();
 const git = new GitView(editors);
+const annotations = new Annotations(editors);
 const debug = new DebugView(editors);
 const tests = new TestsView();
 const tools = new ToolsView();
@@ -121,6 +123,7 @@ search.onOpen = (hit) => void attempt(() => editors.open(hit.path, { line: hit.l
 editors.onActive = (path) => {
   void explorer.reveal(path);
   updateCursor();
+  void annotations.refresh();
 };
 editors.onSaved = (path) => {
   lsp.saved(path);
@@ -147,7 +150,10 @@ debug.onState = (state) => {
     panel.show('console');
   }
 };
+annotations.onOpenChange = (path, line) => void git.openChange(path, line);
+annotations.onCommit = (commit) => (showView('git'), void git.showCommit(commit));
 git.onStatus = (s) => {
+  annotations.update(s);
   status.branch.replaceChildren(...(s.repo ? [icon('git-branch'), `${s.branch}${s.files.length ? '*' : ''}${s.ahead ? ` ↑${s.ahead}` : ''}${s.behind ? ` ↓${s.behind}` : ''}`] : []));
 };
 tests.onOutput = (text) => (panel.setOutput(text), panel.show('output'));
@@ -196,6 +202,7 @@ async function openFolder(path?: string | null): Promise<void> {
     panel.closeTerminals();
     tests.reset();
     git.reset();
+    annotations.update();
     Object.assign(workspace, opened);
     await loadSettings();
     welcome.hidden = true;
@@ -237,6 +244,11 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   } },
   'view.git': { label: 'Afficher Git', run: () => showView('git') },
   'git.history': { label: 'Historique Git du fichier actif', run: () => editors.path && (showView('git'), git.showHistory(editors.path)) },
+  'git.nextChange': { label: 'Git : modification suivante', keys: 'alt+f5', run: () => annotations.goToChange(1) },
+  'git.previousChange': { label: 'Git : modification précédente', keys: 'shift+alt+f5', run: () => annotations.goToChange(-1) },
+  'git.lineCommit': { label: 'Git : voir le commit de la ligne', run: () => annotations.openCommit() },
+  'git.blameColumn': { label: 'Git : afficher ou masquer l’auteur de chaque ligne (blame)', run: () => annotations.toggleColumn() },
+  'git.blameInline': { label: 'Git : afficher ou masquer l’auteur de la ligne courante', run: () => annotations.toggleInline() },
   'git.branch': { label: 'Changer de branche Git…', run: () => git.switchBranch() },
   'git.fetch': { label: 'Git : vérifier les nouveautés distantes', run: () => git.fetch() },
   'git.pull': { label: 'Git : récupérer (pull)', run: () => git.pull() },

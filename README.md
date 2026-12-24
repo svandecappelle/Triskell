@@ -46,6 +46,8 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 - **Branches** : créer, renommer, supprimer, fusionner, suivre une branche distante. **Remises** : mettre de côté et reprendre.
 - **Conflits** : garder une version, marquer comme résolu, continuer ou abandonner une fusion ou un rebasage.
 
+- **Dans l'éditeur** : lignes ajoutées, modifiées et supprimées dans la marge (cliquer pour comparer, Alt+F5 pour la suivante), auteur de la ligne courante. Clic droit pour voir son commit ou l'auteur de chaque ligne.
+
 Triskell ne force jamais un envoi (`push --force`).
 
 ## Réglages
