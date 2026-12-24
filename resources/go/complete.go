@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -22,6 +23,7 @@ type pkgInfo struct {
 	Export    string            // données compilées ; vide si le paquet ne compile pas
 	Files     []string          // sources, utilisées à défaut
 	ImportMap map[string]string // vendor, variantes de test
+	Source    bool              // paquet du projet : la navigation veut ses positions exactes
 }
 
 type request struct {
@@ -32,6 +34,13 @@ type request struct {
 	Imports  map[string]string
 	Packages map[string]pkgInfo
 	Overlay  map[string]string
+
+	// Navigation (navigate.go) ; Action est vide pour la complétion.
+	Action  string
+	NewName string
+	Root    string   // dossier ouvert, seul modifiable
+	Roots   []string // paquets à analyser en entier
+	Ignored []string // fichiers du projet exclus de cette plateforme
 }
 
 type item struct {
@@ -63,6 +72,31 @@ type session struct {
 	fset   *token.FileSet
 	export types.Importer
 	loaded map[string]*types.Package
+	parsed map[string]*ast.File   // un seul arbre par fichier : les positions restent comparables
+	texts  map[*token.File]string // contenu des fichiers analysés
+	units  []*unit
+	errors []types.Error
+}
+
+func newSession(req request) *session {
+	s := &session{req: req, fset: token.NewFileSet()}
+	s.export = importer.ForCompiler(s.fset, "gc", func(path string) (io.ReadCloser, error) {
+		return os.Open(req.Packages[path].Export)
+	})
+	s.reset()
+	return s
+}
+
+func (s *session) reset() {
+	s.loaded, s.parsed, s.texts = map[string]*types.Package{}, map[string]*ast.File{}, map[*token.File]string{}
+	s.units, s.errors = nil, nil
+}
+
+// check analyse les paquets demandés, corps des fonctions compris.
+func (s *session) check() {
+	for _, path := range s.req.Roots {
+		s.load(path)
+	}
 }
 
 func (s *session) read(file string) (any, error) {
@@ -75,11 +109,24 @@ func (s *session) read(file string) (any, error) {
 func (s *session) parse(files []string) []*ast.File {
 	var out []*ast.File
 	for _, name := range files {
+		if f, ok := s.parsed[name]; ok {
+			if f != nil {
+				out = append(out, f)
+			}
+			continue
+		}
 		src, err := s.read(name)
 		if err != nil {
 			continue
 		}
-		if f, _ := parser.ParseFile(s.fset, name, src, parser.SkipObjectResolution); f != nil {
+		f, _ := parser.ParseFile(s.fset, name, src, parser.SkipObjectResolution|parser.ParseComments)
+		s.parsed[name] = f
+		if f != nil {
+			text, ok := src.(string)
+			if !ok {
+				text = string(src.([]byte))
+			}
+			s.texts[s.fset.File(f.FileStart)] = text
 			out = append(out, f)
 		}
 	}
@@ -113,14 +160,32 @@ func (s *session) load(path string) (*types.Package, error) {
 	if !ok {
 		return nil, fmt.Errorf("paquet inconnu : %s", path)
 	}
-	if info.Export != "" {
+	if info.Export != "" && !(info.Source && s.req.Action != "") {
 		return s.export.Import(path)
 	}
 	// Paquet en cours d'écriture : ses sources suffisent à connaître ses déclarations.
 	s.loaded[path] = nil
 	conf := types.Config{Importer: s.importer(info.ImportMap), Error: func(error) {}, IgnoreFuncBodies: true, FakeImportC: true}
-	p, _ := conf.Check(path, s.fset, s.parse(info.Files), nil)
+	files := s.parse(info.Files)
+	var u *unit
+	var details *types.Info
+	if slices.Contains(s.req.Roots, path) {
+		details = &types.Info{
+			Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{},
+			Implicits: map[ast.Node]types.Object{}, Instances: map[*ast.Ident]types.Instance{},
+		}
+		u = &unit{files: files, info: details}
+		conf.IgnoreFuncBodies = false
+		conf.Error = func(err error) { s.errors = append(s.errors, err.(types.Error)) }
+	}
+	// « p [p.test] » est le paquet p, tel que ses tests le voient.
+	name, _, _ := strings.Cut(path, " ")
+	p, _ := conf.Check(name, s.fset, files, details)
 	s.loaded[path] = p
+	if u != nil && p != nil {
+		u.pkg = p
+		s.units = append(s.units, u)
+	}
 	return p, nil
 }
 
@@ -151,18 +216,16 @@ func complete(req request) []item {
 		return nil
 	}
 	next := strings.TrimLeft(text[end:], " \t")
-	s := &session{req: req, fset: token.NewFileSet(), loaded: map[string]*types.Package{}}
-	s.export = importer.ForCompiler(s.fset, "gc", func(path string) (io.ReadCloser, error) {
-		return os.Open(req.Packages[path].Export)
-	})
+	s := newSession(req)
 	// Un nom connu à la place du mot en cours rend « p. » analysable. Un en-tête inachevé
 	// (« if p. », « for range p. ») ne l'est qu'une fois son bloc ajouté.
 	for _, tail := range []string{"", " {}", ")", " {})"} {
 		if tail != "" && next != "" && next[0] != '\n' && next[0] != '\r' {
 			break
 		}
+		s.reset()
 		s.req.Overlay[req.File] = text[:start] + marker + tail + text[end:]
-		items, found := s.at(next)
+		items, found := s.propose(next)
 		if len(items) > 0 {
 			return items
 		}
@@ -173,8 +236,8 @@ func complete(req request) []item {
 	return nil
 }
 
-// at cherche le repère dans le paquet et rend les propositions ; found dit si le repère a un sens là où il est.
-func (s *session) at(next string) (items []item, found bool) {
+// propose cherche le repère dans le paquet et rend les propositions ; found dit si le repère a un sens là où il est.
+func (s *session) propose(next string) (items []item, found bool) {
 	files := s.parse(s.req.Files)
 	info := &types.Info{
 		Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{},
@@ -446,6 +509,10 @@ func main() {
 		os.Exit(1)
 	}
 	req.File = filepath.Clean(req.File)
+	if req.Action != "" {
+		json.NewEncoder(os.Stdout).Encode(navigate(req))
+		return
+	}
 	items := complete(req)
 	if items == nil {
 		items = []item{}

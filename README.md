@@ -20,8 +20,9 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 |---|---|---|---|
 | Erreurs de syntaxe, références introuvables | intégré (`go list`), ou gopls* | basedpyright (intégré), ruff* | PerlNavigator (intégré), `perl -c` |
 | Complétion | intégrée (`go/types`), ou gopls* | basedpyright (intégré) | PerlNavigator (intégré) |
-| Définition, références | gopls* | basedpyright (intégré) | PerlNavigator (intégré) |
-| Mise en forme | gopls* | ruff* | perltidy (paquet système) |
+| Définition, références, survol | intégrés (`go/types`), ou gopls* | basedpyright (intégré) | PerlNavigator (intégré) |
+| Renommage | intégré, vérifié avant d'être appliqué, ou gopls* | basedpyright (intégré) | |
+| Mise en forme | `gofmt`, ou gopls* | ruff* | perltidy (paquet système) |
 | Débogage | Delve* | debugpy* | intégré, au-dessus de `perl -d` |
 | Tests | `go test` | pytest (dans le projet) | `prove` |
 
@@ -115,4 +116,5 @@ npm run dist      # .deb et AppImage dans release/
 
 - Fichiers UTF-8 uniquement.
 - Perl : les expressions s'évaluent dans la fonction en haut de la pile ; un point d'arrêt ajouté pendant l'exécution prend effet à l'arrêt suivant ; pas de lecture de l'entrée standard en débogage.
+- Go sans gopls : pas d'aide sur les paramètres ni de corrections rapides ; un paquet ne se renomme pas ; les fichiers réservés à une autre plateforme sont signalés, pas modifiés.
 - PerlNavigator ne propose ni références ni renommage.

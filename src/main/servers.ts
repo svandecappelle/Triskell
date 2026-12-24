@@ -21,7 +21,7 @@ export function serverSpecs(root: string, settings: Settings): { server: LspServ
     out.push({ server: { id: 'gopls', language: 'go', settings: { gopls: settings.lsp.gopls } }, spec: { command: gopls, args: ['serve'], cwd: root } });
   } else {
     const go = resolveTool('go', settings, root);
-    if (go) out.push({ server: { id: 'triskell-go', language: 'go', settings: {} }, spec: { ...nodeProcess(join(__dirname, 'go-lsp.js'), [go, join(resourcesDir(), 'go', 'complete.go')]), cwd: root } });
+    if (go) out.push({ server: { id: 'triskell-go', language: 'go', settings: {} }, spec: { ...nodeProcess(join(__dirname, 'go-lsp.js'), [go, join(resourcesDir(), 'go')]), cwd: root } });
   }
   out.push({
     server: {

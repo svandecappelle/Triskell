@@ -190,7 +190,7 @@ export class LanguageClients {
     rpc.on('workspace/workspaceFolders', () => [{ uri: monaco.Uri.file(workspace.root).toString(), name: workspace.name }]);
     rpc.on('workspace/applyEdit', async (p: lsp.ApplyWorkspaceEditParams) => ({ applied: await this.applyEdit(p.edit) }));
     for (const m of ['client/registerCapability', 'client/unregisterCapability', 'window/workDoneProgress/create', 'workspace/diagnostic/refresh', 'workspace/semanticTokens/refresh', 'workspace/inlayHint/refresh', 'workspace/codeLens/refresh']) rpc.on(m, () => null);
-    rpc.on('window/showMessage', (p: lsp.ShowMessageParams) => p.type === 1 && toast(`${server.id} : ${p.message}`, 'error'));
+    rpc.on('window/showMessage', (p: lsp.ShowMessageParams) => p.type <= (server.id === 'triskell-go' ? 2 : 1) && toast(`${server.id} : ${p.message}`, 'error'));
     rpc.on('window/showMessageRequest', () => null);
     rpc.on('window/logMessage', (p: lsp.LogMessageParams) => (this.log = `${this.log}[${server.id}] ${p.message}\n`.slice(-100_000)));
   }
@@ -408,13 +408,15 @@ export class LanguageClients {
       L.registerRenameProvider(language, {
         provideRenameEdits: async (model, position, newName) => {
           const client = this.for(model, 'renameProvider')[0];
-          if (!client) return { edits: [], rejectReason: 'Renommage indisponible pour ce langage' };
+          // Monaco n'écrit la raison que dans sa console.
+          const reject = (rejectReason: string) => (toast(rejectReason, 'error'), { edits: [], rejectReason });
+          if (!client) return reject('Renommage indisponible pour ce langage');
           try {
             const edit = await client.rpc.request<lsp.WorkspaceEdit>('textDocument/rename', { ...at(model, position), newName });
             await this.applyEdit(edit);
             return { edits: [] };
           } catch (e) {
-            return { edits: [], rejectReason: cleanError(e) };
+            return reject(cleanError(e));
           }
         },
       }),

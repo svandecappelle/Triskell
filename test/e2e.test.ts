@@ -476,6 +476,67 @@ describe.concurrent('application', () => {
     expect(third.errors).toEqual([]);
   });
 
+  test('Go : définition, références, renommage, survol, symboles et mise en forme', async (ctx) => {
+    const root = project();
+    mkdirSync(join(root, 'calc'));
+    writeFileSync(join(root, 'calc', 'calc.go'), 'package calc\n\n// Double multiplie par deux.\nfunc Double(n int) int { return 2 * n }\n');
+    writeFileSync(join(root, 'main.go'), 'package main\n\nimport (\n\t"fmt"\n\n\t"exemple/calc"\n)\n\nfunc Add(a, b int) int { return a + b }\n\nfunc main() {\n\tfmt.Println(calc.Double(2), calc.Double(Add(1, 2)))\n}\n');
+    const { page, errors, shot } = await launch(ctx, root);
+    // Monaco ignore F2 tant que l'éditeur défile vers le curseur.
+    const openRename = () => until(async () => {
+      await page.keyboard.press('F2');
+      return page.waitForSelector('.rename-box input:focus', { timeout: 1000 }).catch(() => null);
+    }, 'champ de renommage');
+    await openFile(page, 'main.go');
+    await ready(page, has('gopls') ? 'gopls' : 'triskell-go');
+    await cursor(page, 12, 21);
+    await page.keyboard.press('F12');
+    await page.waitForSelector('.tab.active:has-text("calc.go")');
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.getPosition())).toMatchObject({ lineNumber: 4, column: 6 });
+    await page.keyboard.press('Shift+F12');
+    await page.waitForSelector('.reference-zone-widget .monaco-list-row');
+    await shot('go-references');
+    await page.keyboard.press('Escape');
+    await cursor(page, 4, 8);
+    await openRename();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Doubler');
+    await page.keyboard.press('Enter');
+    await until(async () => (await value(page)).includes('func Doubler('), 'déclaration renommée');
+    await page.click('.tab:has-text("main.go")');
+    expect(await value(page)).toContain('calc.Doubler(2), calc.Doubler(Add(1, 2))');
+    // Un renommage qui casserait le code est refusé, avec la raison.
+    await cursor(page, 12, 21);
+    await openRename();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('doubler');
+    await page.keyboard.press('Enter');
+    if (!has('gopls')) await page.waitForSelector('text=ne compilerait plus');
+    await shot('go-renommage-refuse');
+    expect(await value(page)).toContain('calc.Doubler(2)');
+    await page.keyboard.press('Escape');
+
+    await cursor(page, 12, 21);
+    await page.evaluate(() => (window as any).__triskell.editors.editor.getAction('editor.action.showHover').run());
+    await page.waitForSelector('.monaco-hover:has-text("Double multiplie par deux")');
+    await shot('go-survol');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+Shift+o');
+    await page.waitForSelector('.quick-input-widget .monaco-list-row:has-text("Add")');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.quick-input-widget', { state: 'hidden' });
+    await page.waitForTimeout(300);
+
+    // La mise en forme se fait sans déplacer le curseur.
+    await cursor(page, 9, 40);
+    await page.keyboard.press('End');
+    await page.keyboard.type('\nvar   x=1');
+    await page.keyboard.press('Control+Shift+I');
+    await until(async () => (await value(page)).includes('\nvar x = 1\n'), 'mise en forme');
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.getPosition().lineNumber)).toBe(11);
+    expect(errors).toEqual([]);
+  });
+
   test('Git : blocs, historique, branches, conflit, remises et envoi', async (ctx) => {
     const root = project();
     const remote = tempDir('triskell-distant-');

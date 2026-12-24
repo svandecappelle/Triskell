@@ -64,6 +64,12 @@ export async function withOverlay<T>(open: Map<string, string>, use: (overlay: s
   }
 }
 
+/** gofmt voisin de `go`, ou celui du PATH. */
+export function gofmt(go: string): string {
+  const own = join(dirname(go), 'gofmt');
+  return existsSync(own) ? own : 'gofmt';
+}
+
 /**
  * Vérifie le paquet d'un dossier, tests compris, avec le texte non enregistré des fichiers ouverts.
  * Rend les diagnostics de chaque fichier ouvert de ce dossier.
@@ -75,9 +81,8 @@ export async function checkPackage(go: string, dir: string, open: Map<string, st
     const list = Promise.all(targets(dir, mine.map(([f]) => f)).map((t) =>
       exec(go, ['list', '-e', '-test', '-export', '-gcflags=-e', '-overlay', overlay, '-json=Error,DepsErrors', t], options)));
     // Un import introuvable empêche la compilation : gofmt garde la main sur la syntaxe.
-    const gofmt = join(dirname(go), 'gofmt');
     const syntax = Promise.all(mine.map(async ([file, input]) => {
-      const r = await exec(existsSync(gofmt) ? gofmt : 'gofmt', ['-e'], { ...options, input });
+      const r = await exec(gofmt(go), ['-e'], { ...options, input });
       return parseErrors(r.stderr.replaceAll('<standard input>', file), dir);
     }));
     // Le compilateur cite les copies temporaires, en chemin absolu ou relatif.

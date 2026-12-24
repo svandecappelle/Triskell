@@ -57,7 +57,7 @@ export class RpcClient {
     try {
       this.send({ jsonrpc: '2.0', id: msg.id, result: (await handler(msg.params)) ?? null });
     } catch (e) {
-      this.send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: String(e) } });
+      this.send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: e instanceof Error ? e.message : String(e) } });
     }
   }
 

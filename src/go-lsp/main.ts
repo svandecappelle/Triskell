@@ -1,16 +1,17 @@
-/** Serveur de langage Go minimal : erreurs et complétion, quand gopls n'est pas installé. */
+/** Serveur de langage Go minimal : erreurs, complétion, navigation, renommage et mise en forme, quand gopls n'est pas installé. */
 import { dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { encodeMessage, MessageDecoder } from '../shared/framing';
 import { RpcClient } from '../shared/rpc';
 import { checkPackage } from './check';
-import { byteOffset, Completer } from './complete';
+import { Analyzer, type Answer, byteOffset, format, type NavigateAction } from './analyze';
 
-const [, , go, helperSource] = process.argv;
+const [, , go, helperSources] = process.argv;
 const rpc = new RpcClient((msg) => process.stdout.write(encodeMessage(msg)));
 const docs = new Map<string, { uri: string; text: string }>();
+let root = process.cwd();
 const stopping = new AbortController();
-const completer = new Completer(go, helperSource, stopping.signal);
+const analyzer = new Analyzer(go, helperSources, stopping.signal);
 
 const timers = new Map<string, NodeJS.Timeout>();
 const running = new Set<string>();
@@ -26,11 +27,11 @@ const scheduleAll = () => new Set([...docs.keys()].map(dirname)).forEach((d) => 
 async function run(dir: string): Promise<void> {
   if (running.has(dir)) return void again.add(dir);
   running.add(dir);
-  const texts = new Map([...docs].map(([f, d]) => [f, d.text]));
+  const seen = texts();
   try {
-    for (const [file, diagnostics] of await checkPackage(go, dir, texts, stopping.signal)) {
+    for (const [file, diagnostics] of await checkPackage(go, dir, seen, stopping.signal)) {
       const doc = docs.get(file);
-      if (doc && doc.text === texts.get(file)) rpc.notify('textDocument/publishDiagnostics', { uri: doc.uri, diagnostics });
+      if (doc && doc.text === seen.get(file)) rpc.notify('textDocument/publishDiagnostics', { uri: doc.uri, diagnostics });
     }
   } catch (e) {
     if (!stopping.signal.aborted) rpc.notify('window/logMessage', { type: 1, message: String(e) });
@@ -40,13 +41,22 @@ async function run(dir: string): Promise<void> {
   }
 }
 
-rpc.on('initialize', () => ({ capabilities: { textDocumentSync: { openClose: true, change: 1, save: true }, completionProvider: { triggerCharacters: ['.'] } }, serverInfo: { name: 'triskell-go' } }));
+rpc.on('initialize', ({ rootPath }) => {
+  root = rootPath || root;
+  return {
+    capabilities: {
+      textDocumentSync: { openClose: true, change: 1, save: true }, completionProvider: { triggerCharacters: ['.'] },
+      definitionProvider: true, referencesProvider: true, renameProvider: true, hoverProvider: true, documentSymbolProvider: true, documentFormattingProvider: true,
+    },
+    serverInfo: { name: 'triskell-go' },
+  };
+});
 rpc.on('textDocument/didOpen', ({ textDocument: { uri, text } }) => {
   const file = fileURLToPath(uri);
   docs.set(file, { uri, text });
   schedule(dirname(file), 50);
   // Prépare la première complétion ; un échec sera signalé quand elle sera demandée.
-  completer.helper(dirname(file)).catch(() => {});
+  analyzer.helper(dirname(file)).catch(() => {});
 });
 rpc.on('textDocument/didChange', ({ textDocument: { uri }, contentChanges }) => {
   const file = fileURLToPath(uri);
@@ -59,21 +69,55 @@ rpc.on('textDocument/didClose', ({ textDocument: { uri } }) => {
 });
 // Un paquet modifié peut casser ceux qui l'importent.
 const changed = () => {
-  completer.invalidate();
+  analyzer.invalidate();
   scheduleAll();
 };
 rpc.on('textDocument/didSave', changed);
 rpc.on('workspace/didChangeWatchedFiles', changed);
-rpc.on('textDocument/completion', async ({ textDocument: { uri }, position }) => {
-  const file = fileURLToPath(uri);
-  const doc = docs.get(file);
-  if (!doc) return [];
-  try {
-    return await completer.complete(file, byteOffset(doc.text, position), new Map([...docs].map(([f, d]) => [f, d.text])));
-  } catch (e) {
-    if (!stopping.signal.aborted) rpc.notify('window/logMessage', { type: 1, message: String(e) });
-    throw e;
-  }
+/** Répond à une requête sur un fichier ouvert ; un échec est aussi noté dans le journal. */
+function answer<T>(method: string, empty: T, handler: (file: string, text: string, params: any) => Promise<T>): void {
+  rpc.on(method, async (params) => {
+    const file = fileURLToPath(params.textDocument.uri);
+    const doc = docs.get(file);
+    if (!doc) return empty;
+    try {
+      return await handler(file, doc.text, params);
+    } catch (e) {
+      if (!stopping.signal.aborted) rpc.notify('window/logMessage', { type: 1, message: String(e) });
+      throw e;
+    }
+  });
+}
+const texts = () => new Map([...docs].map(([f, d]) => [f, d.text]));
+const navigate = async (action: NavigateAction, file: string, text: string, params: any): Promise<Answer> => {
+  const r = await analyzer.navigate(action, file, params.position ? byteOffset(text, params.position) : 0, texts(), root, params.newName);
+  if (r.error) throw new Error(r.error);
+  return r;
+};
+const uriOf = (file: string) => docs.get(file)?.uri ?? pathToFileURL(file).toString();
+const locations = (r: Answer) => (r.locations ?? []).map((l) => ({ uri: uriOf(l.file), range: l.range }));
+
+answer('textDocument/completion', [], (file, text, { position }) => analyzer.complete(file, byteOffset(text, position), texts()));
+answer('textDocument/definition', [], async (file, text, p) => locations(await navigate('definition', file, text, p)));
+answer('textDocument/references', [], async (file, text, p) => {
+  const r = await navigate('references', file, text, p);
+  return locations(p.context?.includeDeclaration === false ? { locations: r.locations?.filter((l) => !l.decl) } : r);
+});
+answer('textDocument/hover', null, async (file, text, p) => {
+  const { hover } = await navigate('hover', file, text, p);
+  return (hover ? { contents: { kind: 'markdown', value: hover } } : null) as any;
+});
+answer('textDocument/documentSymbol', [], async (file, text, p) => (await navigate('symbols', file, text, p)).symbols ?? []);
+answer('textDocument/formatting', [], (file, text) => format(go, file, text, stopping.signal));
+answer('textDocument/rename', null, async (file, text, p) => {
+  const before = texts();
+  const r = await navigate('rename', file, text, p);
+  // Les positions ne valent que pour le texte analysé.
+  if ([...texts()].some(([f, t]) => before.has(f) && before.get(f) !== t)) throw new Error('Le texte a changé pendant le renommage : recommencez');
+  const changes: Record<string, object[]> = {};
+  for (const l of r.locations ?? []) (changes[uriOf(l.file)] ??= []).push({ range: l.range, newText: p.newName });
+  for (const message of r.warnings ?? []) rpc.notify('window/showMessage', { type: 2, message });
+  return { changes } as any;
 });
 rpc.on('shutdown', () => null);
 

@@ -24,7 +24,7 @@ export const FILES: Record<string, string> = {
   't/bad.t': 'use strict;\nuse warnings;\nuse Test::More tests => 1;\nok(0, "faux");\n',
 };
 
-setMaxListeners(50, process);
+setMaxListeners(200, process);
 export function tempDir(name: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), name)));
   process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
