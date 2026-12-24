@@ -74,6 +74,22 @@ textarea { resize: vertical; }
 .line-no { min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .code, .var-name, .var-value, .path { font-family: 'JetBrains Mono', 'DejaVu Sans Mono', monospace; font-size: 12px; }
 .git-status { width: 14px; font-weight: 700; color: var(--warning); }
+button.group { width: 100%; background: none; border: 0; border-radius: 0; justify-content: flex-start; gap: 4px; }
+button.group:hover { background: var(--hover); }
+.group-line { display: flex; align-items: center; padding-right: 8px; }
+.pair { display: flex; gap: 6px; } .pair > .primary { flex: 1; }
+.check { display: flex; gap: 6px; align-items: center; }
+.notice { margin: 4px 12px 8px; padding: 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--warning); border-radius: 4px; }
+.notice p { margin: 0 0 6px; }
+.row.commit { height: 24px; min-height: 24px; padding-top: 0; padding-bottom: 0; }
+.graph { flex-shrink: 0; } .graph path { fill: none; stroke-width: 1.6; }
+.ref { flex-shrink: 0; max-width: 130px; font-size: 11px; line-height: 16px; padding: 0 5px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
+.ref.head { border-color: var(--accent); color: var(--accent); }
+.commit-detail { padding: 2px 12px 6px 24px; border-bottom: 1px solid var(--line); }
+.commit-detail p { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.commit-detail .row { padding-left: 4px; }
+.diff-bar { padding: 4px 10px; border-bottom: 1px solid var(--line); background: var(--side); }
+.diff-tools { display: flex; align-items: center; gap: 6px; } .diff-tools button:not(.icon-button) { padding: 1px 8px; }
 .s-A, .s-new { color: var(--ok); } .s-D, .s-U { color: var(--error); }
 .t-passed { color: var(--ok); } .t-failed, .m-error { color: var(--error); } .t-running, .m-info { color: var(--accent); } .t-unknown, .t-skipped { color: var(--muted); } .m-warning { color: var(--warning); }
 .variable { gap: 4px; } .var-name { color: var(--accent); flex-shrink: 0; } .var-value { margin-left: 6px; }

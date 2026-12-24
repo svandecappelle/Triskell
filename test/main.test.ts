@@ -61,11 +61,11 @@ test('Git : du dépôt vide au commit, au diff et à la branche', async () => {
   await git.commit(root, '-premier « commit »');
   expect((await git.log(root))[0].subject).toBe('-premier « commit »');
   writeFileSync(join(root, 'app.py'), 'modifié\n');
-  expect(await git.original(root, 'app.py', false)).toContain('def add');
-  await git.discard(root, 'app.py');
+  expect(await git.content(root, '', 'app.py')).toContain('def add');
+  await git.discard(root, ['app.py']);
   expect(readFileSync(join(root, 'app.py'), 'utf8')).toContain('def add');
-  await git.checkout(root, 'essai', true);
-  expect((await git.branches(root)).includes('essai')).toBe(true);
+  await git.createBranch(root, 'essai');
+  expect((await git.branches(root)).some((b) => b.name === 'essai' && b.current)).toBe(true);
   await expect(git.push(root)).rejects.toThrow('Aucun dépôt distant');
 });
 

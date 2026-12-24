@@ -116,6 +116,7 @@ async function loadSettings(): Promise<void> {
 // ---- liaisons ----
 explorer.onOpen = (path) => void attempt(() => editors.open(path));
 explorer.onRenamed = (from, to) => void attempt(() => editors.renamed(from, to));
+explorer.onHistory = (path) => (showView('git'), void git.showHistory(path));
 search.onOpen = (hit) => void attempt(() => editors.open(hit.path, { line: hit.line, column: hit.column }));
 editors.onActive = (path) => {
   void explorer.reveal(path);
@@ -194,6 +195,7 @@ async function openFolder(path?: string | null): Promise<void> {
     editors.closeAll();
     panel.closeTerminals();
     tests.reset();
+    git.reset();
     Object.assign(workspace, opened);
     await loadSettings();
     welcome.hidden = true;
@@ -234,6 +236,12 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
     search.focus(selection && selection.startLineNumber === selection.endLineNumber ? e.getModel()?.getValueInRange(selection) : undefined);
   } },
   'view.git': { label: 'Afficher Git', run: () => showView('git') },
+  'git.history': { label: 'Historique Git du fichier actif', run: () => editors.path && (showView('git'), git.showHistory(editors.path)) },
+  'git.branch': { label: 'Changer de branche Git…', run: () => git.switchBranch() },
+  'git.fetch': { label: 'Git : vérifier les nouveautés distantes', run: () => git.fetch() },
+  'git.pull': { label: 'Git : récupérer (pull)', run: () => git.pull() },
+  'git.push': { label: 'Git : envoyer (push)', run: () => git.push() },
+  'git.stash': { label: 'Git : remiser les modifications', run: () => git.stash() },
   'view.panel': { label: 'Panneau inférieur', keys: 'ctrl+j', run: () => panel.toggle() },
   'zoom.in': { label: 'Agrandir le texte de la zone active', keys: 'ctrl+=', run: () => zoom.change(1) },
   'zoom.out': { label: 'Réduire le texte de la zone active', keys: 'ctrl+-', run: () => zoom.change(-1) },

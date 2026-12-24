@@ -38,7 +38,7 @@ interface Tab {
   key: string;
   path: string;
   model?: monaco.editor.ITextModel;
-  diff?: { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel; title: string };
+  diff?: { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel; title: string; toolbar?: HTMLElement };
   view?: monaco.editor.ICodeEditorViewState | null;
   saved: number;
   mtime: number;
@@ -63,6 +63,7 @@ export class EditorArea {
   private readonly tabBar = h('div', { class: 'tabs', role: 'tablist' });
   // monaco-component : les menus de Monaco s'attachent ici, hors de .monaco-editor, et y prennent leurs couleurs.
   private readonly codeHost = h('div', { class: 'editor-host monaco-component' });
+  private readonly diffBar = h('div', { class: 'diff-bar', hidden: true });
   private readonly diffHost = h('div', { class: 'editor-host monaco-component', hidden: true });
   private readonly empty = h('div', { class: 'empty' });
   private tabs: Tab[] = [];
@@ -85,9 +86,10 @@ export class EditorArea {
     };
     this.editor = monaco.editor.create(this.codeHost, { ...options, model: null });
     this.diffEditor = monaco.editor.createDiffEditor(this.diffHost, { ...options, readOnly: true, originalEditable: false });
+    this.diffEditor.getModifiedEditor().onDidChangeCursorPosition(() => this.onDiffCursor());
     this.bpDecorations = this.editor.createDecorationsCollection();
     this.currentLine = this.editor.createDecorationsCollection();
-    this.element = h('main', { class: 'editor-area' }, this.tabBar, this.codeHost, this.diffHost, this.empty);
+    this.element = h('main', { class: 'editor-area' }, this.tabBar, this.codeHost, this.diffBar, this.diffHost, this.empty);
     this.empty.append(
       h('h1', {}, 'Triskell'),
       h('p', {}, 'Ctrl+P pour ouvrir un fichier, Ctrl+Maj+P pour toutes les commandes.'),
@@ -194,20 +196,35 @@ export class EditorArea {
     return tab;
   }
 
-  openDiff(path: string, title: string, original: string, modified: string): void {
-    const key = `diff:${title}`;
+  /** Ligne du curseur dans la version modifiée de la comparaison affichée. */
+  get diffLine(): number {
+    return this.diffEditor.getModifiedEditor().getPosition()?.lineNumber ?? 1;
+  }
+  onDiffCursor: () => void = () => {};
+  revealDiffLine(line: number): void {
+    const editor = this.diffEditor.getModifiedEditor();
+    editor.setPosition({ lineNumber: Math.max(1, line), column: 1 });
+    editor.revealLineInCenter(Math.max(1, line));
+  }
+  isActive = (key: string) => this.active?.key === key;
+  closeDiff = (key: string) => this.close(key);
+
+  /** Rend la clé de l'onglet ; une comparaison déjà ouverte sur le même sujet est remplacée. */
+  openDiff(path: string, title: string, original: string, modified: string, toolbar?: HTMLElement): string {
+    const key = `diff:${path}:${title}`;
     this.close(key, true);
     const language = monaco.languages.getLanguages().find((l) => l.extensions?.some((e) => path.endsWith(e)))?.id;
     const tab: Tab = {
       key,
       path,
-      diff: { title, original: monaco.editor.createModel(original, language), modified: monaco.editor.createModel(modified, language) },
+      diff: { title, toolbar, original: monaco.editor.createModel(original, language), modified: monaco.editor.createModel(modified, language) },
       saved: 0,
       mtime: 0,
       readOnly: true,
     };
     this.tabs.push(tab);
     this.show(tab);
+    return key;
   }
 
   private show(tab: Tab | undefined): void {
@@ -216,6 +233,8 @@ export class EditorArea {
     this.codeHost.hidden = !tab?.model;
     this.diffHost.hidden = !tab?.diff;
     this.empty.hidden = !!tab;
+    this.diffBar.hidden = !tab?.diff?.toolbar;
+    this.diffBar.replaceChildren(...(tab?.diff?.toolbar ? [tab.diff.toolbar] : []));
     this.diffEditor.setModel(tab?.diff ?? null);
     this.editor.setModel(tab?.model ?? null);
     if (tab?.model) {

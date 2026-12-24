@@ -6,6 +6,7 @@ import { ask, attempt, contextMenu, h, icon, iconButton } from './ui';
 export class Explorer {
   readonly element: HTMLElement;
   onOpen: (path: string) => void = () => {};
+  onHistory: (path: string) => void = () => {};
   onRenamed: (from: string, to: string) => void = () => {};
   private readonly tree = h('div', { class: 'tree', role: 'tree' });
   private expanded = new Set<string>();
@@ -118,6 +119,7 @@ export class Explorer {
       { label: 'Nouveau dossier…', run: () => void this.create(true) },
       { label: 'Renommer…', run: () => void this.rename(e) },
       { label: 'Copier le chemin relatif', run: () => void navigator.clipboard.writeText(relative(e.path)) },
+      ...(e.dir ? [] : [{ label: 'Historique Git', run: () => this.onHistory(e.path) }]),
       { label: 'Mettre à la corbeille', run: () => void this.trash(e) },
     ]);
   }

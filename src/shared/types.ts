@@ -46,6 +46,47 @@ export interface GitFile {
   /** Lettre de statut : M, A, D, R, ?, U */
   status: string;
   staged: boolean;
+  /** Ancien nom d'un fichier renommé. */
+  from?: string;
+}
+export type GitOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert';
+export interface GitCommit {
+  hash: string;
+  parents: string[];
+  /** Branches et étiquettes posées sur ce commit. */
+  refs: string[];
+  author: string;
+  /** Secondes depuis 1970. */
+  time: number;
+  subject: string;
+}
+/** Fichier touché par un commit ou une remise ; `before` et `after` sont les révisions à comparer. */
+export interface GitChange {
+  path: string;
+  from: string;
+  status: string;
+  before: string;
+  after: string;
+}
+export interface GitBranch {
+  name: string;
+  remote: boolean;
+  current: boolean;
+  upstream: string;
+  ahead: number;
+  behind: number;
+}
+export interface GitStash {
+  index: number;
+  hash: string;
+  time: number;
+  message: string;
+}
+export interface GitHunk {
+  id: string;
+  /** Première ligne et nombre de lignes du côté modifié. */
+  line: number;
+  count: number;
 }
 export interface GitStatus {
   repo: boolean;
@@ -55,6 +96,8 @@ export interface GitStatus {
   ahead: number;
   behind: number;
   files: GitFile[];
+  /** Fusion, rebasage… interrompu, à terminer ou à abandonner. */
+  operation?: GitOperation;
 }
 export type TestState = 'unknown' | 'running' | 'passed' | 'failed' | 'skipped';
 export interface TestItem {

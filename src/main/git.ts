@@ -1,9 +1,24 @@
-import type { GitFile, GitStatus } from '../shared/types';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import type { GitBranch, GitChange, GitCommit, GitFile, GitHunk, GitOperation, GitStash, GitStatus } from '../shared/types';
 import { exec } from './exec';
 
+/** Un nom venu de l'interface ne doit jamais passer pour une option. */
+function name(value: string): string {
+  if (!value.trim() || value.startsWith('-')) throw new Error(`Nom refusé : « ${value} »`);
+  return value;
+}
+function revision(value: string): string {
+  if (!/^[0-9a-f]{40,64}(\^\d?)?$/.test(value)) throw new Error('Commit invalide');
+  return value;
+}
+
 async function git(cwd: string, args: string[], input?: string): Promise<string> {
-  const r = await exec('git', args, { cwd, input, env: { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C.UTF-8' } });
-  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `git ${args[0]} a échoué`);
+  // Un fichier nommé « *.py » ne désigne que lui. Sans chemin, rien à protéger, et « git stash » s'en trouverait faussé.
+  const literal = args.includes('--') ? { GIT_LITERAL_PATHSPECS: '1' } : {};
+  const r = await exec('git', args, { cwd, input, env: { GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', LC_ALL: 'C.UTF-8', ...literal } });
+  if (r.code !== 0) throw new Error(`${r.stdout}${r.stderr}`.trim() || `git ${args[0]} a échoué`);
   return r.stdout;
 }
 
@@ -23,9 +38,9 @@ export function parseStatus(raw: string): Omit<GitStatus, 'repo' | 'root'> {
     else if (r[0] === '1' || r[0] === '2') {
       const fields = r.split(' ');
       const path = fields.slice(r[0] === '1' ? 8 : 9).join(' ');
-      if (r[0] === '2') i++; // ancien nom, dans l'enregistrement suivant
+      const from = r[0] === '2' ? records[++i] : undefined; // ancien nom, dans l'enregistrement suivant
       const [index, tree] = fields[1];
-      if (index !== '.') out.files.push({ path, status: index, staged: true });
+      if (index !== '.') out.files.push({ path, status: index, staged: true, ...(from !== undefined && { from }) });
       if (tree !== '.') out.files.push({ path, status: tree, staged: false });
     }
   }
@@ -35,10 +50,12 @@ export function parseStatus(raw: string): Omit<GitStatus, 'repo' | 'root'> {
 export async function status(cwd: string): Promise<GitStatus> {
   const none: GitStatus = { repo: false, root: cwd, branch: '', upstream: '', ahead: 0, behind: 0, files: [] };
   try {
-    const root = (await git(cwd, ['rev-parse', '--show-toplevel'])).replace(/\n$/, '');
+    const [root, dir] = (await git(cwd, ['rev-parse', '--show-toplevel', '--absolute-git-dir'])).split('\n');
     // Sans verrou optionnel : sinon « status » réécrit l'index et relance la surveillance.
     const raw = await git(root, ['--no-optional-locks', 'status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all']);
-    return { repo: true, root, ...parseStatus(raw) };
+    const markers: [string, GitOperation][] = [['rebase-merge', 'rebase'], ['rebase-apply', 'rebase'], ['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']];
+    const operation = markers.find(([f]) => existsSync(join(dir, f)))?.[1];
+    return { repo: true, root, operation, ...parseStatus(raw) };
   } catch {
     return none;
   }
@@ -50,32 +67,165 @@ export async function unstage(root: string, paths: string[]): Promise<void> {
   const hasHead = (await exec('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root })).code === 0;
   await git(root, hasHead ? ['restore', '--staged', '--', ...paths] : ['rm', '--cached', '-q', '--', ...paths]);
 }
-export const discard = (root: string, path: string) => git(root, ['restore', '--', path]);
-export const commit = (root: string, message: string) => git(root, ['commit', '-F', '-'], message);
-export const branches = async (root: string) =>
-  (await git(root, ['branch', '--format=%(refname:short)', '--sort=-committerdate'])).split('\n').filter(Boolean);
-export const checkout = (root: string, branch: string, create: boolean) =>
-  git(root, create ? ['switch', '-c', branch] : ['switch', branch]);
-export const pull = (root: string) => git(root, ['pull', '--ff-only']);
+export const discard = (root: string, paths: string[]) => git(root, ['restore', '--', ...paths]);
+
+// ---- commits ----
+export const commit = (root: string, message: string, amend = false) => git(root, ['commit', ...(amend ? ['--amend'] : []), '-F', '-'], message);
+export const lastMessage = async (root: string) => (await git(root, ['log', '-1', '--format=%B'])).trim();
+
+/** Retire le dernier commit en gardant ses modifications indexées ; rend son message. */
+export async function undoCommit(root: string): Promise<string> {
+  const message = await lastMessage(root);
+  const first = (await exec('git', ['rev-parse', '--verify', '-q', 'HEAD^'], { cwd: root })).code !== 0;
+  await git(root, first ? ['update-ref', '-d', 'HEAD'] : ['reset', '--soft', 'HEAD^']);
+  return message;
+}
+
+/** Commits les plus récents : ceux de la branche et de sa version distante, de toutes les branches, ou d'un fichier. */
+export async function log(root: string, options: { limit?: number; all?: boolean; path?: string } = {}): Promise<GitCommit[]> {
+  if ((await exec('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root })).code !== 0) return [];
+  const { limit = 50, all, path } = options;
+  const upstream = !all && !path && (await exec('git', ['rev-parse', '--verify', '-q', '@{u}'], { cwd: root })).code === 0;
+  const raw = await git(root, ['log', '-z', `-${limit}`, '--format=%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s',
+    ...(path ? ['--follow'] : ['--topo-order']), ...(all && !path ? ['--branches', '--remotes', '--tags'] : []), 'HEAD', ...(upstream ? ['@{u}'] : []), '--', ...(path ? [path] : [])]);
+  return raw.split('\0').filter(Boolean).map((r) => {
+    const [hash, parents, refs, author, time, subject] = r.split('\x1f');
+    return { hash, parents: parents.split(' ').filter(Boolean), refs: refs.split(', ').filter(Boolean), author, time: Number(time), subject };
+  });
+}
+
+function parseChanges(raw: string, before: string, after: string): GitChange[] {
+  const out: GitChange[] = [];
+  const f = raw.split('\0');
+  for (let i = 0; i + 1 < f.length; ) {
+    const status = f[i++][0];
+    const from = f[i++];
+    out.push({ status, from, path: status === 'R' || status === 'C' ? f[i++] : from, before, after });
+  }
+  return out;
+}
+
+/** Message complet et fichiers d'un commit, comparé à son premier parent. */
+export async function show(root: string, hash: string): Promise<{ message: string; changes: GitChange[] }> {
+  const [message, raw] = await Promise.all([
+    git(root, ['log', '-1', '--format=%B', revision(hash)]),
+    exec('git', ['rev-parse', '--verify', '-q', `${hash}^1`], { cwd: root }).then((r) =>
+      git(root, r.code === 0 ? ['diff', '--name-status', '-z', '-M', `${hash}^1`, hash] : ['diff-tree', '--root', '--no-commit-id', '-r', '--name-status', '-z', hash])),
+  ]);
+  return { message: message.trim(), changes: parseChanges(raw, `${hash}^1`, hash) };
+}
+
+export const cherryPick = (root: string, hash: string) => git(root, ['cherry-pick', revision(hash)]);
+export async function revert(root: string, hash: string): Promise<void> {
+  const merge = (await exec('git', ['rev-parse', '--verify', '-q', `${revision(hash)}^2`], { cwd: root })).code === 0;
+  await git(root, ['revert', '--no-edit', ...(merge ? ['-m', '1'] : []), hash]);
+}
+
+// ---- branches et dépôts distants ----
+export async function branches(root: string): Promise<GitBranch[]> {
+  const raw = await git(root, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%1f%(symref)%1f%(HEAD)%1f%(upstream:short)%1f%(upstream:track)', 'refs/heads', 'refs/remotes']);
+  return raw.split('\n').filter(Boolean).map((l) => l.split('\x1f')).filter(([, symref]) => !symref).map(([ref, , head, upstream, track]) => ({
+    name: ref.replace(/^refs\/(heads|remotes)\//, ''),
+    remote: ref.startsWith('refs/remotes/'),
+    current: head === '*',
+    upstream,
+    ahead: Number(/ahead (\d+)/.exec(track)?.[1] ?? 0),
+    behind: Number(/behind (\d+)/.exec(track)?.[1] ?? 0),
+  }));
+}
+export const checkout = (root: string, branch: string) => git(root, ['switch', name(branch)]);
+export const createBranch = (root: string, branch: string, from?: string) => git(root, ['switch', '--no-track', '-c', name(branch), ...(from ? [revision(from)] : [])]);
+/** Branche distante : passe sur la branche locale du même nom, créée au besoin. */
+export async function checkoutRemote(root: string, branch: string): Promise<void> {
+  const local = name(branch).slice(branch.indexOf('/') + 1);
+  const known = (await branches(root)).some((b) => !b.remote && b.name === local);
+  await git(root, known ? ['switch', name(local)] : ['switch', '--track', '-c', name(local), branch]);
+}
+export const renameBranch = (root: string, from: string, to: string) => git(root, ['branch', '-m', name(from), name(to)]);
+/** Sans `force`, Git refuse de perdre des commits qui ne sont nulle part ailleurs. */
+export const deleteBranch = (root: string, branch: string, force: boolean) => git(root, ['branch', force ? '-D' : '-d', name(branch)]);
+export const merge = (root: string, branch: string) => git(root, ['merge', '--no-edit', name(branch)]);
+
+export const remotes = async (root: string) => (await git(root, ['remote'])).split('\n').filter(Boolean);
+export const addRemote = (root: string, url: string) => git(root, ['remote', 'add', 'origin', name(url)]);
+export const fetch = (root: string) => git(root, ['fetch', '--all', '--prune']);
+export const pull = (root: string, mode: 'ff' | 'merge' | 'rebase' = 'ff') =>
+  git(root, ['pull', ...{ ff: ['--ff-only'], merge: ['--no-rebase', '--no-edit'], rebase: ['--rebase'] }[mode]]);
 export async function push(root: string): Promise<void> {
   const { upstream, branch } = await status(root);
   if (upstream) return void (await git(root, ['push']));
-  const remotes = (await git(root, ['remote'])).split('\n').filter(Boolean);
-  if (!remotes.length) throw new Error('Aucun dépôt distant configuré');
-  await git(root, ['push', '-u', remotes.includes('origin') ? 'origin' : remotes[0], branch]);
+  const known = await remotes(root);
+  if (!known.length) throw new Error('Aucun dépôt distant configuré');
+  await git(root, ['push', '-u', known.includes('origin') ? 'origin' : known[0], name(branch)]);
 }
-export const log = async (root: string) =>
-  (await git(root, ['log', '-30', '--format=%h%x09%s%x09%an%x09%ar']).catch(() => ''))
-    .split('\n')
-    .filter(Boolean)
-    .map((l) => {
-      const [hash, subject, author, date] = l.split('\t');
-      return { hash, subject, author, date };
-    });
 
-/** Version de référence pour le diff : HEAD pour un fichier indexé, l'index sinon. */
-export async function original(root: string, path: string, staged: boolean): Promise<string> {
-  const r = await exec('git', ['show', `${staged ? 'HEAD' : ''}:${path}`], { cwd: root });
+// ---- opération interrompue et conflits ----
+export async function finish(root: string, action: 'continue' | 'abort'): Promise<void> {
+  const { operation } = await status(root);
+  if (!operation) throw new Error('Aucune opération en cours');
+  if (operation === 'merge' && action === 'continue') return void (await git(root, ['commit', '--no-edit']));
+  await git(root, [operation, `--${action}`]);
+}
+/** Garde entièrement une des deux versions d'un fichier en conflit, y compris si elle l'a supprimé. */
+export async function resolve(root: string, path: string, side: 'current' | 'incoming'): Promise<void> {
+  const stages = await git(root, ['ls-files', '-u', '-z', '--', path]);
+  const present = stages.split('\0').some((l) => l.split('\t')[0].endsWith(side === 'current' ? ' 2' : ' 3'));
+  if (!present) return void (await git(root, ['rm', '-q', '--', path]));
+  await git(root, ['checkout', side === 'current' ? '--ours' : '--theirs', '--', path]);
+  await git(root, ['add', '--', path]);
+}
+
+// ---- remises ----
+export async function stashes(root: string): Promise<GitStash[]> {
+  const raw = await git(root, ['stash', 'list', '-z', '--format=%H%x1f%at%x1f%gs']);
+  return raw.split('\0').filter(Boolean).map((r, index) => {
+    const [hash, time, message] = r.split('\x1f');
+    return { index, hash, time: Number(time), message };
+  });
+}
+export const stashPush = (root: string, message: string) => git(root, ['stash', 'push', '--include-untracked', ...(message ? ['-m', message] : [])]);
+export async function stashDo(root: string, action: 'apply' | 'pop' | 'drop', stash: GitStash): Promise<void> {
+  // Les numéros glissent dès qu'une remise est ajoutée ou retirée ailleurs.
+  if ((await stashes(root))[stash.index]?.hash !== stash.hash) throw new Error('La liste des remises a changé : réessayez');
+  await git(root, ['stash', action, `stash@{${stash.index}}`]);
+}
+export async function stashShow(root: string, hash: string): Promise<GitChange[]> {
+  const tracked = parseChanges(await git(root, ['diff', '--name-status', '-z', '-M', `${revision(hash)}^1`, hash]), `${hash}^1`, hash);
+  const extra = await exec('git', ['ls-tree', '-r', '-z', '--name-only', `${hash}^3`], { cwd: root });
+  const untracked = extra.code === 0 ? extra.stdout.split('\0').filter(Boolean) : [];
+  return [...tracked, ...untracked.map((path) => ({ path, from: path, status: 'A', before: `${hash}^1`, after: `${hash}^3` }))];
+}
+
+// ---- contenu et blocs ----
+/** Texte d'un fichier dans une révision, « HEAD » ou l'index (« ») ; vide s'il n'y est pas. */
+export async function content(root: string, rev: string, path: string): Promise<string> {
+  const at = rev === '' || rev === 'HEAD' ? rev : revision(rev);
+  const r = await exec('git', ['show', `${at}:${path}`], { cwd: root });
+  if (r.stdout.includes('\0')) throw new Error('Fichier binaire : comparaison impossible');
   return r.code === 0 ? r.stdout : '';
 }
-export const indexed = (root: string, path: string) => original(root, path, false);
+
+interface Patch extends GitHunk {
+  text: string;
+}
+async function patches(root: string, path: string, staged: boolean): Promise<Patch[]> {
+  const raw = await git(root, ['diff', ...(staged ? ['--cached'] : []), '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--', path]);
+  // Un texte qui n'est pas en UTF-8 serait abîmé par l'aller-retour.
+  if (raw.includes('\ufffd')) return [];
+  const [head, ...hunks] = raw.split(/^(?=@@ )/m);
+  // Création et suppression se traitent fichier par fichier.
+  if (/^(new|deleted) file mode/m.test(head)) return [];
+  return hunks.map((h) => {
+    const [, line, count] = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(h)!;
+    return { id: createHash('sha256').update(h).digest('hex'), line: Number(line), count: Number(count ?? 1), text: head + h };
+  });
+}
+export const hunks = async (root: string, path: string, staged: boolean): Promise<GitHunk[]> =>
+  (await patches(root, path, staged)).map(({ id, line, count }) => ({ id, line, count }));
+
+/** Indexe, désindexe ou annule un seul bloc, à condition qu'il soit toujours celui qui est affiché. */
+export async function applyHunk(root: string, path: string, staged: boolean, id: string, action: 'stage' | 'unstage' | 'discard'): Promise<void> {
+  const patch = (await patches(root, path, staged)).find((p) => p.id === id);
+  if (!patch) throw new Error('Le fichier a changé depuis l’affichage : comparaison actualisée');
+  await git(root, ['apply', '--unidiff-zero', '--whitespace=nowarn', ...{ stage: ['--cached'], unstage: ['--cached', '-R'], discard: ['-R'] }[action], '-'], patch.text);
+}

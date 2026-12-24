@@ -2,7 +2,7 @@ import { dialog, shell, type BrowserWindow } from 'electron';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import * as pty from 'node-pty';
-import type { LaunchConfig, LspServer, MainEvents, TestItem } from '../shared/types';
+import type { GitStash, LaunchConfig, LspServer, MainEvents, TestItem } from '../shared/types';
 import { debugPlan, type DebugRequest, expand, perlIncludes, preflight } from './debug';
 import * as files from './files';
 import * as git from './git';
@@ -192,19 +192,35 @@ export function createApi(window: BrowserWindow, userData: string) {
     gitInit: () => git.init(trustedRoot()),
     gitStage: async (paths: string[]) => git.stage(await gitRoot(), paths),
     gitUnstage: async (paths: string[]) => git.unstage(await gitRoot(), paths),
-    gitDiscard: async (path: string, untracked: boolean) => {
-      const r = await gitRoot();
-      if (untracked) await shell.trashItem(writable(join(r, path)));
-      else await git.discard(r, path);
-    },
-    gitCommit: async (message: string) => git.commit(await gitRoot(), message),
+    gitDiscard: async (paths: string[]) => git.discard(await gitRoot(), paths),
+    gitTrash: async (path: string) => shell.trashItem(writable(join(await gitRoot(), path))),
+    gitCommit: async (message: string, amend: boolean) => git.commit(await gitRoot(), message, amend),
+    gitLastMessage: async () => git.lastMessage(await gitRoot()),
+    gitUndoCommit: async () => git.undoCommit(await gitRoot()),
+    gitLog: async (options: { limit?: number; all?: boolean; path?: string }) => git.log(await gitRoot(), options),
+    gitShow: async (hash: string) => git.show(await gitRoot(), hash),
+    gitCherryPick: async (hash: string) => git.cherryPick(await gitRoot(), hash),
+    gitRevert: async (hash: string) => git.revert(await gitRoot(), hash),
     gitBranches: async () => git.branches(await gitRoot()),
-    gitCheckout: async (branch: string, create: boolean) => git.checkout(await gitRoot(), branch, create),
-    gitPull: async () => git.pull(await gitRoot()),
+    gitCheckout: async (branch: string, remote: boolean) => (remote ? git.checkoutRemote : git.checkout)(await gitRoot(), branch),
+    gitCreateBranch: async (branch: string, from?: string) => git.createBranch(await gitRoot(), branch, from),
+    gitRenameBranch: async (from: string, to: string) => git.renameBranch(await gitRoot(), from, to),
+    gitDeleteBranch: async (branch: string, force: boolean) => git.deleteBranch(await gitRoot(), branch, force),
+    gitMerge: async (branch: string) => git.merge(await gitRoot(), branch),
+    gitRemotes: async () => git.remotes(await gitRoot()),
+    gitAddRemote: async (url: string) => git.addRemote(await gitRoot(), url),
+    gitFetch: async () => git.fetch(await gitRoot()),
+    gitPull: async (mode?: 'ff' | 'merge' | 'rebase') => git.pull(await gitRoot(), mode),
     gitPush: async () => git.push(await gitRoot()),
-    gitLog: async () => git.log(await gitRoot()),
-    gitOriginal: async (path: string, staged: boolean) => git.original(await gitRoot(), path, staged),
-    gitIndexed: async (path: string) => git.indexed(await gitRoot(), path),
+    gitFinish: async (action: 'continue' | 'abort') => git.finish(await gitRoot(), action),
+    gitResolve: async (path: string, side: 'current' | 'incoming') => git.resolve(await gitRoot(), path, side),
+    gitStashes: async () => git.stashes(await gitRoot()),
+    gitStashPush: async (message: string) => git.stashPush(await gitRoot(), message),
+    gitStashDo: async (action: 'apply' | 'pop' | 'drop', stash: GitStash) => git.stashDo(await gitRoot(), action, stash),
+    gitStashShow: async (hash: string) => git.stashShow(await gitRoot(), hash),
+    gitContent: async (rev: string, path: string) => git.content(await gitRoot(), rev, path),
+    gitHunks: async (path: string, staged: boolean) => git.hunks(await gitRoot(), path, staged),
+    gitApplyHunk: async (path: string, staged: boolean, id: string, action: 'stage' | 'unstage' | 'discard') => git.applyHunk(await gitRoot(), path, staged, id, action),
   };
   const gitRoot = async () => {
     const s = await git.status(trustedRoot());

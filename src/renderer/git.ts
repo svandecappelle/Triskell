@@ -1,28 +1,76 @@
-import type { GitFile, GitStatus } from '../shared/types';
+import { graph } from '../shared/git-graph';
+import type { GitBranch, GitChange, GitCommit, GitFile, GitHunk, GitStash, GitStatus } from '../shared/types';
 import { api, basename, dirname, workspace } from './context';
 import type { EditorArea } from './editor';
-import { ask, attempt, h, iconButton, pick, toast } from './ui';
+import { drawRow } from './git-graph';
+import { ask, attempt, cleanError, contextMenu, h, icon, iconButton, pick, toast } from './ui';
 
 const LABELS: Record<string, string> = { M: 'Modifié', A: 'Ajouté', D: 'Supprimé', R: 'Renommé', C: 'Copié', T: 'Type modifié', U: 'Conflit', '?': 'Non suivi' };
+const OPERATIONS = { merge: 'Fusion', rebase: 'Rebasage', 'cherry-pick': 'Report de commit', revert: 'Annulation de commit' };
+const PAGE = 50;
+
+const relativeFormat = new Intl.RelativeTimeFormat('fr', { numeric: 'auto' });
+function ago(time: number): string {
+  const seconds = time - Date.now() / 1000;
+  for (const [unit, size] of [['year', 31_536_000], ['month', 2_592_000], ['day', 86_400], ['hour', 3600], ['minute', 60]] as const) {
+    if (Math.abs(seconds) >= size) return relativeFormat.format(Math.round(seconds / size), unit);
+  }
+  return 'à l’instant';
+}
+
+interface Data {
+  commits: GitCommit[];
+  branches: GitBranch[];
+  stashes: GitStash[];
+}
+interface OpenDiff {
+  key: string;
+  file: GitFile;
+  hunks: GitHunk[];
+}
 
 export class GitView {
   readonly element: HTMLElement;
   onStatus: (s: GitStatus) => void = () => {};
   private readonly body = h('div', { class: 'scroll' });
   private readonly message = h('textarea', { placeholder: 'Message de commit (Ctrl+Entrée)', ariaLabel: 'Message de commit', rows: 3 });
+  private readonly amend = h('input', { type: 'checkbox', onchange: () => void this.toggleAmend() });
   private status?: GitStatus;
+  private data: Data = { commits: [], branches: [], stashes: [] };
   private running = false;
   private again = false;
+  private busy = '';
+
+  private readonly collapsed = new Set<string>(JSON.parse(localStorage.getItem('git-collapsed') ?? '["branches"]'));
+  private readonly details = new Map<string, { message?: string; changes: GitChange[] }>();
+  private limit = PAGE;
+  private all = false;
+  private file = '';
+  private diffOpen?: OpenDiff;
 
   constructor(private readonly editors: EditorArea) {
     this.message.addEventListener('keydown', (e) => e.key === 'Enter' && e.ctrlKey && void this.commit());
     this.element = h('section', { class: 'view' },
       h('header', {}, h('h2', {}, 'Git'),
         iconButton('git-branch', 'Changer de branche', () => void this.switchBranch()),
-        iconButton('arrow-down', 'Récupérer (pull)', () => void this.act(() => api.gitPull(), 'Branche à jour')),
-        iconButton('arrow-up', 'Envoyer (push)', () => void this.act(() => api.gitPush(), 'Commits envoyés')),
-        iconButton('refresh', 'Actualiser', () => void this.refresh())),
+        iconButton('arrow-down', 'Récupérer (pull)', () => void this.pull()),
+        iconButton('arrow-up', 'Envoyer (push)', () => void this.push()),
+        iconButton('archive', 'Remiser les modifications', () => void this.stash()),
+        iconButton('refresh', 'Actualiser', () => void this.refresh()),
+        iconButton('ellipsis', 'Autres actions', (e) => this.menu(e))),
       this.body);
+    editors.onDiffCursor = () => this.updateToolbar();
+  }
+
+  private menu(e: MouseEvent): void {
+    if (!this.status?.repo) return;
+    contextMenu(e, [
+      { label: 'Vérifier les nouveautés distantes (fetch)', run: () => void this.fetch() },
+      { label: 'Nouvelle branche…', run: () => void this.newBranch() },
+      { label: 'Fusionner une branche…', run: () => void this.pickMerge() },
+      { label: 'Annuler le dernier commit…', run: () => void this.undoCommit() },
+      { label: 'Ajouter un dépôt distant…', run: () => void this.addRemote() },
+    ]);
   }
 
   async refresh(): Promise<void> {
@@ -32,65 +80,211 @@ export class GitView {
     }
     if (this.running) return void (this.again = true);
     this.running = true;
-    this.status = await attempt(() => api.gitStatus());
+    const status = await attempt(() => api.gitStatus());
+    // L'historique et les branches ne sont lus que si la vue est affichée.
+    if (status?.repo && !this.element.hidden) {
+      const [commits, branches, stashes] = await Promise.all([
+        attempt(() => api.gitLog({ limit: this.limit, all: this.all, path: this.file || undefined })), attempt(() => api.gitBranches()), attempt(() => api.gitStashes()),
+      ]);
+      this.data = { commits: commits ?? [], branches: branches ?? [], stashes: stashes ?? [] };
+    }
     this.running = false;
     if (this.again) {
       this.again = false;
       return this.refresh();
     }
-    if (!this.status) return;
-    this.onStatus(this.status);
-    await this.render(this.status);
+    if (!status) return;
+    const interrupted = status.operation && status.operation !== this.status?.operation;
+    this.status = status;
+    this.onStatus(status);
+    this.render();
+    if (interrupted) this.body.scrollTop = 0;
+    await this.refreshDiff();
   }
 
-  private async act(action: () => Promise<unknown>, done?: string): Promise<void> {
-    await attempt(async () => {
+  /** Oublie ce qui concerne le dossier précédent. */
+  reset(): void {
+    this.status = undefined;
+    this.diffOpen = undefined;
+    this.details.clear();
+    this.file = '';
+    this.limit = PAGE;
+    this.amend.checked = false;
+  }
+
+  /** Une seule commande qui modifie le dépôt à la fois. */
+  private async act(label: string, action: () => Promise<unknown>, done?: string): Promise<boolean> {
+    if (this.busy) {
+      toast(`Git est occupé : ${this.busy}`);
+      return false;
+    }
+    this.busy = label;
+    this.element.classList.add('busy');
+    const conflicts = (s?: GitStatus) => s?.files.filter((f) => f.status === 'U').length ?? 0;
+    const before = conflicts(this.status);
+    let error = '';
+    try {
       await action();
-      if (done) toast(done);
-    });
+    } catch (e) {
+      error = cleanError(e);
+    }
+    this.busy = '';
+    this.element.classList.remove('busy');
     await this.refresh();
+    if (error && conflicts(this.status) > before) toast('Des fichiers sont en conflit : réglez-les dans la section « Conflits ».', 'error');
+    else if (error) toast(error, 'error');
+    else if (done) toast(done);
+    return !error;
   }
 
-  private async render(s: GitStatus): Promise<void> {
+  // ---- affichage ----
+  private render(): void {
+    const s = this.status!;
     if (!s.repo) {
-      this.body.replaceChildren(h('p', { class: 'hint' }, 'Ce dossier n’est pas un dépôt Git.'), h('button', { class: 'primary', onclick: () => void this.act(() => api.gitInit()) }, 'Initialiser un dépôt'));
+      this.body.replaceChildren(h('p', { class: 'hint' }, 'Ce dossier n’est pas un dépôt Git.'),
+        h('div', { class: 'form' }, h('button', { class: 'primary', onclick: () => void this.act('initialisation', () => api.gitInit()) }, 'Initialiser un dépôt')));
       return;
     }
     const staged = s.files.filter((f) => f.staged);
-    const changes = s.files.filter((f) => !f.staged);
-    const log = (await attempt(() => api.gitLog())) ?? [];
+    const conflicts = s.files.filter((f) => f.status === 'U');
+    const changes = s.files.filter((f) => !f.staged && f.status !== 'U');
+    const tracked = changes.filter((f) => f.status !== '?');
     const typing = document.activeElement === this.message;
-    this.body.replaceChildren(
+    const scroll = this.body.scrollTop;
+    const { commits, branches, stashes } = this.data;
+    const all = !staged.length && !this.amend.checked && changes.length > 0;
+    const count = all ? changes.length : staged.length;
+    const canCommit = !conflicts.length && (count > 0 || this.amend.checked);
+
+    this.body.replaceChildren(...[
+      s.operation && this.operation(s, conflicts.length),
       h('div', { class: 'form' }, this.message,
-        h('button', { class: 'primary', disabled: !staged.length, onclick: () => void this.commit() }, `Valider ${staged.length} fichier(s)`)),
-      this.section('Indexé', staged, iconButton('remove', 'Tout désindexer', () => void this.act(() => api.gitUnstage(staged.map((f) => f.path))))),
-      this.section('Modifications', changes, iconButton('add', 'Tout indexer', () => void this.act(() => api.gitStage(changes.map((f) => f.path))))),
-      h('div', { class: 'group' }, 'Historique'),
-      ...log.map((c) => h('div', { class: 'row static', title: `${c.hash} — ${c.author}, ${c.date}\n${c.subject}` }, h('small', { class: 'line-no' }, c.hash), h('span', {}, c.subject))),
-    );
+        h('label', { class: 'check' }, this.amend, 'Corriger le dernier commit'),
+        h('div', { class: 'pair' },
+          h('button', { class: 'primary', disabled: !canCommit, title: all ? 'Rien n’est indexé : toutes les modifications seront validées' : '', onclick: () => void this.commit() },
+            this.amend.checked ? 'Corriger le commit' : all ? `Tout valider (${count})` : `Valider ${count} fichier(s)`),
+          h('button', { disabled: !canCommit, title: 'Valider puis envoyer au dépôt distant', onclick: () => void this.commit(true) }, 'et envoyer'))),
+      conflicts.length > 0 && this.files('conflicts', 'Conflits', conflicts),
+      this.files('staged', 'Indexé', staged, iconButton('remove', 'Tout désindexer', () => void this.act('désindexation', () => api.gitUnstage(paths(staged))))),
+      this.files('changes', 'Modifications', changes,
+        tracked.length > 0 && iconButton('discard', 'Annuler toutes les modifications', () => void this.discardAll(tracked)),
+        iconButton('add', 'Tout indexer', () => void this.act('indexation', () => api.gitStage(paths(changes))))),
+      stashes.length > 0 && this.section('stashes', `Remises (${stashes.length})`, () => stashes.map((x) => this.stashRow(x))),
+      this.section('branches', `Branches (${branches.filter((b) => !b.remote).length})`, () => branches.map((b) => this.branchRow(b)), iconButton('add', 'Nouvelle branche', () => void this.newBranch())),
+      this.section('history', this.file ? `Historique : ${basename(this.file)}` : 'Historique', () => this.history(commits),
+        this.file ? iconButton('close', 'Revenir à l’historique complet', () => void this.showHistory('')) : iconButton('git-merge', this.all ? 'Voir la branche actuelle seulement' : 'Voir toutes les branches', () => {
+          this.all = !this.all;
+          void this.refresh();
+        })),
+    ].filter((x): x is HTMLElement => !!x));
+    this.body.scrollTop = scroll;
     if (typing) this.message.focus();
   }
 
-  private section(title: string, files: GitFile[], action: HTMLElement): HTMLElement {
-    return h('div', {},
-      h('div', { class: 'group' }, h('span', {}, `${title} (${files.length})`), files.length > 0 && action),
-      ...files.map((f) => h('div', { class: 'row', tabIndex: 0, title: `${LABELS[f.status] ?? f.status} : ${f.path}`, onclick: () => void this.diff(f), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && void this.diff(f) },
+  private section(id: string, title: string, rows: () => HTMLElement[], ...actions: (HTMLElement | false)[]): HTMLElement {
+    const open = !this.collapsed.has(id);
+    return h('div', { class: `git-${id}` },
+      h('div', { class: 'group-line' },
+        h('button', { class: 'group', ariaExpanded: String(open), onclick: () => {
+          if (open) this.collapsed.add(id);
+          else this.collapsed.delete(id);
+          localStorage.setItem('git-collapsed', JSON.stringify([...this.collapsed]));
+          this.render();
+        } }, icon(open ? 'chevron-down' : 'chevron-right'), h('span', {}, title)),
+        ...actions),
+      ...(open ? rows() : []));
+  }
+
+  private row(props: Record<string, any>, run: () => unknown, ...children: (Node | string | false)[]): HTMLElement {
+    return h('div', { tabIndex: 0, ...props, class: `row ${props.class ?? ''}`, onclick: run, onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && e.target === e.currentTarget && run() }, ...children);
+  }
+
+  private files(id: string, title: string, files: GitFile[], ...actions: (HTMLElement | false)[]): HTMLElement {
+    return this.section(id, `${title} (${files.length})`, () => files.map((f) => {
+      const conflict = f.status === 'U';
+      return this.row({ title: `${LABELS[f.status] ?? f.status} : ${f.from ? `${f.from} → ` : ''}${f.path}`, oncontextmenu: (e: MouseEvent) => contextMenu(e, [
+        { label: 'Ouvrir le fichier', run: () => void attempt(() => this.editors.open(this.full(f.path))) },
+        { label: 'Historique du fichier', run: () => void this.showHistory(this.full(f.path)) },
+      ]) }, () => void attempt(() => this.diff(f)),
         h('span', { class: `git-status s-${f.status === '?' ? 'new' : f.status}` }, f.status),
         h('span', {}, basename(f.path)), h('small', {}, f.path.includes('/') ? dirname(f.path) : ''),
         h('span', { class: 'row-actions' },
-          !f.staged && f.status !== 'U' && iconButton('discard', 'Annuler les modifications', () => void this.discard(f)),
-          f.staged ? iconButton('remove', 'Désindexer', () => void this.act(() => api.gitUnstage([f.path]))) : iconButton('add', 'Indexer', () => void this.act(() => api.gitStage([f.path])))))),
-    );
+          conflict && iconButton('arrow-left', 'Garder la version actuelle (HEAD)', () => void this.resolve(f, 'current')),
+          conflict && iconButton('arrow-right', 'Prendre la version entrante', () => void this.resolve(f, 'incoming')),
+          conflict && iconButton('check', 'Marquer comme résolu', () => void this.markResolved(f)),
+          !f.staged && !conflict && iconButton('discard', 'Annuler les modifications', () => void this.discard(f)),
+          !conflict && (f.staged ? iconButton('remove', 'Désindexer', () => void this.act('désindexation', () => api.gitUnstage(paths([f])))) : iconButton('add', 'Indexer', () => void this.act('indexation', () => api.gitStage([f.path]))))));
+    }), ...(files.length ? actions : []));
   }
 
+  private operation(s: GitStatus, conflicts: number): HTMLElement {
+    const what = OPERATIONS[s.operation!];
+    return h('div', { class: 'notice' },
+      h('p', {}, `${what} en cours. ${conflicts ? `${conflicts} fichier(s) en conflit à régler.` : 'Tous les conflits sont réglés.'}`),
+      h('div', { class: 'pair' },
+        h('button', { class: 'primary', disabled: conflicts > 0, onclick: () => void this.act('fin de l’opération', () => api.gitFinish('continue'), `${what} : étape terminée`) }, 'Continuer'),
+        h('button', { onclick: async () => {
+          if ((await api.confirm(`Abandonner : ${what.toLowerCase()} ?`, 'Le dépôt reviendra à son état d’avant ; les conflits déjà réglés seront perdus.', ['Abandonner', 'Continuer'])) === 0) await this.act('abandon', () => api.gitFinish('abort'));
+        } }, 'Abandonner')));
+  }
+
+  // ---- fichiers et blocs ----
+  private readonly full = (path: string) => `${this.status!.root}/${path}`;
+
   private async diff(f: GitFile): Promise<void> {
-    await attempt(async () => {
-      const full = `${this.status!.root}/${f.path}`;
-      if (f.status === '?' || f.status === 'U') return this.editors.open(full);
-      const original = await api.gitOriginal(f.path, f.staged);
-      const modified = f.staged ? await api.gitIndexed(f.path) : f.status === 'D' ? '' : (await api.readFile(full)).text;
-      this.editors.openDiff(full, `${basename(f.path)} (${f.staged ? 'indexé' : 'modifications'})`, original, modified);
-    });
+    const full = this.full(f.path);
+    if (f.status === '?' || f.status === 'U') return this.editors.open(full);
+    const [original, modified, hunks] = await Promise.all([
+      api.gitContent(f.staged ? 'HEAD' : '', f.from ?? f.path),
+      f.staged ? api.gitContent('', f.path) : f.status === 'D' ? '' : api.readFile(full).then((r) => r.text),
+      f.from ? [] : api.gitHunks(f.path, f.staged),
+    ]);
+    const key = this.editors.openDiff(full, `${basename(f.path)} (${f.staged ? 'indexé' : 'modifications'})`, original, modified, hunks.length ? this.toolbar : undefined);
+    this.diffOpen = { key, file: f, hunks };
+    this.updateToolbar();
+  }
+
+  private readonly toolbar = h('div', { class: 'diff-tools' });
+  private get hunkAt(): number {
+    const line = this.editors.diffLine;
+    const distance = ({ line: from, count }: GitHunk) => (line < from ? from - line : Math.max(0, line - (from + Math.max(count, 1) - 1)));
+    const list = this.diffOpen!.hunks;
+    return list.reduce((best, x, i) => (distance(x) < distance(list[best]) ? i : best), 0);
+  }
+  private updateToolbar(): void {
+    const d = this.diffOpen;
+    if (!d?.hunks.length || !this.editors.isActive(d.key)) return;
+    const at = this.hunkAt;
+    const go = (step: number) => {
+      this.editors.revealDiffLine(d.hunks[(at + step + d.hunks.length) % d.hunks.length].line);
+      this.updateToolbar();
+    };
+    const apply = (label: string, action: 'stage' | 'unstage' | 'discard') => void this.act(label, () => api.gitApplyHunk(d.file.path, d.file.staged, d.hunks[at].id, action));
+    this.toolbar.replaceChildren(
+      iconButton('arrow-up', 'Bloc précédent', () => go(-1)), iconButton('arrow-down', 'Bloc suivant', () => go(1)),
+      h('span', {}, `Bloc ${at + 1} sur ${d.hunks.length}`), h('span', { class: 'spacer' }),
+      ...(d.file.staged ? [h('button', { onclick: () => apply('désindexation', 'unstage') }, 'Désindexer ce bloc')] : [
+        h('button', { onclick: async () => {
+          if ((await api.confirm('Annuler ce bloc ?', 'Ces lignes modifiées seront perdues.', ['Annuler le bloc', 'Garder'])) === 0) apply('annulation', 'discard');
+        } }, 'Annuler ce bloc'),
+        h('button', { class: 'primary', onclick: () => apply('indexation', 'stage') }, 'Indexer ce bloc'),
+      ]));
+  }
+
+  /** Recharge la comparaison affichée quand le fichier ou l'index a changé. */
+  private async refreshDiff(): Promise<void> {
+    const d = this.diffOpen;
+    if (!d || !this.editors.isActive(d.key)) return;
+    const file = this.status!.files.find((f) => f.path === d.file.path && f.staged === d.file.staged);
+    if (!file || file.status === '?' || file.status === 'U') {
+      this.diffOpen = undefined;
+      return this.editors.closeDiff(d.key);
+    }
+    const hunks = file.from ? [] : ((await attempt(() => api.gitHunks(file.path, file.staged))) ?? []);
+    if (hunks.map((x) => x.id).join() === d.hunks.map((x) => x.id).join()) return;
+    const line = this.editors.diffLine;
+    await attempt(() => this.diff(file));
+    this.editors.revealDiffLine(line);
   }
 
   private async discard(f: GitFile): Promise<void> {
@@ -100,26 +294,207 @@ export class GitView {
       untracked ? 'Ce fichier n’est pas suivi par Git.' : 'Cette action est définitive.',
       [untracked ? 'Mettre à la corbeille' : 'Annuler les modifications', 'Garder'],
     );
-    if (choice === 0) await this.act(() => api.gitDiscard(f.path, untracked));
+    if (choice === 0) await this.act('annulation', () => (untracked ? api.gitTrash(f.path) : api.gitDiscard([f.path])));
+  }
+  private async discardAll(files: GitFile[]): Promise<void> {
+    const choice = await api.confirm(`Annuler les modifications de ${files.length} fichier(s) ?`, `Cette action est définitive. Les fichiers non suivis et ce qui est indexé sont gardés.\n\n${files.slice(0, 15).map((f) => f.path).join('\n')}${files.length > 15 ? '\n…' : ''}`, ['Annuler les modifications', 'Garder']);
+    if (choice === 0) await this.act('annulation', () => api.gitDiscard(paths(files)));
   }
 
-  private async commit(): Promise<void> {
+  private async resolve(f: GitFile, side: 'current' | 'incoming'): Promise<void> {
+    const choice = await api.confirm(`Garder la version ${side === 'current' ? 'actuelle' : 'entrante'} de « ${f.path} » ?`, 'L’autre version et vos retouches dans ce fichier seront écartées.', ['Garder cette version', 'Annuler']);
+    if (choice === 0) await this.act('résolution', () => api.gitResolve(f.path, side));
+  }
+  private async markResolved(f: GitFile): Promise<void> {
+    const text = await api.readFile(this.full(f.path)).then((r) => r.text, () => '');
+    if (/^(<{7}|>{7}) /m.test(text) && (await api.confirm(`« ${f.path} » contient encore des marques de conflit`, 'Des lignes <<<<<<< ou >>>>>>> restent dans le fichier enregistré.', ['Marquer quand même', 'Annuler'])) !== 0) return;
+    await this.act('résolution', () => api.gitStage([f.path]));
+  }
+
+  // ---- commits ----
+  private async toggleAmend(): Promise<void> {
+    if (this.amend.checked && !this.message.value.trim()) this.message.value = (await attempt(() => api.gitLastMessage())) ?? '';
+    this.render();
+  }
+
+  /** Vrai si le dernier commit existe déjà sur le dépôt distant et que l'utilisateur renonce à le réécrire. */
+  private async keepsPushed(): Promise<boolean> {
+    if (!this.status!.upstream || this.status!.ahead > 0) return false;
+    return (await api.confirm('Ce commit est déjà envoyé', 'Le réécrire fera diverger votre branche de celle de vos collègues.', ['Réécrire quand même', 'Annuler'])) !== 0;
+  }
+
+  private async commit(push = false): Promise<void> {
+    if (!this.status?.repo) return;
     const message = this.message.value.trim();
     if (!message) return toast('Écrivez un message de commit', 'error');
-    await attempt(async () => {
-      await api.gitCommit(message);
+    const amend = this.amend.checked;
+    const { files } = this.status;
+    if (files.some((f) => f.status === 'U')) return toast('Réglez d’abord les conflits', 'error');
+    const all = !amend && !files.some((f) => f.staged);
+    if (all && !files.length) return toast('Rien à valider');
+    if (amend && (await this.keepsPushed())) return;
+    const ok = await this.act('commit', async () => {
+      if (all) await api.gitStage(paths(files));
+      await api.gitCommit(message, amend);
       this.message.value = '';
+      this.amend.checked = false;
     });
-    await this.refresh();
+    if (ok && push) await this.push();
   }
+
+  private async undoCommit(): Promise<void> {
+    const [last] = await api.gitLog({ limit: 1 });
+    if (!last || (await this.keepsPushed())) return;
+    if ((await api.confirm(`Annuler le commit « ${last.subject} » ?`, 'Ses modifications restent indexées et son message revient dans la zone de saisie.', ['Annuler le commit', 'Garder'])) !== 0) return;
+    await this.act('annulation du commit', async () => {
+      const message = await api.gitUndoCommit();
+      if (!this.message.value.trim()) this.message.value = message;
+    });
+  }
+
+  /** Limite l'historique à un fichier ; chaîne vide pour tout voir. */
+  async showHistory(path: string): Promise<void> {
+    const root = this.status?.root ?? workspace.root;
+    this.file = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : '';
+    this.limit = PAGE;
+    this.collapsed.delete('history');
+    await this.refresh();
+    if (this.file) this.body.querySelector('.git-history')?.scrollIntoView({ block: 'start' });
+  }
+
+  private history(commits: GitCommit[]): HTMLElement[] {
+    const rows = this.file ? [] : graph(commits);
+    const columns = Math.max(1, ...rows.map((r) => 1 + Math.max(r.lane, ...r.through, ...r.up, ...r.down)));
+    return [
+      ...commits.flatMap((c, i) => {
+        const detail = this.details.get(c.hash);
+        return [
+          this.row({ class: `commit ${detail ? 'selected' : ''}`, title: `${c.hash.slice(0, 10)} · ${c.author}, ${new Date(c.time * 1000).toLocaleString('fr')}\n${c.subject}`, oncontextmenu: (e: MouseEvent) => this.commitMenu(e, c) }, () => void this.toggleDetail(c.hash, () => api.gitShow(c.hash)),
+            ...(rows[i] ? [drawRow(rows[i], columns)] : []),
+            ...c.refs.filter((r) => !r.endsWith('/HEAD')).map((r) => h('span', { class: `ref ${r.startsWith('HEAD') ? 'head' : ''}`, title: r }, r.replace(/^HEAD -> |^tag: /, ''))),
+            h('span', {}, c.subject), h('small', {}, ago(c.time))),
+          ...(detail ? [this.detail(detail, `${c.author}, ${ago(c.time)}`, c.hash.slice(0, 7))] : []),
+        ];
+      }),
+      ...(commits.length ? [] : [h('p', { class: 'hint' }, 'Aucun commit.')]),
+      ...(commits.length >= this.limit ? [h('div', { class: 'form' }, h('button', { onclick: () => ((this.limit += PAGE * 2), void this.refresh()) }, 'Afficher plus de commits'))] : []),
+    ];
+  }
+
+  private async toggleDetail(hash: string, load: () => Promise<{ message?: string; changes: GitChange[] }>): Promise<void> {
+    if (!this.details.delete(hash)) {
+      const detail = await attempt(load);
+      if (detail) this.details.set(hash, detail);
+    }
+    this.render();
+  }
+
+  private detail({ message, changes }: { message?: string; changes: GitChange[] }, by: string, label: string): HTMLElement {
+    return h('div', { class: 'commit-detail' },
+      message !== undefined && h('p', {}, message), h('small', { class: 'hint-inline' }, by),
+      ...changes.map((c) => this.row({ title: `${LABELS[c.status] ?? c.status} : ${c.from === c.path ? '' : `${c.from} → `}${c.path}` }, () => void attempt(async () => {
+        const [before, after] = await Promise.all([c.status === 'A' ? '' : api.gitContent(c.before, c.from), c.status === 'D' ? '' : api.gitContent(c.after, c.path)]);
+        this.editors.openDiff(this.full(c.path), `${basename(c.path)} (${label})`, before, after);
+      }), h('span', { class: `git-status s-${c.status}` }, c.status), h('span', {}, basename(c.path)), h('small', {}, c.path.includes('/') ? dirname(c.path) : ''))));
+  }
+
+  private commitMenu(e: MouseEvent, c: GitCommit): void {
+    contextMenu(e, [
+      { label: 'Copier l’identifiant', run: () => void navigator.clipboard.writeText(c.hash) },
+      { label: 'Nouvelle branche à partir d’ici…', run: () => void this.newBranch(c.hash) },
+      { label: 'Reporter sur la branche actuelle (cherry-pick)', run: () => void this.act('report', () => api.gitCherryPick(c.hash), 'Commit reporté') },
+      { label: 'Annuler par un nouveau commit (revert)', run: () => void this.act('annulation', () => api.gitRevert(c.hash), 'Commit inverse créé') },
+    ]);
+  }
+
+  // ---- branches et dépôt distant ----
+  private branchRow(b: GitBranch): HTMLElement {
+    const sync = [b.ahead && `↑${b.ahead}`, b.behind && `↓${b.behind}`].filter(Boolean).join(' ');
+    return this.row({ title: b.upstream ? `${b.name} suit ${b.upstream}` : b.name, class: b.current ? 'selected' : '' }, () => !b.current && void this.checkout(b),
+      icon(b.current ? 'check' : b.remote ? 'cloud' : 'git-branch'), h('span', {}, b.name), h('small', {}, sync),
+      h('span', { class: 'row-actions' },
+        !b.current && iconButton('git-merge', 'Fusionner dans la branche actuelle', () => void this.merge(b.name)),
+        !b.remote && iconButton('edit', 'Renommer', () => void this.renameBranch(b)),
+        !b.remote && !b.current && iconButton('trash', 'Supprimer la branche locale', () => void this.deleteBranch(b))));
+  }
+
+  private checkout = (b: GitBranch) => this.act('changement de branche', () => api.gitCheckout(b.name, b.remote));
 
   async switchBranch(): Promise<void> {
     if (!this.status?.repo) return;
     const branches = (await attempt(() => api.gitBranches())) ?? [];
     const NEW = '\0new';
-    const choice = await pick('Changer de branche', [{ label: '+ Nouvelle branche…', value: NEW }, ...branches.map((b) => ({ label: b, value: b, detail: b === this.status!.branch ? 'actuelle' : '' }))]);
-    if (!choice) return;
-    const name = choice === NEW ? await ask('Nom de la nouvelle branche') : choice;
-    if (name) await this.act(() => api.gitCheckout(name, choice === NEW));
+    const choice = await pick('Changer de branche', [{ label: '+ Nouvelle branche…', value: NEW }, ...branches.map((b, i) => ({ label: b.name, value: String(i), detail: b.current ? 'actuelle' : b.remote ? 'distante' : '' }))]);
+    if (choice === NEW) await this.newBranch();
+    else if (choice) await this.checkout(branches[Number(choice)]);
+  }
+  private async newBranch(from?: string): Promise<void> {
+    const name = (await ask('Nom de la nouvelle branche'))?.trim();
+    if (name) await this.act('création de branche', () => api.gitCreateBranch(name, from), `Vous êtes sur la branche ${name}`);
+  }
+  private async renameBranch(b: GitBranch): Promise<void> {
+    const name = (await ask(`Nouveau nom de « ${b.name} »`, b.name))?.trim();
+    if (name && name !== b.name) await this.act('renommage', () => api.gitRenameBranch(b.name, name));
+  }
+  private async deleteBranch(b: GitBranch): Promise<void> {
+    if ((await api.confirm(`Supprimer la branche locale « ${b.name} » ?`, 'La branche distante, s’il y en a une, n’est pas touchée.', ['Supprimer', 'Annuler'])) !== 0) return;
+    let unmerged = false;
+    await this.act('suppression', () => api.gitDeleteBranch(b.name, false).catch((e) => {
+      if (!(unmerged = cleanError(e).includes('not fully merged'))) throw e;
+    }));
+    if (unmerged && (await api.confirm(`« ${b.name} » contient des commits non fusionnés`, 'La supprimer les fera perdre.', ['Supprimer quand même', 'Garder'])) === 0) await this.act('suppression', () => api.gitDeleteBranch(b.name, true));
+  }
+  private async pickMerge(): Promise<void> {
+    const others = this.data.branches.filter((b) => !b.current);
+    if (!others.length) return toast('Il n’y a pas d’autre branche');
+    const name = await pick(`Fusionner dans « ${this.status!.branch} »`, others.map((b) => ({ label: b.name, value: b.name, detail: b.remote ? 'distante' : '' })));
+    if (name) await this.merge(name);
+  }
+  private merge = (name: string) => this.act('fusion', () => api.gitMerge(name), `« ${name} » est fusionnée`);
+
+  fetch = () => this.act('vérification du dépôt distant', () => api.gitFetch(), 'Dépôt distant vérifié');
+
+  async pull(): Promise<void> {
+    let diverged = false;
+    const ok = await this.act('récupération', () => api.gitPull('ff').catch((e) => {
+      if (!(diverged = /fast-forward|divergent/i.test(cleanError(e)))) throw e;
+    }));
+    if (!diverged) return void (ok && toast('Branche à jour'));
+    const choice = await api.confirm('Votre branche et la branche distante ont divergé', 'Fusionner garde les deux lignes de commits. Rebaser replace vos commits après ceux du dépôt distant.', ['Fusionner', 'Rebaser', 'Annuler']);
+    if (choice < 2) await this.act('récupération', () => api.gitPull(choice === 0 ? 'merge' : 'rebase'), 'Branche à jour');
+  }
+
+  async push(): Promise<void> {
+    if (!this.status?.repo) return;
+    if (!(await attempt(() => api.gitRemotes()))?.length && !(await this.addRemote())) return;
+    await this.act('envoi', () => api.gitPush(), 'Commits envoyés');
+  }
+  private async addRemote(): Promise<boolean> {
+    const url = (await ask('Adresse du dépôt distant (origin)'))?.trim();
+    return !!url && this.act('ajout du dépôt distant', () => api.gitAddRemote(url), 'Dépôt distant ajouté');
+  }
+
+  // ---- remises ----
+  async stash(): Promise<void> {
+    if (!this.status?.repo) return;
+    if (!this.status.files.length) return toast('Rien à remiser');
+    const message = await ask('Description de la remise (facultative)');
+    if (message !== null) await this.act('remise', () => api.gitStashPush(message.trim()), 'Modifications mises de côté');
+  }
+  private stashRow(x: GitStash): HTMLElement {
+    const detail = this.details.get(x.hash);
+    const message = x.message.replace(/^(On|WIP on) [^:]+: /, '');
+    const row = this.row({ title: `${x.message}\n${ago(x.time)}`, class: detail ? 'selected' : '' }, () => void this.toggleDetail(x.hash, async () => ({ changes: await api.gitStashShow(x.hash) })),
+      icon('archive'), h('span', {}, message), h('small', {}, ago(x.time)),
+      h('span', { class: 'row-actions' },
+        iconButton('check', 'Reprendre et retirer de la liste', () => void this.act('reprise', () => api.gitStashDo('pop', x), 'Modifications reprises')),
+        iconButton('copy', 'Appliquer en gardant la remise', () => void this.act('reprise', () => api.gitStashDo('apply', x), 'Modifications appliquées')),
+        iconButton('trash', 'Supprimer la remise', async () => {
+          if ((await api.confirm(`Supprimer la remise « ${message} » ?`, 'Ses modifications seront perdues.', ['Supprimer', 'Garder'])) === 0) await this.act('suppression', () => api.gitStashDo('drop', x));
+        })));
+    return detail ? h('div', {}, row, this.detail(detail, ago(x.time), 'remise')) : row;
   }
 }
+
+/** Un renommage se traite avec son ancien nom. */
+const paths = (files: GitFile[]) => files.flatMap((f) => (f.from ? [f.from, f.path] : [f.path]));

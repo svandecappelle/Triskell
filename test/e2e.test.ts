@@ -372,6 +372,106 @@ describe.concurrent('application', () => {
     expect(errors).toEqual([]);
   });
 
+  test('Git : blocs, historique, branches, conflit, remises et envoi', async (ctx) => {
+    const root = project();
+    const remote = tempDir('triskell-distant-');
+    sh(remote, 'git', 'init', '-q', '--bare');
+    const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    for (const args of [['init', '-q', '-b', 'master'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false']]) git(...args);
+    const lines = (change: Record<number, string> = {}) => Array.from({ length: 30 }, (_, i) => change[i + 1] ?? `ligne ${i + 1}`).join('\n') + '\n';
+    const write = (text: string) => writeFileSync(join(root, 'texte.txt'), text);
+    write(lines());
+    git('add', '-A');
+    git('commit', '-qm', 'départ');
+    git('switch', '-qc', 'autre');
+    write(lines({ 15: 'version autre' }));
+    git('commit', '-qam', 'côté autre');
+    git('switch', '-q', 'master');
+    write(lines({ 3: 'début', 28: 'fin' }));
+    const { page, errors, shot } = await launch(ctx, root);
+    const view = page.locator('.view:not([hidden])');
+    await page.click('.activity [title="Git"]');
+
+    // Un seul des deux blocs est indexé.
+    await view.locator('.git-changes .row:has-text("texte.txt")').click();
+    await page.click('.diff-tools [title="Bloc suivant"]');
+    await page.waitForSelector('.diff-tools:has-text("Bloc 2 sur 2")');
+    await shot('git-blocs');
+    await page.click('text=Indexer ce bloc');
+    await view.locator('text=Indexé (1)').waitFor();
+    expect(git('diff', '--cached')).toContain('+fin');
+    expect(git('diff', '--cached')).not.toContain('+début');
+    await page.waitForSelector('.diff-tools:has-text("Bloc 1 sur 1")');
+    await page.fill('textarea[placeholder^="Message"]', 'fin seulement');
+    await view.locator('text=Valider 1 fichier(s)').click();
+    await until(() => git('log', '-1', '--format=%s') === 'fin seulement', 'commit du bloc');
+
+    // Correction du dernier commit : le message revient dans la zone de saisie.
+    await view.locator('.commit:has-text("fin seulement")').waitFor();
+    await view.locator('text=Corriger le dernier commit').click();
+    await until(async () => (await page.inputValue('textarea[placeholder^="Message"]')) === 'fin seulement', 'message repris');
+    await page.fill('textarea[placeholder^="Message"]', 'fin corrigée');
+    await view.locator('button:has-text("Corriger le commit")').click();
+    await until(() => git('log', '-1', '--format=%s') === 'fin corrigée' && git('rev-list', '--count', 'HEAD') === '2', 'commit corrigé');
+
+    // Remise puis reprise.
+    await view.locator('[title="Remiser les modifications"]').click();
+    await page.fill('.pick input', 'de côté');
+    await page.keyboard.press('Enter');
+    await view.locator('.git-stashes .row:has-text("de côté")').waitFor();
+    expect(git('status', '--porcelain')).toBe('');
+    await view.locator('.git-stashes .row').hover();
+    await view.locator('[title="Reprendre et retirer de la liste"]').click();
+    await until(() => git('status', '--porcelain') === 'M texte.txt' && git('stash', 'list') === '', 'remise reprise');
+    await view.locator('button:has-text("Tout valider (1)")').waitFor();
+    await page.fill('textarea[placeholder^="Message"]', 'début');
+    await view.locator('button:has-text("Tout valider (1)")').click();
+    await until(() => git('log', '-1', '--format=%s') === 'début', 'tout valider');
+
+    // Fusion, puis graphe et détail d'un commit.
+    await view.locator('button.group:has-text("Branches")').click();
+    await view.locator('.git-branches .row:has-text("autre")').hover();
+    await view.locator('.git-branches .row:has-text("autre") [title="Fusionner dans la branche actuelle"]').click();
+    await until(() => git('log', '-1', '--format=%p').split(' ').length === 2, 'fusion');
+    await view.locator('.commit:has-text("côté autre")').click();
+    await view.locator('.commit-detail .row:has-text("texte.txt")').click();
+    await page.waitForSelector('.tab.active:has-text("texte.txt (")');
+    expect(await view.locator('.commit .graph').count()).toBe(5);
+    await shot('git-historique');
+
+    // Conflit réglé depuis la vue.
+    git('switch', '-qc', 'conflit', 'HEAD~1');
+    write(lines({ 3: 'début', 15: 'version conflit', 28: 'fin' }));
+    git('commit', '-qam', 'côté conflit');
+    git('switch', '-q', 'master');
+    await view.locator('[title="Actualiser"]').click();
+    await view.locator('.git-branches .row:has-text("conflit")').hover();
+    await view.locator('.git-branches .row:has-text("conflit") [title="Fusionner dans la branche actuelle"]').click();
+    await view.locator('.notice:has-text("Fusion en cours")').waitFor();
+    await shot('git-conflit');
+    await view.locator('.git-conflicts .row').hover();
+    await view.locator('[title="Prendre la version entrante"]').click();
+    await view.locator('.notice:has-text("Tous les conflits sont réglés")').waitFor();
+    await view.locator('.notice >> text=Continuer').click();
+    await until(() => git('status', '--porcelain') === '' && git('log', '-1', '--format=%p').split(' ').length === 2, 'fusion terminée');
+    expect(readFileSync(join(root, 'texte.txt'), 'utf8')).toBe(lines({ 3: 'début', 15: 'version conflit', 28: 'fin' }));
+
+    // Premier envoi : l'adresse du dépôt distant est demandée.
+    await view.locator('[title="Envoyer (push)"]').click();
+    await page.fill('.pick input', remote);
+    await page.keyboard.press('Enter');
+    await until(() => sh(remote, 'git', 'for-each-ref', '--format=%(refname:short)').trim() === 'master', 'envoi');
+
+    // Historique d'un fichier depuis l'explorateur.
+    await page.click('.activity [title="Explorateur"]');
+    await page.click('.view:not([hidden]) .row:has-text("app.py")', { button: 'right' });
+    await page.click('.context-menu >> text=Historique Git');
+    await view.locator('text=Historique : app.py').waitFor();
+    await until(async () => (await view.locator('.commit').count()) === 1, 'historique du fichier');
+    expect(await page.locator('.toast.error').allInnerTexts()).toEqual(['Des fichiers sont en conflit : réglez-les dans la section « Conflits ».'].slice(0, await page.locator('.toast.error').count()));
+    expect(errors).toEqual([]);
+  });
+
   test('Git, tests, recherche et outils', async (ctx) => {
     const root = project();
     for (const args of [['init', '-q'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false'], ['add', '-A'], ['commit', '-qm', 'départ']]) sh(root, 'git', ...args);

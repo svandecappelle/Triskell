@@ -1,0 +1,188 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vitest';
+import * as git from '../src/main/git';
+import { graph } from '../src/shared/git-graph';
+import { sh, tempDir } from './fixture';
+
+function repo() {
+  const root = tempDir('triskell-git-');
+  const run = (...args: string[]) => sh(root, 'git', ...args).trim();
+  run('init', '-q', '-b', 'master');
+  for (const [k, v] of [['user.email', 't@example.com'], ['user.name', 'T'], ['commit.gpgsign', 'false']]) run('config', k, v);
+  const write = (name: string, text: string) => writeFileSync(join(root, name), text);
+  const read = (name: string) => readFileSync(join(root, name), 'utf8');
+  const commit = (message: string) => (run('add', '-A'), run('commit', '-qm', message), run('rev-parse', 'HEAD'));
+  return { root, run, write, read, commit };
+}
+const text = (change: Record<number, string> = {}) => Array.from({ length: 20 }, (_, i) => change[i + 1] ?? `l${i + 1}`).join('\n') + '\n';
+
+test.concurrent('blocs : indexer, désindexer, annuler, y compris suppression et fin sans retour à la ligne', async () => {
+  const { root, run, write, read, commit } = repo();
+  write('a é.txt', text());
+  commit('départ');
+  const changed = text({ 2: 'deux', 18: 'dix-huit' }).replace('l10\n', '').trimEnd();
+  write('a é.txt', changed);
+  const list = await git.hunks(root, 'a é.txt', false);
+  expect(list.map((h) => [h.line, h.count])).toEqual([[2, 1], [9, 0], [17, 1], [19, 1]]);
+  await git.applyHunk(root, 'a é.txt', false, list[1].id, 'stage');
+  expect(run('show', ':a é.txt') + '\n').toBe(text().replace('l10\n', ''));
+  const [staged] = await git.hunks(root, 'a é.txt', true);
+  await git.applyHunk(root, 'a é.txt', true, staged.id, 'unstage');
+  expect(run('diff', '--cached')).toBe('');
+  expect(read('a é.txt')).toBe(changed);
+  const [first] = await git.hunks(root, 'a é.txt', false);
+  await git.applyHunk(root, 'a é.txt', false, first.id, 'discard');
+  expect(read('a é.txt')).toBe(changed.replace('deux', 'l2'));
+  // Un bloc qui n'existe plus n'est jamais appliqué ailleurs.
+  await expect(git.applyHunk(root, 'a é.txt', false, first.id, 'discard')).rejects.toThrow('a changé');
+});
+
+test.concurrent('noms spéciaux : un motif ne touche que le fichier de ce nom, une option est refusée', async () => {
+  const { root, write, read, commit } = repo();
+  write('*.txt', 'x\n');
+  write('b.txt', 'x\n');
+  commit('départ');
+  write('*.txt', 'y\n');
+  write('b.txt', 'y\n');
+  await git.discard(root, ['*.txt']);
+  expect([read('*.txt'), read('b.txt')]).toEqual(['x\n', 'y\n']);
+  await expect((async () => git.checkout(root, '--detach'))()).rejects.toThrow('refusé');
+  await expect((async () => git.addRemote(root, '--upload-pack=x'))()).rejects.toThrow('refusé');
+  await expect(git.show(root, '--output=/tmp/x')).rejects.toThrow('invalide');
+});
+
+test.concurrent('renommage indexé : ancien nom connu, désindexation complète', async () => {
+  const { root, run, write, commit } = repo();
+  write('vieux.txt', text());
+  const hash = commit('départ');
+  run('mv', 'vieux.txt', 'neuf.txt');
+  const { files } = await git.status(root);
+  expect(files).toEqual([{ path: 'neuf.txt', from: 'vieux.txt', status: 'R', staged: true }]);
+  await git.unstage(root, ['vieux.txt', 'neuf.txt']);
+  expect(run('diff', '--cached')).toBe('');
+  const next = commit('renomme');
+  expect((await git.show(root, next)).changes).toMatchObject([{ from: 'vieux.txt', path: 'neuf.txt', status: 'R' }]);
+  expect((await git.show(root, hash)).changes).toMatchObject([{ path: 'vieux.txt', status: 'A' }]);
+  expect((await git.log(root, { path: 'neuf.txt' })).map((c) => c.subject)).toEqual(['renomme', 'départ']);
+});
+
+test.concurrent('corriger et annuler un commit, jusqu’au premier', async () => {
+  const { root, run, write, commit } = repo();
+  expect(await git.log(root)).toEqual([]);
+  write('a', '1\n');
+  commit('un');
+  write('a', '2\n');
+  commit('deux');
+  await git.commit(root, 'deux bis\n\ndétail', true);
+  expect(await git.lastMessage(root)).toBe('deux bis\n\ndétail');
+  expect(await git.undoCommit(root)).toBe('deux bis\n\ndétail');
+  expect(run('diff', '--cached')).toContain('+2');
+  await git.undoCommit(root);
+  expect(await git.log(root)).toEqual([]);
+  expect((await git.status(root)).files).toMatchObject([{ path: 'a', status: 'A', staged: true }]);
+});
+
+test.concurrent('conflits : garder une version, même supprimée, continuer et abandonner', async () => {
+  const { root, run, write, read, commit } = repo();
+  write('a', 'base\n');
+  write('b', 'base\n');
+  commit('départ');
+  run('switch', '-qc', 'autre');
+  write('a', 'autre\n');
+  run('rm', '-q', 'b');
+  const other = commit('autre');
+  run('switch', '-q', 'master');
+  write('a', 'ici\n');
+  write('b', 'ici\n');
+  commit('ici');
+  await expect(git.merge(root, 'autre')).rejects.toThrow('CONFLICT');
+  expect(await git.status(root)).toMatchObject({ operation: 'merge', files: [{ path: 'a', status: 'U' }, { path: 'b', status: 'U' }] });
+  await git.finish(root, 'abort');
+  expect((await git.status(root)).operation).toBeUndefined();
+  await expect(git.cherryPick(root, other)).rejects.toThrow('CONFLICT');
+  expect((await git.status(root)).operation).toBe('cherry-pick');
+  await git.finish(root, 'abort');
+  await expect(git.merge(root, 'autre')).rejects.toThrow();
+  await git.resolve(root, 'a', 'current');
+  await git.resolve(root, 'b', 'incoming');
+  await git.finish(root, 'continue');
+  expect(read('a')).toBe('ici\n');
+  expect(existsSync(join(root, 'b'))).toBe(false);
+  const [merge] = await git.log(root);
+  expect(merge.parents).toHaveLength(2);
+  await git.revert(root, merge.hash);
+  expect(read('b')).toBe('ici\n');
+});
+
+test.concurrent('remises : fichiers non suivis compris, liste modifiée entre-temps', async () => {
+  const { root, run, write, read, commit } = repo();
+  write('a', '1\n');
+  commit('départ');
+  write('a', '2\n');
+  write('nouveau', 'n\n');
+  await git.stashPush(root, 'ma remise');
+  expect((await git.status(root)).files).toEqual([]);
+  const [stash] = await git.stashes(root);
+  expect(stash.message).toContain('ma remise');
+  const changes = await git.stashShow(root, stash.hash);
+  expect(changes.map((c) => `${c.status} ${c.path}`)).toEqual(['M a', 'A nouveau']);
+  expect(await git.content(root, changes[1].after, 'nouveau')).toBe('n\n');
+  write('a', '3\n');
+  run('stash', 'push', '-qm', 'autre');
+  await expect(git.stashDo(root, 'drop', stash)).rejects.toThrow('a changé');
+  await git.stashDo(root, 'pop', { ...stash, index: 1 });
+  expect([read('a'), read('nouveau')]).toEqual(['2\n', 'n\n']);
+  expect(await git.stashes(root)).toHaveLength(1);
+});
+
+test.concurrent('dépôt distant : suivi, divergence, branche distante, suppression prudente', async () => {
+  const a = repo();
+  const bare = tempDir('triskell-bare-');
+  sh(bare, 'git', 'init', '-q', '--bare', '-b', 'master');
+  a.write('a', '1\n');
+  a.commit('un');
+  await git.addRemote(a.root, bare);
+  await git.push(a.root);
+  await git.createBranch(a.root, 'fonction/x');
+  a.write('x', 'x\n');
+  a.commit('x');
+  await git.push(a.root);
+  await git.checkout(a.root, 'master');
+  await expect(git.deleteBranch(a.root, 'fonction/x', false)).resolves.toBeDefined(); // envoyée : rien n'est perdu
+  await git.createBranch(a.root, 'locale');
+  a.write('y', 'y\n');
+  a.commit('y');
+  await git.checkout(a.root, 'master');
+  await expect(git.deleteBranch(a.root, 'locale', false)).rejects.toThrow('not fully merged');
+  await git.checkoutRemote(a.root, 'origin/fonction/x');
+  expect(await git.status(a.root)).toMatchObject({ branch: 'fonction/x', upstream: 'origin/fonction/x' });
+  await git.checkout(a.root, 'master');
+
+  const b = repo();
+  await git.addRemote(b.root, bare);
+  b.run('pull', '-q', 'origin', 'master');
+  b.run('branch', '-u', 'origin/master');
+  b.write('b', 'b\n');
+  b.commit('b');
+  await git.push(b.root);
+  a.write('a', '2\n');
+  a.commit('deux');
+  await git.fetch(a.root);
+  expect((await git.branches(a.root)).find((x) => x.current)).toMatchObject({ name: 'master', ahead: 1, behind: 1 });
+  expect((await git.log(a.root)).map((c) => c.subject)).toContain('b');
+  await expect(git.pull(a.root)).rejects.toThrow(/fast-forward/);
+  await git.pull(a.root, 'rebase');
+  expect((await git.log(a.root)).slice(0, 2).map((c) => c.subject)).toEqual(['deux', 'b']);
+});
+
+test('graphe : fusion, colonnes réutilisées, racines', () => {
+  const g = graph([['m', 'a', 'b'], ['a', 'r'], ['b', 'r'], ['r'], ['s']].map(([hash, ...parents]) => ({ hash, parents })));
+  expect(g).toEqual([
+    { lane: 0, through: [], up: [], down: [0, 1] },
+    { lane: 0, through: [1], up: [0], down: [0] },
+    { lane: 1, through: [0], up: [1], down: [0] },
+    { lane: 0, through: [], up: [0], down: [] },
+    { lane: 0, through: [], up: [], down: [] },
+  ]);
+});

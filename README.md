@@ -39,6 +39,15 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 | Ctrl+`+`, Ctrl+`-`, Ctrl+0, Ctrl+molette | taille du texte de la zone active : éditeur, barre latérale (arbre des fichiers) ou panneau inférieur (terminal). La molette agit sur la zone survolée |
 | Maj+clic dans la marge | point d'arrêt conditionnel |
 
+## Git
+
+- **Valider** : fichier par fichier, bloc par bloc (barre au-dessus d'une comparaison), corriger ou annuler le dernier commit.
+- **Historique** : graphe des branches, détail d'un commit au clic, report et annulation au clic droit, historique d'un seul fichier.
+- **Branches** : créer, renommer, supprimer, fusionner, suivre une branche distante. **Remises** : mettre de côté et reprendre.
+- **Conflits** : garder une version, marquer comme résolu, continuer ou abandonner une fusion ou un rebasage.
+
+Triskell ne force jamais un envoi (`push --force`).
+
 ## Réglages
 
 Utilisateur : `~/.config/triskell/settings.json`. Projet, à partager avec l'équipe dans Git : `.triskell/settings.json`.
