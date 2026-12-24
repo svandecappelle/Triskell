@@ -1,0 +1,194 @@
+/** Parcours dans l'application réelle, sans affichage. Captures dans $TRISKELL_SHOTS ; $TRISKELL_BINARY teste un paquet construit. */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { _electron, type ElectronApplication, type Page } from 'playwright-core';
+import { describe, expect, test, type TestContext } from 'vitest';
+import { DEBUG_PYTHON, FILES, has, project, sh, tempDir, until } from './fixture';
+
+const repo = join(__dirname, '..');
+const packaged = process.env.TRISKELL_BINARY;
+
+async function launch(ctx: TestContext, root: string, options: { trusted?: boolean; theme?: string } = {}) {
+  const home = tempDir('triskell-home-');
+  mkdirSync(join(home, 'config', 'triskell'), { recursive: true });
+  writeFileSync(join(home, 'config', 'triskell', 'settings.json'), JSON.stringify({ theme: options.theme ?? 'dark', tools: { python: DEBUG_PYTHON } }));
+  writeFileSync(join(home, 'state.json'), JSON.stringify({ trusted: options.trusted === false ? [] : [root], recent: [] }));
+  const app: ElectronApplication = await _electron.launch({
+    executablePath: packaged ?? join(repo, 'node_modules', 'electron', 'dist', 'electron'),
+    // --no-sandbox : uniquement ici, sur un projet créé par le test.
+    args: ['--no-sandbox', '--ozone-platform=headless', ...(packaged ? [] : [repo]), root],
+    env: { ...process.env, TRISKELL_USER_DATA: home, XDG_CONFIG_HOME: join(home, 'config'), TRISKELL_NO_SHELL_ENV: '1', SHELL: '/bin/bash' } as Record<string, string>,
+  });
+  ctx.onTestFinished(() => app.evaluate(({ app }) => app.exit(0)).catch(() => {}));
+  // Répond aux boîtes de dialogue natives par le premier bouton, ou « Édition seule ».
+  await app.evaluate(({ dialog }, response) => {
+    dialog.showMessageBox = (async () => ({ response, checkboxChecked: false })) as any;
+  }, options.trusted === false ? 1 : 0);
+  const page = await app.firstWindow();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.setDefaultTimeout(12_000);
+  const shot = async (name: string): Promise<void> => {
+    if (process.env.TRISKELL_SHOTS) await page.screenshot({ path: join(process.env.TRISKELL_SHOTS, `${name}.png`) });
+  };
+  ctx.onTestFailed(async () => {
+    await shot(`echec-${ctx.task.name.slice(0, 6).replace(/\W/g, '')}`).catch(() => {});
+    if (errors.length) console.log(errors.join('\n'));
+  });
+  await page.waitForSelector('.workbench:not([hidden]) .tree .row');
+  return { app, page, errors, shot };
+}
+
+const openFile = async (page: Page, name: string) => {
+  await page.keyboard.press('Control+p');
+  await page.fill('.pick input', name);
+  await page.waitForSelector('.pick-item.active');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector(`.tab.active:has-text("${name.split('/').pop()}")`);
+};
+const ready = (page: Page, server: string) => page.waitForSelector(`.server:has(.codicon-pass):has-text("${server}")`);
+const markers = (page: Page, file: string) =>
+  page.evaluate((f) => (window as any).__triskell.monaco.editor.getModelMarkers({}).filter((m: any) => m.resource.path.endsWith(f)).map((m: any) => `${m.source}: ${m.message}`) as string[], file);
+const cursor = (page: Page, line: number, column = 1) =>
+  page.evaluate(([l, c]) => {
+    const e = (window as any).__triskell.editors.editor;
+    e.setPosition({ lineNumber: l, column: c });
+    e.focus();
+  }, [line, column]);
+const value = (page: Page) => page.evaluate(() => (window as any).__triskell.editors.editor.getValue() as string);
+
+describe.concurrent('application', () => {
+  test('Python : erreurs de type, complétion, mise en forme, enregistrement', async (ctx) => {
+    const root = project();
+    const { page, errors, shot } = await launch(ctx, root);
+    await openFile(page, 'main.go');
+    await openFile(page, 'app.py');
+    // Le sélecteur ne doit rien écrire dans l'éditeur qui reprend le focus.
+    await openFile(page, 'main.go');
+    expect(await value(page)).toBe(FILES['main.go']);
+    await openFile(page, 'app.py');
+    expect(await value(page)).toBe(FILES['app.py']);
+    expect(await page.locator('.tab.dirty').count()).toBe(0);
+    await ready(page, 'basedpyright');
+    await until(async () => (await markers(page, 'app.py')).some((m) => m.includes('basedpyright') && m.includes('int')), 'erreur de type');
+    await cursor(page, 11);
+    await page.keyboard.type('os.pat');
+    await page.waitForSelector('.suggest-widget.visible .monaco-list-row:has-text("path")');
+    await shot('python-completion');
+    await page.keyboard.press('Escape');
+    if (has('ruff')) {
+      await ready(page, 'ruff');
+      await page.keyboard.press('Control+a');
+      await page.keyboard.type('x   =  1');
+      await page.keyboard.press('Control+Shift+I');
+      await until(async () => (await value(page)).trim() === 'x = 1', 'mise en forme');
+    }
+    expect(await page.locator('.tab.dirty').count()).toBe(1);
+    await page.keyboard.press('Control+s');
+    await until(async () => (await page.locator('.tab.dirty').count()) === 0, 'enregistrement');
+    expect(readFileSync(join(root, 'app.py'), 'utf8')).toContain('x = 1');
+    expect(errors).toEqual([]);
+  });
+
+  test('Perl : complétion, définition, erreur de syntaxe, exécution et débogage', async (ctx) => {
+    const root = project();
+    const { page, errors, shot } = await launch(ctx, root);
+    await openFile(page, 'main.pl');
+    await ready(page, 'perlnavigator');
+    // Définition : Calc::add, ligne 9.
+    await until(async () => {
+      await cursor(page, 9, 21);
+      await page.keyboard.press('F12');
+      return page.waitForSelector('.tab.active:has-text("Calc.pm")', { timeout: 1500 }).catch(() => null);
+    }, 'aller à la définition');
+    await openFile(page, 'main.pl');
+    await cursor(page, 20);
+    await page.keyboard.type('Calc::a');
+    await page.keyboard.press('Control+Space');
+    await page.waitForSelector('.suggest-widget.visible .monaco-list-row:has-text("add")');
+    await page.keyboard.press('Escape');
+    await page.keyboard.type('dd(1,;');
+    await page.keyboard.press('Control+s');
+    await until(async () => (await markers(page, 'main.pl')).some((m) => m.includes('syntax error')), 'erreur de syntaxe');
+    await page.evaluate((t) => (window as any).__triskell.editors.editor.getModel().setValue(t), FILES['main.pl']);
+    // Exécution dans le terminal intégré.
+    await page.keyboard.press('Control+F5');
+    let screen = '';
+    await until(async () => (screen = await page.locator('.xterm-rows').innerText()).includes('perl 15'), 'sortie du programme').catch((e) => {
+      throw new Error(`${e.message}\nTerminal : ${JSON.stringify(screen)}`);
+    });
+    await shot('perl-terminal');
+    // Débogage. Le terminal garde Ctrl+P pour le shell : on revient d'abord à l'éditeur.
+    await cursor(page, 1);
+    await openFile(page, 'Calc.pm');
+    await cursor(page, 9);
+    await page.keyboard.press('F9');
+    await openFile(page, 'main.pl');
+    await page.keyboard.press('F5');
+    await page.waitForSelector('.variable:has-text("$sum"):has-text("11")');
+    await page.waitForSelector('.debug-line');
+    await page.fill('.console input', '$sum * 3');
+    await page.press('.console input', 'Enter');
+    await page.waitForSelector('.c-result:has-text("33")');
+    await page.click('.variable:has-text("%info")');
+    await page.waitForSelector('.variable:has-text("calc")');
+    await shot('perl-debogage');
+    await page.keyboard.press('Shift+F5');
+    await page.waitForSelector('body:not(.debugging)');
+    expect(errors).toEqual([]);
+  });
+
+  test('Git, tests, recherche et outils', async (ctx) => {
+    const root = project();
+    for (const args of [['init', '-q'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false'], ['add', '-A'], ['commit', '-qm', 'départ']]) sh(root, 'git', ...args);
+    const { page, errors, shot } = await launch(ctx, root, { theme: 'light' });
+    writeFileSync(join(root, 'main.go'), `${readFileSync(join(root, 'main.go'), 'utf8')}// fin\n`);
+    await page.click('.activity [title="Git"]');
+    await page.click('.view:not([hidden]) .row:has-text("main.go")');
+    await page.waitForSelector('.tab.active:has-text("modifications")');
+    await shot('git-diff-clair');
+    await page.hover('.view:not([hidden]) .row:has-text("main.go")');
+    await page.click('.view:not([hidden]) .row:has-text("main.go") [title="Indexer"]');
+    await page.waitForSelector('text=Indexé (1)');
+    await page.fill('textarea[placeholder^="Message"]', 'ajoute un commentaire');
+    await page.click('text=Valider 1 fichier(s)');
+    await until(() => sh(root, 'git', 'log', '-1', '--format=%s').trim() === 'ajoute un commentaire', 'commit');
+    await page.click('.activity [title="Tests"]');
+    await page.waitForSelector('.test:has-text("TestAdd")');
+    if (DEBUG_PYTHON === '/usr/bin/python3') await page.waitForSelector('.hint:has-text("pytest")');
+    await page.hover('.test:has-text("TestAdd")');
+    await page.click('.test:has-text("TestAdd") [title="Lancer"]');
+    await page.waitForSelector('.test:has-text("TestAdd") .t-passed');
+    await page.hover('.test:has-text("bad.t")');
+    await page.click('.test:has-text("bad.t") [title="Lancer"]');
+    await page.waitForSelector('.test:has-text("bad.t") .t-failed');
+    await page.click('.test:has-text("bad.t")');
+    await page.waitForSelector('.output:has-text("faux")');
+    await shot('tests-clair');
+    await page.click('.activity [title^="Recherche"]');
+    await page.fill('input[type=search]', 'package');
+    await page.press('input[type=search]', 'Enter');
+    await page.waitForSelector('.view:not([hidden]) .group:has-text("Late.pm")');
+    await page.click('.activity [title="Outils de langage"]');
+    await page.waitForSelector('.tool:has-text("Delve")');
+    await shot('outils-clair');
+    expect(errors).toEqual([]);
+  });
+
+  test('dossier non approuvé : édition possible, exécution refusée', async (ctx) => {
+    const root = project();
+    const { page, errors } = await launch(ctx, root, { trusted: false });
+    await openFile(page, 'main.pl');
+    await page.keyboard.press('Control+F5');
+    await page.waitForSelector('.toast.error:has-text("non approuvé")');
+    expect(await page.locator('.server').count()).toBe(0);
+    const call = (method: string, ...args: unknown[]) => page.evaluate(([m, a]) => (window as any).triskell.call(m, a).then(() => 'ok', (e: Error) => e.message), [method, args] as const);
+    expect(await call('termCreate', 80, 24)).toContain('non approuvé');
+    expect(await call('writeFile', '/tmp/evasion.txt', 'x')).toContain('Écriture refusée');
+    expect(await call('writeFile', `${root}/../evasion.txt`, 'x')).toContain('Écriture refusée');
+    expect(await call('constructor')).toContain('Méthode inconnue');
+    expect(await call('writeFile', join(root, 'neuf.txt'), 'x')).toBe('ok');
+    expect(errors).toEqual([]);
+  });
+});

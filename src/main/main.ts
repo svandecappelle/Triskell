@@ -1,0 +1,151 @@
+import { app, BrowserWindow, ipcMain, Menu, type MenuItemConstructorOptions, net, protocol, shell, dialog } from 'electron';
+import { statSync } from 'node:fs';
+import { join, normalize, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createApi } from './api';
+import { loadShellEnv } from './env';
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'triskell', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+if (process.env.TRISKELL_USER_DATA) app.setPath('userData', process.env.TRISKELL_USER_DATA);
+
+const ORIGIN = 'triskell://app';
+let dirty = 0;
+
+function menu(window: BrowserWindow): Menu {
+  const item = (label: string, id: string, accelerator?: string): MenuItemConstructorOptions => ({
+    label,
+    accelerator,
+    // Les raccourcis sont traités par l'interface ; le menu ne fait que les afficher.
+    registerAccelerator: false,
+    click: () => window.webContents.send('menu', id),
+  });
+  const sep: MenuItemConstructorOptions = { type: 'separator' };
+  return Menu.buildFromTemplate([
+    {
+      label: 'Fichier',
+      submenu: [
+        item('Ouvrir un dossier…', 'folder.open', 'Ctrl+O'),
+        item('Nouveau fichier…', 'file.new', 'Ctrl+N'),
+        sep,
+        item('Enregistrer', 'file.save', 'Ctrl+S'),
+        item('Tout enregistrer', 'file.saveAll', 'Ctrl+Shift+S'),
+        item('Fermer l’onglet', 'file.close', 'Ctrl+W'),
+        sep,
+        item('Réglages utilisateur', 'settings.user', 'Ctrl+,'),
+        item('Réglages du projet', 'settings.workspace'),
+        item('Outils de langage', 'tools.show'),
+        sep,
+        { label: 'Quitter', role: 'quit' },
+      ],
+    },
+    {
+      label: 'Édition',
+      submenu: [
+        { label: 'Couper', role: 'cut' },
+        { label: 'Copier', role: 'copy' },
+        { label: 'Coller', role: 'paste' },
+        sep,
+        item('Mettre en forme', 'editor.format', 'Ctrl+Shift+I'),
+        item('Renommer le symbole', 'editor.rename', 'F2'),
+      ],
+    },
+    {
+      label: 'Navigation',
+      submenu: [
+        item('Aller au fichier…', 'go.file', 'Ctrl+P'),
+        item('Toutes les commandes…', 'go.command', 'Ctrl+Shift+P'),
+        item('Rechercher dans le projet', 'view.search', 'Ctrl+Shift+F'),
+        item('Aller à la définition', 'editor.definition', 'F12'),
+        item('Trouver les références', 'editor.references', 'Shift+F12'),
+      ],
+    },
+    {
+      label: 'Exécution',
+      submenu: [
+        item('Exécuter le fichier', 'run.file', 'Ctrl+F5'),
+        item('Déboguer', 'debug.start', 'F5'),
+        item('Arrêter le débogage', 'debug.stop', 'Shift+F5'),
+        item('Point d’arrêt', 'debug.toggle', 'F9'),
+        sep,
+        item('Lancer tous les tests', 'test.all'),
+        item('Nouveau terminal', 'terminal.new', 'Ctrl+Shift+T'),
+      ],
+    },
+    {
+      label: 'Affichage',
+      submenu: [
+        item('Panneau inférieur', 'view.panel', 'Ctrl+J'),
+        { label: 'Agrandir', role: 'zoomIn' },
+        { label: 'Réduire', role: 'zoomOut' },
+        { label: 'Taille normale', role: 'resetZoom' },
+        { label: 'Plein écran', role: 'togglefullscreen' },
+        { label: 'Outils de développement', role: 'toggleDevTools' },
+      ],
+    },
+  ]);
+}
+
+async function start(): Promise<void> {
+  const envReady = loadShellEnv();
+  await app.whenReady();
+  const base = join(__dirname, 'renderer');
+  protocol.handle('triskell', (req) => {
+    const path = normalize(join(base, decodeURIComponent(new URL(req.url).pathname)));
+    if (!path.startsWith(`${base}/`)) return new Response('Interdit', { status: 403 });
+    return net.fetch(pathToFileURL(path).toString());
+  });
+  const window = new BrowserWindow({
+    width: 1400,
+    height: 900,
+    minWidth: 800,
+    minHeight: 500,
+    title: 'Triskell',
+    backgroundColor: '#1b1d23',
+    webPreferences: { preload: join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
+  });
+  Menu.setApplicationMenu(menu(window));
+  await envReady;
+
+  const { api, dispose } = createApi(window, app.getPath('userData'));
+  ipcMain.handle('call', async (event, method: string, args: unknown[]) => {
+    if (!event.senderFrame?.url.startsWith(`${ORIGIN}/`)) throw new Error('Origine refusée');
+    if (method === 'setDirty') return void (dirty = Number(args[0]));
+    if (method === 'initialFolder') return initialFolder();
+    if (!Object.hasOwn(api, method)) throw new Error(`Méthode inconnue : ${method}`);
+    return (api as Record<string, (...a: any[]) => unknown>)[method](...args);
+  });
+
+  window.webContents.on('will-navigate', (e) => e.preventDefault());
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  window.on('close', (e) => {
+    if (!dirty) return;
+    const choice = dialog.showMessageBoxSync(window, {
+      type: 'warning',
+      message: `${dirty} fichier(s) non enregistré(s)`,
+      detail: 'Quitter maintenant fera perdre ces modifications.',
+      buttons: ['Annuler', 'Quitter sans enregistrer'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (choice === 0) e.preventDefault();
+  });
+  window.on('closed', dispose);
+  await window.loadURL(`${ORIGIN}/index.html`);
+}
+
+function initialFolder(): string | null {
+  // En développement, le premier chemin est celui de l'application elle-même.
+  const arg = process.argv.slice(1).find((a) => !a.startsWith('-') && resolve(a) !== app.getAppPath());
+  if (!arg) return null;
+  try {
+    return statSync(arg).isDirectory() ? arg : null;
+  } catch {
+    return null;
+  }
+}
+
+app.on('window-all-closed', () => app.quit());
+void start();

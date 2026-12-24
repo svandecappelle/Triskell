@@ -1,0 +1,49 @@
+import type { ToolStatus } from '../shared/types';
+import { api } from './context';
+import { attempt, h, icon, iconButton, toast } from './ui';
+
+const LANGUAGES = { go: 'Go', python: 'Python', perl: 'Perl' };
+
+export class ToolsView {
+  readonly element: HTMLElement;
+  onInstalled: () => void = () => {};
+  onInstalling: () => void = () => {};
+  private readonly list = h('div', { class: 'scroll' });
+  private busy = '';
+
+  constructor() {
+    this.element = h('section', { class: 'view' }, h('header', {}, h('h2', {}, 'Outils de langage'), iconButton('refresh', 'Actualiser', () => void this.refresh())), this.list);
+  }
+
+  async refresh(): Promise<void> {
+    const tools = (await attempt(() => api.toolStatus())) ?? [];
+    const missing = tools.filter((t) => !t.path && t.installable);
+    this.list.replaceChildren(
+      ...(missing.length > 1 ? [h('div', { class: 'form' }, h('button', { class: 'primary', disabled: !!this.busy, onclick: () => void this.install(missing) }, `Installer les ${missing.length} outils manquants`))] : []),
+      ...[...Map.groupBy(tools, (t) => t.language)].flatMap(([language, list]) => [h('div', { class: 'group' }, LANGUAGES[language]), ...list.map((t) => this.row(t))]),
+      h('p', { class: 'hint' }, 'L’analyse Python et Perl est intégrée. Les autres outils sont installés dans un dossier propre à Triskell, sans modifier votre système.'),
+    );
+  }
+
+  private row(t: ToolStatus): HTMLElement {
+    return h('div', { class: 'tool' },
+      icon(t.path ? 'pass' : 'circle-slash', t.path ? 't-passed' : 't-skipped'),
+      h('div', {}, h('strong', {}, t.label), h('small', {}, t.purpose), h('small', { class: 'path', title: t.path ?? '' }, t.path ?? 'Introuvable')),
+      t.installable && !t.path && h('button', { disabled: !!this.busy, onclick: () => void this.install([t]) }, this.busy === t.id ? 'Installation…' : 'Installer'));
+  }
+
+  private async install(tools: ToolStatus[]): Promise<void> {
+    this.onInstalling();
+    for (const t of tools) {
+      this.busy = t.id;
+      await this.refresh();
+      await attempt(async () => {
+        await api.installTool(t.id);
+        toast(`${t.label} est installé`);
+      });
+    }
+    this.busy = '';
+    await this.refresh();
+    this.onInstalled();
+  }
+}

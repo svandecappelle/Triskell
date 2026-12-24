@@ -1,0 +1,97 @@
+import { mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vitest';
+import * as files from '../src/main/files';
+import * as git from '../src/main/git';
+import { TestRunner } from '../src/main/testing';
+import type { TestEvent } from '../src/shared/types';
+import { has, project, settings, sh, sleep } from './fixture';
+
+test('fichiers : conflit sur le disque, binaire, latin-1, renommage sans écrasement', async () => {
+  const root = project();
+  const path = join(root, 'app.py');
+  const { mtime } = await files.readText(path);
+  const next = await files.writeText(path, 'x = 1\n', mtime);
+  utimesSync(path, new Date(), new Date(Date.now() + 5000));
+  await expect(files.writeText(path, 'y', next)).rejects.toThrow('CONFLICT');
+  expect(readFileSync(path, 'utf8')).toBe('x = 1\n');
+  writeFileSync(join(root, 'bin'), Buffer.from([1, 0, 2]));
+  await expect(files.readText(join(root, 'bin'))).rejects.toThrow('binaire');
+  writeFileSync(join(root, 'latin'), Buffer.from([0x63, 0xe9]));
+  await expect(files.readText(join(root, 'latin'))).rejects.toThrow('UTF-8');
+  await expect(files.move(path, join(root, 'main.go'))).rejects.toThrow('existe déjà');
+});
+
+test('recherche, parcours et frontière du dossier', async () => {
+  const root = project();
+  mkdirSync(join(root, 'node_modules'));
+  writeFileSync(join(root, 'node_modules', 'x.js'), 'Calc');
+  symlinkSync('/', join(root, 'racine'));
+  const hits = await files.search(root, 'calc::ADD', { regex: false, caseSensitive: false });
+  expect(hits.map((h) => h.path.slice(root.length + 1)).sort()).toEqual(['main.pl', 't/calc.t']);
+  expect(await files.search(root, 'calc::ADD', { regex: false, caseSensitive: true })).toEqual([]);
+  expect(files.isInside('/a/b', '/a/bc')).toBe(false);
+  expect(files.isInside('/a/b', '/a/b/..c')).toBe(true);
+});
+
+test('surveillance : modification signalée, dossiers ignorés passés sous silence', async () => {
+  const root = project();
+  mkdirSync(join(root, '__pycache__'));
+  const seen: string[] = [];
+  const stop = files.watchTree(root, (p) => seen.push(...p));
+  await sleep(200);
+  writeFileSync(join(root, '__pycache__', 'a'), '');
+  writeFileSync(join(root, 'lib', 'Calc.pm'), '1;');
+  await sleep(700);
+  stop();
+  expect(seen).toContain(join(root, 'lib', 'Calc.pm'));
+  expect(seen.some((p) => p.includes('__pycache__'))).toBe(false);
+});
+
+test('Git : du dépôt vide au commit, au diff et à la branche', async () => {
+  const root = project();
+  expect((await git.status(root)).repo).toBe(false);
+  await git.init(root);
+  sh(root, 'git', 'config', 'user.email', 'test@example.com');
+  sh(root, 'git', 'config', 'user.name', 'Test');
+  sh(root, 'git', 'config', 'commit.gpgsign', 'false');
+  await git.stage(root, ['app.py', 'main.go']);
+  await git.unstage(root, ['main.go']);
+  expect((await git.status(root)).files.filter((f) => f.staged).map((f) => f.path)).toEqual(['app.py']);
+  await git.commit(root, '-premier « commit »');
+  expect((await git.log(root))[0].subject).toBe('-premier « commit »');
+  writeFileSync(join(root, 'app.py'), 'modifié\n');
+  expect(await git.original(root, 'app.py', false)).toContain('def add');
+  await git.discard(root, 'app.py');
+  expect(readFileSync(join(root, 'app.py'), 'utf8')).toContain('def add');
+  await git.checkout(root, 'essai', true);
+  expect((await git.branches(root)).includes('essai')).toBe(true);
+  await expect(git.push(root)).rejects.toThrow('Aucun dépôt distant');
+});
+
+test.skipIf(!has('debugpy'))('tests Go, pytest et prove : découverte et résultats', async () => {
+  const root = project();
+  const last = new Map<string, TestEvent>();
+  const runner = new TestRunner(root, settings, join(__dirname, '..', 'resources'), (e) => last.set(e.id, { ...last.get(e.id), ...e }));
+  const { items, errors } = await runner.discover();
+  expect(errors).toEqual([]);
+  expect(items.map((i) => i.name).filter(Boolean)).toEqual(['TestAdd', 'TestBad', 'TestSkip', 'test_ok', 'test_ko', 'test_param[1]', 'test_param[2]', 'test_skip']);
+  await runner.run(items);
+  const state = (name: string) => last.get(items.find((i) => i.name === name || i.target.endsWith(name))!.id)!;
+  expect(state('TestAdd').state).toBe('passed');
+  expect(state('TestBad')).toMatchObject({ state: 'failed', output: expect.stringContaining('échec voulu') });
+  expect(state('TestSkip').state).toBe('skipped');
+  expect(state('test_ok').state).toBe('passed');
+  expect(state('test_ko')).toMatchObject({ state: 'failed', output: expect.stringContaining('assert 1 == 2') });
+  expect(state('test_param[2]').state).toBe('passed');
+  expect(state('test_skip').state).toBe('skipped');
+  expect(state('calc.t').state).toBe('passed');
+  expect(state('bad.t')).toMatchObject({ state: 'failed', output: expect.stringContaining('faux') });
+  // Un seul test ciblé, puis une erreur de compilation Go.
+  last.clear();
+  await runner.run(items.filter((i) => i.name === 'TestAdd'));
+  expect([...last.values()].map((e) => e.state)).toEqual(['passed']);
+  writeFileSync(join(root, 'main.go'), 'package main\nfunc {');
+  await runner.run(items.filter((i) => i.name === 'TestAdd'));
+  expect(state('TestAdd')).toMatchObject({ state: 'failed', output: expect.stringContaining('syntax error') });
+});

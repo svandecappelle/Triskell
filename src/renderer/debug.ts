@@ -1,0 +1,248 @@
+import type { DebugProtocol as P } from '@vscode/debugprotocol';
+import { DapClient, type DebugState } from '../shared/dap';
+import { splitArgs } from '../shared/text';
+import type { LaunchConfig, TestItem } from '../shared/types';
+import { api, basename, languageOf, on, relative, workspace } from './context';
+import type { EditorArea } from './editor';
+import { attempt, cleanError, h, icon, iconButton, toast } from './ui';
+
+const STATES: Record<DebugState, string> = { starting: 'Démarrage…', running: 'En cours d’exécution', stopped: 'Arrêté', ended: 'Terminé' };
+
+export class DebugView {
+  readonly element: HTMLElement;
+  onOutput: (text: string, category: string) => void = () => {};
+  onState: (state: DebugState | null) => void = () => {};
+  private readonly config = h('select', { ariaLabel: 'Configuration de lancement' });
+  private readonly args = h('input', { type: 'text', placeholder: 'Arguments du programme', ariaLabel: 'Arguments du programme', spellcheck: false });
+  private readonly controls = h('div', { class: 'debug-controls' });
+  private readonly body = h('div', { class: 'scroll' });
+  private session?: { client: DapClient; id: number };
+  private early: { id: number; msg: any }[] = [];
+  private frames: P.StackFrame[] = [];
+  private frameId?: number;
+  private expanded = new Set<string>(['Variables lexicales', 'Locals', 'Arguments']);
+  private watches: string[] = [];
+  private stopInfo = '';
+  private renderId = 0;
+
+  constructor(private readonly editors: EditorArea) {
+    this.element = h('section', { class: 'view' },
+      h('header', {}, h('h2', {}, 'Débogage')),
+      h('div', { class: 'form' }, this.config, this.args),
+      this.controls, this.body);
+    on('proc-message', (m) => {
+      if (this.session?.id === m.id) void this.session.client.receive(m.msg).catch((e) => toast(cleanError(e), 'error'));
+      else if (!this.session) this.early.push(m);
+    });
+    on('proc-log', ({ id, text }) => this.session?.id === id && this.onOutput(text, 'stderr'));
+    on('proc-exit', ({ id }) => this.session?.id === id && this.session.client.close());
+    editors.onBreakpoints = (path) => {
+      const s = this.session;
+      if (s) void s.client.syncBreakpoints(path).catch(() => {});
+      void this.render();
+    };
+    void this.render();
+  }
+
+  get state(): DebugState | null {
+    return this.session?.client.state ?? null;
+  }
+
+  applySettings(): void {
+    const selected = this.config.value;
+    this.config.replaceChildren(h('option', { value: '' }, 'Fichier actif'), ...workspace.settings.launch.map((l, i) => h('option', { value: String(i) }, l.name)));
+    if ([...this.config.options].some((o) => o.value === selected)) this.config.value = selected;
+  }
+
+  currentConfig(): LaunchConfig | null {
+    if (this.config.value !== '') return workspace.settings.launch[Number(this.config.value)];
+    const path = this.editors.path;
+    const language = path && languageOf(path);
+    if (!path || !language) {
+      toast('Ouvrez un fichier Go, Python ou Perl', 'error');
+      return null;
+    }
+    return { name: basename(path), language, program: path, args: splitArgs(this.args.value) };
+  }
+
+  /** F5 : démarre, ou reprend l'exécution. */
+  async startOrContinue(): Promise<void> {
+    if (this.session) return void (await attempt(() => this.session!.client.resume('continue')));
+    const config = this.currentConfig();
+    if (config) await this.launch(config);
+  }
+
+  async debugTest(item: TestItem): Promise<void> {
+    const test = item.language === 'go' ? (item.name ? `^${item.name}$` : '') : item.name ? `${relative(item.target)}::${item.name}` : '';
+    await this.launch({ name: item.name || basename(item.target), language: item.language, program: item.target, test });
+  }
+
+  private async launch(request: Parameters<typeof api.debugStart>[0]): Promise<void> {
+    if (this.session) return toast('Une session de débogage est déjà en cours', 'error');
+    await this.editors.saveAll();
+    this.onOutput('', 'clear');
+    this.early = [];
+    await attempt(async () => {
+      const { id, adapter, launch } = await api.debugStart(request);
+      const client = new DapClient((msg) => void api.procSend(id, msg), this.editors.breakpoints, {
+        state: (state) => this.stateChanged(state),
+        stopped: (frames, reason, text) => void this.stopped(frames, reason, text),
+        output: (text, category) => this.onOutput(text, category),
+        breakpoints: () => {
+          this.editors.renderBreakpoints();
+          void this.render();
+        },
+      });
+      this.session = { client, id };
+      this.onState('starting');
+      void this.render();
+      for (const m of this.early.splice(0)) if (m.id === id) void client.receive(m.msg);
+      try {
+        await client.start(adapter, launch);
+      } catch (e) {
+        if ((client.state as DebugState) !== 'ended') await client.stop();
+        throw e;
+      }
+    });
+  }
+
+  private stateChanged(state: DebugState): void {
+    if (state !== 'stopped') {
+      void this.editors.showStopped(undefined);
+      this.frames = [];
+      this.stopInfo = '';
+    }
+    if (state === 'ended') {
+      const id = this.session?.id;
+      this.session = undefined;
+      if (id) void api.procStop(id);
+      for (const list of this.editors.breakpoints.values()) for (const b of list) b.verified = undefined;
+      this.editors.renderBreakpoints();
+      this.onState(null);
+    } else this.onState(state);
+    void this.render();
+  }
+
+  private async stopped(frames: P.StackFrame[], reason: string, text?: string): Promise<void> {
+    this.frames = frames;
+    this.stopInfo = reason === 'exception' ? `Exception : ${text ?? ''}` : '';
+    const top = frames.find((f) => f.source?.path && !f.source.sourceReference && f.presentationHint !== 'subtle') ?? frames[0];
+    if (top) await this.selectFrame(top);
+  }
+
+  private async selectFrame(frame: P.StackFrame): Promise<void> {
+    this.frameId = frame.id;
+    const path = frame.source?.path;
+    if (path) await attempt(() => this.editors.showStopped({ path, line: frame.line }));
+    await this.render();
+  }
+
+  step(command: 'next' | 'stepIn' | 'stepOut'): void {
+    void attempt(() => this.session?.client.resume(command));
+  }
+  async stop(): Promise<void> {
+    await this.session?.client.stop();
+  }
+
+  async evaluate(expression: string): Promise<void> {
+    this.onOutput(`› ${expression}\n`, 'input');
+    if (!this.session) return this.onOutput('Aucune session de débogage\n', 'stderr');
+    try {
+      const r = await this.session.client.evaluate(expression, this.frameId);
+      if (r.result) this.onOutput(`${r.result}\n`, 'result');
+      void this.render();
+    } catch (e) {
+      this.onOutput(`${cleanError(e)}\n`, 'stderr');
+    }
+  }
+
+  private async render(): Promise<void> {
+    const run = ++this.renderId;
+    const client = this.session?.client;
+    const state = client?.state;
+    const button = (name: string, title: string, enabled: boolean, action: () => void) => {
+      const b = iconButton(name, title, action);
+      b.disabled = !enabled;
+      return b;
+    };
+    const halted = state === 'stopped';
+    this.controls.replaceChildren(
+      client
+        ? button(halted ? 'debug-continue' : 'debug-pause', halted ? 'Continuer (F5)' : 'Pause', halted || state === 'running', () => void (halted ? this.startOrContinue() : attempt(() => client.pause())))
+        : button('debug-start', 'Déboguer (F5)', true, () => void this.startOrContinue()),
+      button('debug-step-over', 'Pas à pas principal (F10)', halted, () => this.step('next')),
+      button('debug-step-into', 'Entrer (F11)', halted, () => this.step('stepIn')),
+      button('debug-step-out', 'Sortir (Maj+F11)', halted, () => this.step('stepOut')),
+      button('debug-stop', 'Arrêter (Maj+F5)', !!client, () => void this.stop()),
+      h('span', { class: 'hint' }, state ? STATES[state] : ''),
+    );
+
+    const parts: HTMLElement[] = [];
+    if (this.stopInfo) parts.push(h('p', { class: 'hint error-text' }, this.stopInfo));
+    if (halted && client && this.frameId !== undefined) {
+      const scopes = (await client.scopes(this.frameId).catch(() => [])) ?? [];
+      if (run !== this.renderId) return;
+      const holder = h('div', {}, h('div', { class: 'group' }, 'Variables'));
+      for (const s of scopes) holder.append(this.variable(client, { name: s.name, value: '', variablesReference: s.variablesReference }, s.name, 0));
+      parts.push(holder, await this.watchSection(client));
+      if (run !== this.renderId) return;
+      parts.push(h('div', {}, h('div', { class: 'group' }, 'Pile d’appels'), ...this.frames.map((f) =>
+        h('div', { class: `row ${f.id === this.frameId ? 'selected' : ''}`, tabIndex: 0, onclick: () => void this.selectFrame(f), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && void this.selectFrame(f) },
+          h('span', {}, f.name), h('small', {}, f.source?.path ? `${basename(f.source.path)}:${f.line}` : '')))));
+    } else parts.push(await this.watchSection());
+    if (run !== this.renderId) return;
+    const all = [...this.editors.breakpoints].flatMap(([path, list]) => list.map((b) => ({ path, ...b })));
+    parts.push(h('div', {}, h('div', { class: 'group' }, 'Points d’arrêt'),
+      ...(all.length ? all.map((b) => h('div', { class: 'row', tabIndex: 0, onclick: () => void attempt(() => this.editors.open(b.path, { line: b.line })) },
+        icon('circle-filled', 't-failed'), h('span', {}, `${basename(b.path)}:${b.line}`), h('small', {}, b.condition ?? ''))) : [h('p', { class: 'hint' }, 'Cliquez dans la marge ou appuyez sur F9.')])));
+    this.body.replaceChildren(...parts);
+  }
+
+  private async watchSection(client?: DapClient): Promise<HTMLElement> {
+    const rows = await Promise.all(this.watches.map(async (expression, i) => {
+      let v: { value: string; variablesReference: number } = { value: '', variablesReference: 0 };
+      if (client) {
+        try {
+          const r = await client.evaluate(expression, this.frameId, 'watch');
+          v = { value: r.result, variablesReference: r.variablesReference };
+        } catch (e) {
+          v.value = cleanError(e);
+        }
+      }
+      const el = client ? this.variable(client, { name: expression, ...v }, `watch:${expression}`, 0) : h('div', {}, h('div', { class: 'row' }, h('span', {}, expression)));
+      el.firstElementChild!.append(h('span', { class: 'row-actions' }, iconButton('close', 'Retirer', () => (this.watches.splice(i, 1), void this.render()))));
+      return el;
+    }));
+    const input = h('input', { type: 'text', placeholder: 'Ajouter une expression', ariaLabel: 'Ajouter une expression à surveiller', spellcheck: false, onkeydown: (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || !input.value.trim()) return;
+      this.watches.push(input.value.trim());
+      void this.render();
+    } });
+    return h('div', {}, h('div', { class: 'group' }, 'Expressions surveillées'), ...rows, h('div', { class: 'form' }, input));
+  }
+
+  /** Nœud repliable ; `key` conserve l'ouverture d'un arrêt à l'autre. */
+  private variable(client: DapClient, v: P.Variable, key: string, depth: number): HTMLElement {
+    const kids = h('div', {});
+    const arrow = icon('blank');
+    let loaded = false;
+    const update = async () => {
+      const open = this.expanded.has(key);
+      arrow.className = `codicon codicon-${v.variablesReference ? (open ? 'chevron-down' : 'chevron-right') : 'blank'}`;
+      kids.hidden = !open;
+      if (!open || loaded || !v.variablesReference) return;
+      loaded = true;
+      const list = await client.variables(v.variablesReference).catch(() => []);
+      kids.replaceChildren(...list.map((c) => this.variable(client, c, `${key}/${c.name}`, depth + 1)));
+    };
+    const toggle = () => {
+      if (!this.expanded.delete(key)) this.expanded.add(key);
+      void update();
+    };
+    void update();
+    return h('div', {},
+      h('div', { class: 'row variable', tabIndex: 0, title: v.type ? `${v.name} (${v.type})\n${v.value}` : v.name, style: `padding-left:${8 + depth * 14}px`, onclick: toggle, onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && toggle() },
+        arrow, h('span', { class: 'var-name' }, v.name), h('span', { class: 'var-value' }, v.value)),
+      kids);
+  }
+}

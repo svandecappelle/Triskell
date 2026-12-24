@@ -1,0 +1,76 @@
+# Triskell
+
+IDE de bureau pour Go, Python et Perl (Electron + Monaco), sous Linux.
+
+## Démarrer
+
+```sh
+npm install
+npx install-electron     # télécharge le binaire Electron
+npm run setup:sandbox    # Ubuntu 24.04+, une fois : active le bac à sable (sudo)
+npm start                # ou : npm start -- /chemin/du/projet
+```
+
+Au premier lancement, ouvrez la vue **Outils de langage** (icône outils) pour installer ce qui manque.
+Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste sont respectés.
+
+| | Go | Python | Perl |
+|---|---|---|---|
+| Complétion, vérification | gopls* | basedpyright (intégré), ruff* | PerlNavigator (intégré), `perl -c` |
+| Mise en forme | gopls* | ruff* | perltidy (paquet système) |
+| Débogage | Delve* | debugpy* | intégré, au-dessus de `perl -d` |
+| Tests | `go test` | pytest (dans le projet) | `prove` |
+
+\* à installer depuis la vue Outils de langage.
+
+## Raccourcis
+
+| | |
+|---|---|
+| Ctrl+P / Ctrl+Maj+P | aller au fichier / toutes les commandes |
+| Ctrl+Maj+F | rechercher dans le projet |
+| F12, Maj+F12, F2 | définition, références, renommer |
+| Ctrl+F5 / F5 | exécuter / déboguer le fichier actif |
+| F9, F10, F11, Maj+F11 | point d'arrêt, pas à pas, entrer, sortir |
+| Maj+clic dans la marge | point d'arrêt conditionnel |
+
+## Réglages
+
+Utilisateur : `~/.config/triskell/settings.json`. Projet, à partager avec l'équipe dans Git : `.triskell/settings.json`.
+
+```json
+{
+  "formatOnSave": true,
+  "perlInclude": ["lib", "local/lib/perl5"],
+  "tools": { "python": "${workspace}/.venv/bin/python" },
+  "launch": [
+    { "name": "API", "language": "go", "program": "cmd/api", "args": ["--dev"], "env": { "PORT": "8080" } }
+  ]
+}
+```
+
+Sans réglage, `.venv` ou `venv` à la racine du projet est utilisé pour Python.
+
+## Confiance
+
+Serveurs de langage, Git, tests et débogueur peuvent exécuter du code du projet (`perl -c` lance les blocs `BEGIN`).
+Triskell demande donc l'accord à la première ouverture d'un dossier ; sinon il se limite à l'édition.
+
+## Développer
+
+```sh
+npm run typecheck
+npm test          # les tests Delve et debugpy sont ignorés si l'outil manque
+npm run dist      # .deb et AppImage dans release/
+```
+
+- `src/main` : fichiers, Git, tests, outils, processus
+- `src/renderer` : interface ; `lsp.ts` relie les serveurs à Monaco
+- `src/shared` : protocoles LSP et DAP
+- `src/perl-dap` : débogueur Perl
+
+## Limites connues
+
+- Fichiers UTF-8 uniquement.
+- Perl : les expressions s'évaluent dans la fonction en haut de la pile ; un point d'arrêt ajouté pendant l'exécution prend effet à l'arrêt suivant ; pas de lecture de l'entrée standard en débogage.
+- PerlNavigator ne propose ni références ni renommage.

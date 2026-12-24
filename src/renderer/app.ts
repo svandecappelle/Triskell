@@ -1,0 +1,291 @@
+import '@xterm/xterm/css/xterm.css';
+import * as monaco from 'monaco-editor';
+import './style.css';
+import { api, basename, languageOf, on, relative, workspace } from './context';
+import { DebugView } from './debug';
+import { EditorArea } from './editor';
+import { Explorer } from './explorer';
+import { GitView } from './git';
+import { LanguageClients } from './lsp';
+import { Panel } from './panel';
+import { SearchView } from './search';
+import { TestsView } from './tests';
+import { ToolsView } from './tools';
+import { attempt, h, icon, pick } from './ui';
+
+const editors = new EditorArea();
+const lsp = new LanguageClients(editors);
+const explorer = new Explorer();
+const search = new SearchView();
+const git = new GitView(editors);
+const debug = new DebugView(editors);
+const tests = new TestsView();
+const tools = new ToolsView();
+const panel = new Panel();
+
+// ---- disposition ----
+const views = {
+  explorer: { title: 'Explorateur', icon: 'files', view: explorer },
+  search: { title: 'Recherche (Ctrl+Maj+F)', icon: 'search', view: search },
+  git: { title: 'Git', icon: 'source-control', view: git },
+  debug: { title: 'Débogage', icon: 'debug-alt', view: debug },
+  tests: { title: 'Tests', icon: 'beaker', view: tests },
+  tools: { title: 'Outils de langage', icon: 'tools', view: tools },
+};
+type ViewId = keyof typeof views;
+let activeView: ViewId = 'explorer';
+
+const activity = h('nav', { class: 'activity', ariaLabel: 'Vues' });
+const sidebar = h('aside', { class: 'sidebar' }, ...Object.values(views).map((v) => v.view.element));
+const status = {
+  branch: h('button', { onclick: () => void git.switchBranch() }),
+  problems: h('button', { title: 'Problèmes', onclick: () => panel.show('problems') }),
+  debug: h('span', {}),
+  spacer: h('span', { class: 'spacer' }),
+  cursor: h('span', {}),
+  language: h('span', {}),
+  servers: h('button', { title: 'Journal des serveurs de langage', onclick: () => (panel.setOutput(lsp.log || 'Journal vide.'), panel.show('output')) }),
+};
+const welcome = h('div', { class: 'welcome' });
+const sideHandle = h('div', { class: 'handle vertical', role: 'separator' });
+const panelHandle = h('div', { class: 'handle horizontal', role: 'separator' });
+const center = h('div', { class: 'center' }, editors.element, panelHandle, panel.element);
+const workbench = h('div', { class: 'workbench', hidden: true }, activity, sidebar, sideHandle, center);
+document.getElementById('app')!.append(welcome, workbench, h('footer', { class: 'status' }, ...Object.values(status)));
+
+function showView(id: ViewId): void {
+  activeView = id;
+  sidebar.hidden = false;
+  for (const [k, v] of Object.entries(views)) v.view.element.hidden = k !== id;
+  activity.replaceChildren(...(Object.entries(views) as [ViewId, (typeof views)[ViewId]][]).map(([k, v]) =>
+    h('button', { class: k === id ? 'active' : '', title: v.title, ariaLabel: v.title, onclick: () => (k === activeView && !sidebar.hidden ? void (sidebar.hidden = true) : showView(k)) }, icon(v.icon))));
+  if (id === 'git') void git.refresh();
+  if (id === 'tools') void tools.refresh();
+  if (id === 'tests') void tests.discover();
+}
+
+function resizable(handle: HTMLElement, apply: (e: PointerEvent) => void): void {
+  handle.addEventListener('pointerdown', (e) => {
+    handle.setPointerCapture(e.pointerId);
+    const stop = () => {
+      handle.removeEventListener('pointermove', apply);
+      handle.removeEventListener('pointerup', stop);
+    };
+    handle.addEventListener('pointermove', apply);
+    handle.addEventListener('pointerup', stop);
+  });
+}
+resizable(sideHandle, (e) => (sidebar.style.width = `${Math.max(180, Math.min(innerWidth * 0.6, e.clientX - activity.offsetWidth))}px`));
+resizable(panelHandle, (e) => (panel.element.style.height = `${Math.max(80, Math.min(innerHeight * 0.8, innerHeight - 24 - e.clientY))}px`));
+
+// ---- thème et réglages ----
+monaco.editor.defineTheme('triskell-dark', { base: 'vs-dark', inherit: true, rules: [], colors: { 'editor.background': '#1b1d23', 'editorGutter.background': '#1b1d23', 'editor.lineHighlightBackground': '#22252d' } });
+monaco.editor.defineTheme('triskell-light', { base: 'vs', inherit: true, rules: [], colors: { 'editor.background': '#fdfdfc' } });
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(): void {
+  const setting = workspace.settings.theme ?? 'auto';
+  const theme = setting === 'auto' ? (systemDark.matches ? 'dark' : 'light') : setting;
+  document.documentElement.dataset.theme = theme;
+  monaco.editor.setTheme(`triskell-${theme}`);
+  panel.applyTheme();
+}
+systemDark.addEventListener('change', applyTheme);
+
+async function loadSettings(): Promise<void> {
+  const settings = await attempt(() => api.settings());
+  if (!settings) return;
+  workspace.settings = settings;
+  applyTheme();
+  editors.applySettings();
+  debug.applySettings();
+}
+
+// ---- liaisons ----
+explorer.onOpen = (path) => void attempt(() => editors.open(path));
+explorer.onRenamed = (from, to) => void attempt(() => editors.renamed(from, to));
+search.onOpen = (hit) => void attempt(() => editors.open(hit.path, { line: hit.line, column: hit.column }));
+editors.onActive = (path) => {
+  void explorer.reveal(path);
+  updateCursor();
+};
+editors.onSaved = (path) => {
+  lsp.saved(path);
+  void git.refresh();
+  if (path.endsWith('/settings.json') && /\.?triskell\/settings\.json$/.test(path)) void loadSettings().then(() => attempt(() => lsp.restart()));
+};
+editors.formatter = async (model) => {
+  if (model === editors.editor.getModel()) await editors.editor.getAction('editor.action.formatDocument')?.run();
+};
+lsp.onMarkers = () => panel.refreshProblems();
+lsp.onState = (states) => {
+  const icons = { ready: 'pass', starting: 'sync', stopped: 'error' };
+  status.servers.replaceChildren(...states.map((s) => h('span', { class: 'server' }, icon(icons[s.state]), s.id)));
+};
+panel.onOpenProblem = (path, line, column) => void attempt(() => editors.open(path, { line, column }));
+panel.onEvaluate = (e) => void debug.evaluate(e);
+panel.onProblems = (errors, warnings) => status.problems.replaceChildren(icon('error'), String(errors), icon('warning'), String(warnings));
+debug.onOutput = (text, category) => panel.log(text, category);
+debug.onState = (state) => {
+  document.body.classList.toggle('debugging', !!state);
+  status.debug.textContent = state ? 'Débogage en cours' : '';
+  if (state === 'starting') {
+    showView('debug');
+    panel.show('console');
+  }
+};
+git.onStatus = (s) => {
+  status.branch.replaceChildren(...(s.repo ? [icon('git-branch'), `${s.branch}${s.files.length ? '*' : ''}${s.ahead ? ` ↑${s.ahead}` : ''}${s.behind ? ` ↓${s.behind}` : ''}`] : []));
+};
+tests.onOutput = (text) => (panel.setOutput(text), panel.show('output'));
+tests.onDebug = (item) => void debug.debugTest(item);
+tests.onOpen = (item) => void attempt(async () => {
+  if (item.language !== 'go') return openTest(item.target, item.name.split('::').pop()!.replace(/\[.*/, ''), 'def ');
+  const files = (await api.listDir(item.target)).filter((e) => e.name.endsWith('_test.go'));
+  for (const f of files) if (!item.name || (await api.readFile(f.path)).text.includes(`func ${item.name}(`)) return openTest(f.path, item.name, 'func ');
+});
+async function openTest(path: string, name: string, keyword: string): Promise<void> {
+  const text = (await api.readFile(path)).text.split('\n');
+  const line = name ? text.findIndex((l) => l.includes(`${keyword}${name}(`)) + 1 : 1;
+  await editors.open(path, { line: line || 1 });
+}
+tools.onInstalling = () => (panel.setOutput(''), panel.show('output'));
+tools.onInstalled = () => void attempt(() => lsp.restart());
+on('install-log', (text) => panel.setOutput(text, true));
+on('fs-changed', (paths) => {
+  void explorer.changed(paths);
+  void editors.externalChange(paths);
+  void git.refresh();
+  lsp.filesChanged(paths);
+});
+
+function updateCursor(): void {
+  const p = editors.path && editors.editor.getPosition();
+  status.cursor.textContent = p ? `Ligne ${p.lineNumber}, colonne ${p.column}` : '';
+  status.language.textContent = editors.path ? (editors.editor.getModel()?.getLanguageId() ?? '') : '';
+}
+editors.editor.onDidChangeCursorPosition(updateCursor);
+
+// ---- dossier ----
+async function openFolder(path?: string | null): Promise<void> {
+  const target = path ?? (await attempt(() => api.pickFolder()));
+  if (!target) return;
+  if (editors.dirtyCount) {
+    const choice = await api.confirm(`${editors.dirtyCount} fichier(s) non enregistré(s)`, 'Changer de dossier fermera tous les onglets.', ['Tout enregistrer', 'Annuler']);
+    if (choice !== 0) return;
+    await editors.saveAll();
+    if (editors.dirtyCount) return;
+  }
+  await attempt(async () => {
+    await debug.stop();
+    const opened = await api.openFolder(target);
+    editors.closeAll();
+    panel.closeTerminals();
+    tests.reset();
+    Object.assign(workspace, opened);
+    await loadSettings();
+    welcome.hidden = true;
+    workbench.hidden = false;
+    showView('explorer');
+    await explorer.reset();
+    void git.refresh();
+    await lsp.restart();
+  });
+}
+
+async function renderWelcome(): Promise<void> {
+  const recent = (await attempt(() => api.recent())) ?? [];
+  welcome.replaceChildren(
+    h('div', {},
+      h('h1', {}, 'Triskell'),
+      h('p', {}, 'Go, Python et Perl dans un même atelier.'),
+      h('button', { class: 'primary', onclick: () => void openFolder() }, 'Ouvrir un dossier'),
+      recent.length > 0 && h('h2', {}, 'Récents'),
+      ...recent.map((r) => h('button', { class: 'recent', onclick: () => void openFolder(r) }, h('span', {}, basename(r)), h('small', {}, r)))),
+  );
+}
+
+// ---- commandes ----
+const commands: Record<string, { label: string; keys?: string; run: () => unknown }> = {
+  'folder.open': { label: 'Ouvrir un dossier…', keys: 'ctrl+o', run: () => openFolder() },
+  'file.new': { label: 'Nouveau fichier…', keys: 'ctrl+n', run: () => explorer.create(false) },
+  'file.save': { label: 'Enregistrer', keys: 'ctrl+s', run: () => editors.save() },
+  'file.saveAll': { label: 'Tout enregistrer', keys: 'ctrl+shift+s', run: () => editors.saveAll() },
+  'file.close': { label: 'Fermer l’onglet', keys: 'ctrl+w', run: () => editors.requestClose() },
+  'go.file': { label: 'Aller au fichier…', keys: 'ctrl+p', run: goToFile },
+  'go.command': { label: 'Toutes les commandes…', keys: 'ctrl+shift+p', run: palette },
+  'go.symbol': { label: 'Aller au symbole du fichier…', keys: 'ctrl+shift+o', run: () => editors.action('editor.action.quickOutline') },
+  'view.search': { label: 'Rechercher dans le projet', keys: 'ctrl+shift+f', run: () => {
+    const e = editors.editor;
+    const selection = e.getSelection();
+    showView('search');
+    search.focus(selection && selection.startLineNumber === selection.endLineNumber ? e.getModel()?.getValueInRange(selection) : undefined);
+  } },
+  'view.git': { label: 'Afficher Git', run: () => showView('git') },
+  'view.panel': { label: 'Panneau inférieur', keys: 'ctrl+j', run: () => panel.toggle() },
+  'editor.format': { label: 'Mettre en forme', keys: 'ctrl+shift+i', run: () => editors.action('editor.action.formatDocument') },
+  'editor.rename': { label: 'Renommer le symbole', run: () => editors.action('editor.action.rename') },
+  'editor.definition': { label: 'Aller à la définition', run: () => editors.action('editor.action.revealDefinition') },
+  'editor.references': { label: 'Trouver les références', run: () => editors.action('editor.action.goToReferences') },
+  'run.file': { label: 'Exécuter le fichier', keys: 'ctrl+f5', run: runFile },
+  'debug.start': { label: 'Déboguer / continuer', keys: 'f5', run: () => debug.startOrContinue() },
+  'debug.stop': { label: 'Arrêter le débogage', keys: 'shift+f5', run: () => debug.stop() },
+  'debug.toggle': { label: 'Ajouter ou retirer un point d’arrêt', keys: 'f9', run: () => editors.toggleBreakpoint() },
+  'debug.next': { label: 'Pas à pas principal', keys: 'f10', run: () => debug.step('next') },
+  'debug.stepIn': { label: 'Entrer dans la fonction', keys: 'f11', run: () => debug.step('stepIn') },
+  'debug.stepOut': { label: 'Sortir de la fonction', keys: 'shift+f11', run: () => debug.step('stepOut') },
+  'test.all': { label: 'Lancer tous les tests', run: () => (showView('tests'), tests.runAll()) },
+  'terminal.new': { label: 'Nouveau terminal', keys: 'ctrl+shift+t', run: () => panel.newTerminal() },
+  'lsp.restart': { label: 'Redémarrer les serveurs de langage', run: () => lsp.restart() },
+  'settings.user': { label: 'Réglages utilisateur', keys: 'ctrl+,', run: async () => editors.open(await api.settingsFile('user')) },
+  'settings.workspace': { label: 'Réglages du projet', run: async () => editors.open(await api.settingsFile('workspace')) },
+  'tools.show': { label: 'Outils de langage', run: () => showView('tools') },
+};
+const NEEDS_NO_FOLDER = new Set(['folder.open', 'view.panel']);
+
+function runCommand(id: string): void {
+  if (!workspace.root && !NEEDS_NO_FOLDER.has(id)) return;
+  void attempt(async () => void (await commands[id]?.run()));
+}
+
+async function goToFile(): Promise<void> {
+  const files = await api.allFiles();
+  const path = await pick('Nom du fichier', files.map((f) => ({ label: basename(f), detail: relative(f), value: f })));
+  if (path) await editors.open(path);
+}
+
+async function palette(): Promise<void> {
+  const id = await pick('Commande', Object.entries(commands).map(([value, c]) => ({ value, label: c.label, detail: c.keys?.replace('shift', 'maj') })));
+  if (id) runCommand(id);
+}
+
+async function runFile(): Promise<void> {
+  const config = debug.currentConfig();
+  if (!config) return;
+  await editors.saveAll();
+  await panel.runInTerminal(await api.runCommand(config));
+}
+
+const shortcuts = new Map(Object.entries(commands).filter(([, c]) => c.keys).map(([id, c]) => [c.keys!, id]));
+addEventListener('keydown', (e) => {
+  const key = `${e.ctrlKey ? 'ctrl+' : ''}${e.shiftKey ? 'shift+' : ''}${e.altKey ? 'alt+' : ''}${e.key.toLowerCase()}`;
+  const id = shortcuts.get(key);
+  if (!id || document.querySelector('.overlay')) return;
+  // Dans le terminal, Ctrl+lettre appartient au shell (Ctrl+W, Ctrl+P…).
+  if ((e.target as HTMLElement).closest?.('.term') && /^ctrl\+[a-z]$/.test(key) && key !== 'ctrl+j') return;
+  e.preventDefault();
+  e.stopPropagation();
+  runCommand(id);
+}, true);
+on('menu', runCommand);
+
+// ---- démarrage ----
+showView('explorer');
+void (async () => {
+  await loadSettings();
+  await renderWelcome();
+  const initial = await api.initialFolder();
+  if (initial) await openFolder(initial);
+})();
+
+// Accès de contrôle pour les tests de bout en bout.
+Object.assign(window, { __triskell: { editors, lsp, debug, languageOf, runCommand, monaco } });

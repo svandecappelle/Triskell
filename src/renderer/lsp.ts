@@ -1,0 +1,475 @@
+/** Relie les serveurs de langage aux fournisseurs Monaco. */
+import * as monaco from 'monaco-editor';
+import type * as lsp from 'vscode-languageserver-protocol';
+import { RpcClient } from '../shared/rpc';
+import type { LspServer } from '../shared/types';
+import { api, on, workspace } from './context';
+import type { EditorArea } from './editor';
+import { cleanError, toast } from './ui';
+
+const uriOf = (model: monaco.editor.ITextModel) => model.uri.toString();
+const toPosition = (p: monaco.IPosition): lsp.Position => ({ line: p.lineNumber - 1, character: p.column - 1 });
+const toRange = (r: monaco.IRange): lsp.Range => ({
+  start: { line: r.startLineNumber - 1, character: r.startColumn - 1 },
+  end: { line: r.endLineNumber - 1, character: r.endColumn - 1 },
+});
+const fromRange = (r: lsp.Range) => new monaco.Range(r.start.line + 1, r.start.character + 1, r.end.line + 1, r.end.character + 1);
+const fromEdit = (e: lsp.TextEdit) => ({ range: fromRange(e.range), text: e.newText });
+
+function markdown(content: lsp.Hover['contents'] | lsp.MarkupContent | string | undefined): monaco.IMarkdownString[] {
+  if (!content) return [];
+  if (Array.isArray(content)) return content.flatMap((c) => markdown(c as any));
+  if (typeof content === 'string') return [{ value: content }];
+  if ('language' in content) return [{ value: `\`\`\`${content.language}\n${content.value}\n\`\`\`` }];
+  return [{ value: content.kind === 'plaintext' ? `\`\`\`text\n${content.value}\n\`\`\`` : content.value }];
+}
+
+const K = monaco.languages.CompletionItemKind;
+const COMPLETION_KINDS = [
+  K.Text, K.Text, K.Method, K.Function, K.Constructor, K.Field, K.Variable, K.Class, K.Interface, K.Module, K.Property, K.Unit, K.Value,
+  K.Enum, K.Keyword, K.Snippet, K.Color, K.File, K.Reference, K.Folder, K.EnumMember, K.Constant, K.Struct, K.Event, K.Operator, K.TypeParameter,
+];
+const S = monaco.MarkerSeverity;
+const SEVERITIES = [S.Error, S.Error, S.Warning, S.Info, S.Hint];
+
+const symbolKinds = Array.from({ length: 26 }, (_, i) => i + 1);
+const CAPABILITIES: lsp.ClientCapabilities = {
+  general: { positionEncodings: ['utf-16'] },
+  workspace: {
+    configuration: true,
+    workspaceFolders: true,
+    applyEdit: true,
+    didChangeConfiguration: {},
+    didChangeWatchedFiles: { dynamicRegistration: true },
+    workspaceEdit: { documentChanges: true },
+  },
+  window: { workDoneProgress: true, showMessage: {} },
+  textDocument: {
+    synchronization: { didSave: true },
+    publishDiagnostics: { relatedInformation: false, tagSupport: { valueSet: [1, 2] } },
+    completion: {
+      completionItem: {
+        snippetSupport: true,
+        documentationFormat: ['markdown', 'plaintext'],
+        insertReplaceSupport: true,
+        resolveSupport: { properties: ['documentation', 'detail', 'additionalTextEdits'] },
+      },
+      contextSupport: true,
+    },
+    hover: { contentFormat: ['markdown', 'plaintext'] },
+    signatureHelp: { signatureInformation: { documentationFormat: ['markdown', 'plaintext'], parameterInformation: { labelOffsetSupport: true } } },
+    definition: {},
+    references: {},
+    rename: { prepareSupport: false },
+    formatting: {},
+    documentSymbol: { hierarchicalDocumentSymbolSupport: true, symbolKind: { valueSet: symbolKinds as any } },
+    codeAction: {
+      codeActionLiteralSupport: { codeActionKind: { valueSet: ['quickfix', 'refactor', 'source', 'source.organizeImports'] } },
+      resolveSupport: { properties: ['edit'] },
+      dataSupport: true,
+    },
+  },
+};
+
+class Client {
+  readonly rpc: RpcClient;
+  capabilities: lsp.ServerCapabilities = {};
+  ready = false;
+  stopped = false;
+  restarts = 0;
+  versions = new Map<string, number>();
+  diagnostics = new Map<string, lsp.Diagnostic[]>();
+
+  constructor(readonly server: LspServer, readonly procId: number) {
+    this.rpc = new RpcClient((msg) => void api.procSend(procId, msg));
+  }
+}
+
+export type ServerState = { id: string; language: string; state: 'starting' | 'ready' | 'stopped' };
+
+export class LanguageClients {
+  onState: (states: ServerState[]) => void = () => {};
+  onMarkers: () => void = () => {};
+  log = '';
+  private clients: Client[] = [];
+  private crashes = new Map<string, number>();
+  private epoch = 0;
+
+  constructor(private readonly editors: EditorArea) {
+    on('proc-message', ({ id, msg }) => void this.clients.find((c) => c.procId === id)?.rpc.receive(msg));
+    on('proc-log', ({ id, text }) => {
+      const c = this.clients.find((x) => x.procId === id);
+      if (c) this.log = `${this.log}[${c.server.id}] ${text}`.slice(-100_000);
+    });
+    on('proc-exit', ({ id }) => void this.exited(id));
+    monaco.editor.onDidCreateModel((m) => this.modelOpened(m));
+    monaco.editor.onDidChangeModelLanguage(({ model }) => this.modelOpened(model));
+    monaco.editor.onWillDisposeModel((m) => this.modelClosed(m));
+    monaco.editor.registerCommand('triskell.codeAction', (_a, clientId: string, action: lsp.CodeAction | lsp.Command) => {
+      void this.runCodeAction(clientId, action).catch((e) => toast(cleanError(e), 'error'));
+    });
+    for (const language of ['go', 'python', 'perl']) this.register(language);
+  }
+
+  async restart(): Promise<void> {
+    this.epoch++;
+    for (const c of this.clients) {
+      c.stopped = true;
+      c.rpc.close();
+      void api.procStop(c.procId);
+    }
+    this.clients = [];
+    this.crashes.clear();
+    for (const m of monaco.editor.getModels()) for (const id of ['gopls', 'basedpyright', 'ruff', 'perlnavigator']) monaco.editor.setModelMarkers(m, id, []);
+    this.publishState();
+    if (!workspace.trusted) return;
+    const servers = await api.lspServers();
+    await Promise.all(servers.map((s) => this.start(s)));
+  }
+
+  private publishState(): void {
+    this.onState(this.clients.map((c) => ({ id: c.server.id, language: c.server.language, state: c.stopped ? 'stopped' : c.ready ? 'ready' : 'starting' })));
+  }
+
+  private async start(server: LspServer): Promise<void> {
+    const epoch = this.epoch;
+    let client: Client;
+    try {
+      const procId = await api.lspStart(server.id);
+      if (epoch !== this.epoch) return void api.procStop(procId);
+      client = new Client(server, procId);
+      this.clients.push(client);
+      this.publishState();
+      this.wire(client);
+      const rootUri = monaco.Uri.file(workspace.root).toString();
+      const result = await client.rpc.request<lsp.InitializeResult>('initialize', {
+        processId: null,
+        clientInfo: { name: 'Triskell' },
+        locale: 'fr',
+        rootUri,
+        rootPath: workspace.root,
+        workspaceFolders: [{ uri: rootUri, name: workspace.name }],
+        capabilities: CAPABILITIES,
+        initializationOptions: server.settings[server.id] ?? {},
+      });
+      client.capabilities = result.capabilities;
+      client.rpc.notify('initialized', {});
+      client.rpc.notify('workspace/didChangeConfiguration', { settings: server.settings });
+      client.ready = true;
+      for (const m of monaco.editor.getModels()) this.openIn(client, m);
+      this.publishState();
+    } catch (e) {
+      if (epoch === this.epoch) toast(`${server.id} : ${cleanError(e)}`, 'error');
+    }
+  }
+
+  private async exited(id: number): Promise<void> {
+    const client = this.clients.find((c) => c.procId === id);
+    if (!client || client.stopped) return;
+    client.stopped = true;
+    client.rpc.close();
+    const crashes = (this.crashes.get(client.server.id) ?? 0) + 1;
+    this.crashes.set(client.server.id, crashes);
+    if (crashes <= 3) {
+      this.clients = this.clients.filter((c) => c !== client);
+      await this.start(client.server);
+    } else toast(`${client.server.id} s’arrête sans cesse : voir le journal`, 'error');
+    this.publishState();
+  }
+
+  private wire(client: Client): void {
+    const { rpc, server } = client;
+    rpc.on('textDocument/publishDiagnostics', (p: lsp.PublishDiagnosticsParams) => {
+      const uri = monaco.Uri.parse(p.uri);
+      client.diagnostics.set(uri.toString(), p.diagnostics);
+      const model = monaco.editor.getModel(uri);
+      if (model) this.setMarkers(client, model);
+    });
+    rpc.on('workspace/configuration', (p: lsp.ConfigurationParams) =>
+      p.items.map(({ section }) => (section ? (server.settings[section] ?? section.split('.').reduce<any>((v, k) => v?.[k], server.settings) ?? null) : server.settings)));
+    rpc.on('workspace/workspaceFolders', () => [{ uri: monaco.Uri.file(workspace.root).toString(), name: workspace.name }]);
+    rpc.on('workspace/applyEdit', async (p: lsp.ApplyWorkspaceEditParams) => ({ applied: await this.applyEdit(p.edit) }));
+    for (const m of ['client/registerCapability', 'client/unregisterCapability', 'window/workDoneProgress/create', 'workspace/diagnostic/refresh', 'workspace/semanticTokens/refresh', 'workspace/inlayHint/refresh', 'workspace/codeLens/refresh']) rpc.on(m, () => null);
+    rpc.on('window/showMessage', (p: lsp.ShowMessageParams) => p.type === 1 && toast(`${server.id} : ${p.message}`, 'error'));
+    rpc.on('window/showMessageRequest', () => null);
+    rpc.on('window/logMessage', (p: lsp.LogMessageParams) => (this.log = `${this.log}[${server.id}] ${p.message}\n`.slice(-100_000)));
+  }
+
+  private setMarkers(client: Client, model: monaco.editor.ITextModel): void {
+    const list = client.diagnostics.get(uriOf(model)) ?? [];
+    monaco.editor.setModelMarkers(model, client.server.id, list.map((d) => ({
+      ...fromRange(d.range),
+      startLineNumber: d.range.start.line + 1,
+      startColumn: d.range.start.character + 1,
+      endLineNumber: d.range.end.line + 1,
+      endColumn: d.range.end.character + 1,
+      message: typeof d.message === 'string' ? d.message : (d.message as lsp.MarkupContent).value,
+      severity: SEVERITIES[d.severity ?? 1],
+      source: d.source ?? client.server.id,
+      code: d.code === undefined ? undefined : String(d.code),
+      tags: d.tags as any,
+    })));
+    this.onMarkers();
+  }
+
+  // ---- synchronisation des documents ----
+  private tracked = new WeakSet<monaco.editor.ITextModel>();
+
+  private modelOpened(model: monaco.editor.ITextModel): void {
+    if (model.uri.scheme !== 'file') return;
+    for (const c of this.clients) this.openIn(c, model);
+    if (this.tracked.has(model)) return;
+    this.tracked.add(model);
+    model.onDidChangeContent((e) => this.changed(model, e));
+  }
+
+  private openIn(client: Client, model: monaco.editor.ITextModel): void {
+    if (!client.ready || model.uri.scheme !== 'file' || model.getLanguageId() !== client.server.language) return;
+    const uri = uriOf(model);
+    if (client.versions.has(uri)) return;
+    client.versions.set(uri, 1);
+    client.rpc.notify('textDocument/didOpen', { textDocument: { uri, languageId: client.server.language, version: 1, text: model.getValue() } });
+  }
+
+  private modelClosed(model: monaco.editor.ITextModel): void {
+    const uri = uriOf(model);
+    for (const c of this.clients) {
+      if (!c.versions.delete(uri)) continue;
+      c.rpc.notify('textDocument/didClose', { textDocument: { uri } });
+    }
+  }
+
+  private changed(model: monaco.editor.ITextModel, e: monaco.editor.IModelContentChangedEvent): void {
+    const uri = uriOf(model);
+    for (const c of this.clients) {
+      const version = c.versions.get(uri);
+      if (version === undefined) continue;
+      c.versions.set(uri, version + 1);
+      const sync = c.capabilities.textDocumentSync;
+      const kind = typeof sync === 'object' ? sync.change : sync;
+      const contentChanges = kind === 2 && !e.isFlush
+        ? e.changes.map((ch) => ({ range: toRange(ch.range), rangeLength: ch.rangeLength, text: ch.text }))
+        : [{ text: model.getValue() }];
+      c.rpc.notify('textDocument/didChange', { textDocument: { uri, version: version + 1 }, contentChanges });
+    }
+  }
+
+  saved(path: string): void {
+    const model = monaco.editor.getModel(monaco.Uri.file(path));
+    if (!model) return;
+    const uri = uriOf(model);
+    for (const c of this.clients) if (c.versions.has(uri)) c.rpc.notify('textDocument/didSave', { textDocument: { uri }, text: model.getValue() });
+  }
+
+  filesChanged(paths: string[]): void {
+    const changes = paths.filter((p) => /\.(go|mod|sum|work|pyi?|toml|p[lm]|t)$/.test(p)).map((p) => ({ uri: monaco.Uri.file(p).toString(), type: 2 }));
+    if (changes.length) for (const c of this.clients) if (c.ready) c.rpc.notify('workspace/didChangeWatchedFiles', { changes });
+  }
+
+  private async applyEdit(edit: lsp.WorkspaceEdit | undefined): Promise<boolean> {
+    if (!edit) return false;
+    const files = new Map<string, lsp.TextEdit[]>();
+    for (const [uri, edits] of Object.entries(edit.changes ?? {})) files.set(uri, edits);
+    for (const c of edit.documentChanges ?? []) {
+      if (!('textDocument' in c)) {
+        toast('Création ou déplacement de fichier demandé par le serveur : non pris en charge', 'error');
+        return false;
+      }
+      files.set(c.textDocument.uri, [...(files.get(c.textDocument.uri) ?? []), ...(c.edits as lsp.TextEdit[])]);
+    }
+    for (const [uri, edits] of files) {
+      // Ouvert en onglet : l'utilisateur voit et enregistre lui-même chaque fichier touché.
+      const tab = await this.editors.load(monaco.Uri.parse(uri).fsPath);
+      tab.model!.pushStackElement();
+      tab.model!.pushEditOperations([], edits.map(fromEdit), () => null);
+      tab.model!.pushStackElement();
+    }
+    if (files.size > 1) toast(`${files.size} fichiers modifiés, à enregistrer (Ctrl+Maj+S)`);
+    return true;
+  }
+
+  // ---- fournisseurs Monaco ----
+  private for(model: monaco.editor.ITextModel, capability: keyof lsp.ServerCapabilities): Client[] {
+    return this.clients.filter((c) => c.ready && !c.stopped && c.versions.has(uriOf(model)) && c.capabilities[capability]);
+  }
+
+  private async ask<T>(client: Client | undefined, method: string, params: unknown, token?: monaco.CancellationToken): Promise<T | null> {
+    if (!client) return null;
+    try {
+      return await client.rpc.cancellable<T>(method, params, (cancel) => token?.onCancellationRequested(cancel));
+    } catch {
+      return null; // annulée, ou document en cours de modification
+    }
+  }
+
+  private async locations(result: lsp.Location | lsp.Location[] | lsp.LocationLink[] | null): Promise<monaco.languages.Location[]> {
+    const list = !result ? [] : Array.isArray(result) ? result : [result];
+    const out = list.map((l) => ('targetUri' in l ? { uri: monaco.Uri.parse(l.targetUri), range: fromRange(l.targetSelectionRange) } : { uri: monaco.Uri.parse(l.uri), range: fromRange(l.range) }));
+    // L'aperçu des références de Monaco exige des modèles déjà chargés.
+    const uris = [...new Map(out.map((l) => [l.uri.toString(), l.uri])).values()].slice(0, 50);
+    const loaded = new Set<string>();
+    await Promise.all(uris.map((u) => this.editors.ensureModel(u).then(() => loaded.add(u.toString()), () => {})));
+    return out.filter((l) => loaded.has(l.uri.toString()));
+  }
+
+  private register(language: string): void {
+    const at = (model: monaco.editor.ITextModel, position: monaco.IPosition) => ({ textDocument: { uri: uriOf(model) }, position: toPosition(position) });
+    const L = monaco.languages;
+    const origin = new WeakMap<object, { client: Client; item: lsp.CompletionItem }>();
+    const triggers = { go: ['.'], python: ['.', '[', '"', "'"], perl: ['$', '@', '%', '-', '>', ':'] }[language]!;
+
+    // Enregistrés une fois pour la durée de vie de la fenêtre.
+    void [
+      L.registerCompletionItemProvider(language, {
+        triggerCharacters: triggers,
+        provideCompletionItems: async (model, position, context, token) => {
+          const [client] = this.for(model, 'completionProvider');
+          const serverTriggers = client?.capabilities.completionProvider?.triggerCharacters ?? [];
+          const byChar = context.triggerCharacter !== undefined && serverTriggers.includes(context.triggerCharacter);
+          const result = await this.ask<lsp.CompletionList | lsp.CompletionItem[]>(client, 'textDocument/completion', {
+            ...at(model, position),
+            context: byChar ? { triggerKind: 2, triggerCharacter: context.triggerCharacter } : { triggerKind: 1 },
+          }, token);
+          if (!result) return { suggestions: [] };
+          const word = model.getWordUntilPosition(position);
+          const fallback = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, position.column);
+          const items = Array.isArray(result) ? result : result.items;
+          const defaults = Array.isArray(result) ? undefined : result.itemDefaults;
+          return {
+            incomplete: !Array.isArray(result) && result.isIncomplete,
+            suggestions: items.map((item) => {
+              const edit = item.textEdit;
+              const snippet = (item.insertTextFormat ?? defaults?.insertTextFormat) === 2;
+              const s: monaco.languages.CompletionItem = {
+                label: item.labelDetails ? { label: item.label, detail: item.labelDetails.detail, description: item.labelDetails.description } : item.label,
+                kind: COMPLETION_KINDS[item.kind ?? 1] ?? K.Text,
+                detail: item.detail,
+                documentation: markdown(item.documentation)[0],
+                sortText: item.sortText,
+                filterText: item.filterText,
+                preselect: item.preselect,
+                insertText: edit?.newText ?? item.insertText ?? item.label,
+                insertTextRules: snippet ? L.CompletionItemInsertTextRule.InsertAsSnippet : undefined,
+                range: !edit ? fallback : 'range' in edit ? fromRange(edit.range) : { insert: fromRange(edit.insert), replace: fromRange(edit.replace) },
+                commitCharacters: item.commitCharacters,
+                additionalTextEdits: item.additionalTextEdits?.map(fromEdit),
+                tags: item.tags as any,
+              };
+              origin.set(s, { client: client!, item });
+              return s;
+            }),
+          };
+        },
+        resolveCompletionItem: async (s, token) => {
+          const from = origin.get(s);
+          if (!from?.client.capabilities.completionProvider?.resolveProvider) return s;
+          const item = await this.ask<lsp.CompletionItem>(from.client, 'completionItem/resolve', from.item, token);
+          if (!item) return s;
+          s.detail = item.detail ?? s.detail;
+          s.documentation = markdown(item.documentation)[0] ?? s.documentation;
+          s.additionalTextEdits = item.additionalTextEdits?.map(fromEdit) ?? s.additionalTextEdits;
+          return s;
+        },
+      }),
+      L.registerHoverProvider(language, {
+        provideHover: async (model, position, token) => {
+          const all = await Promise.all(this.for(model, 'hoverProvider').map((c) => this.ask<lsp.Hover>(c, 'textDocument/hover', at(model, position), token)));
+          const found = all.filter((x): x is lsp.Hover => !!x);
+          return found.length ? { contents: found.flatMap((x) => markdown(x.contents)), range: found[0].range && fromRange(found[0].range) } : null;
+        },
+      }),
+      L.registerSignatureHelpProvider(language, {
+        signatureHelpTriggerCharacters: ['(', ','],
+        provideSignatureHelp: async (model, position, token) => {
+          const r = await this.ask<lsp.SignatureHelp>(this.for(model, 'signatureHelpProvider')[0], 'textDocument/signatureHelp', at(model, position), token);
+          if (!r?.signatures.length) return null;
+          return {
+            value: {
+              activeSignature: r.activeSignature ?? 0,
+              activeParameter: r.activeParameter ?? r.signatures[r.activeSignature ?? 0]?.activeParameter ?? 0,
+              signatures: r.signatures.map((s) => ({
+                label: s.label,
+                documentation: markdown(s.documentation)[0],
+                parameters: (s.parameters ?? []).map((p) => ({ label: p.label, documentation: markdown(p.documentation)[0] })),
+              })),
+            },
+            dispose() {},
+          };
+        },
+      }),
+      L.registerDefinitionProvider(language, {
+        provideDefinition: async (model, position, token) =>
+          this.locations(await this.ask<any>(this.for(model, 'definitionProvider')[0], 'textDocument/definition', at(model, position), token)),
+      }),
+      L.registerReferenceProvider(language, {
+        provideReferences: async (model, position, context, token) =>
+          this.locations(await this.ask<any>(this.for(model, 'referencesProvider')[0], 'textDocument/references', { ...at(model, position), context }, token)),
+      }),
+      L.registerRenameProvider(language, {
+        provideRenameEdits: async (model, position, newName) => {
+          const client = this.for(model, 'renameProvider')[0];
+          if (!client) return { edits: [], rejectReason: 'Renommage indisponible pour ce langage' };
+          try {
+            const edit = await client.rpc.request<lsp.WorkspaceEdit>('textDocument/rename', { ...at(model, position), newName });
+            await this.applyEdit(edit);
+            return { edits: [] };
+          } catch (e) {
+            return { edits: [], rejectReason: cleanError(e) };
+          }
+        },
+      }),
+      L.registerDocumentFormattingEditProvider(language, {
+        provideDocumentFormattingEdits: async (model, options, token) =>
+          ((await this.ask<lsp.TextEdit[]>(this.for(model, 'documentFormattingProvider')[0], 'textDocument/formatting', { textDocument: { uri: uriOf(model) }, options }, token)) ?? []).map(fromEdit),
+      }),
+      L.registerDocumentSymbolProvider(language, {
+        provideDocumentSymbols: async (model, token) => {
+          const r = await this.ask<(lsp.DocumentSymbol | lsp.SymbolInformation)[]>(this.for(model, 'documentSymbolProvider')[0], 'textDocument/documentSymbol', { textDocument: { uri: uriOf(model) } }, token);
+          return (r ?? []).map(symbol);
+        },
+      }),
+      L.registerCodeActionProvider(language, {
+        provideCodeActions: async (model, range, context, token) => {
+          const wanted = toRange(range);
+          const results = await Promise.all(this.for(model, 'codeActionProvider').map(async (client) => {
+            const diagnostics = (client.diagnostics.get(uriOf(model)) ?? []).filter((d) => d.range.start.line <= wanted.end.line && d.range.end.line >= wanted.start.line);
+            const r = await this.ask<(lsp.CodeAction | lsp.Command)[]>(client, 'textDocument/codeAction', {
+              textDocument: { uri: uriOf(model) }, range: wanted, context: { diagnostics, only: context.only ? [context.only] : undefined },
+            }, token);
+            return (r ?? []).map((a): monaco.languages.CodeAction => ({
+              title: a.title,
+              kind: 'kind' in a ? a.kind : undefined,
+              isPreferred: 'isPreferred' in a ? a.isPreferred : undefined,
+              command: { id: 'triskell.codeAction', title: a.title, arguments: [client.server.id, a] },
+            }));
+          }));
+          return { actions: results.flat(), dispose() {} };
+        },
+      }),
+    ];
+  }
+
+  private async runCodeAction(clientId: string, action: lsp.CodeAction | lsp.Command): Promise<void> {
+    const client = this.clients.find((c) => c.server.id === clientId);
+    if (!client) return;
+    let a = action;
+    if (typeof a.command === 'string') return void (await client.rpc.request('workspace/executeCommand', { command: a.command, arguments: (a as lsp.Command).arguments }));
+    if (!(a as lsp.CodeAction).edit && (a as lsp.CodeAction).data !== undefined) a = await client.rpc.request<lsp.CodeAction>('codeAction/resolve', a);
+    if ((a as lsp.CodeAction).edit) await this.applyEdit((a as lsp.CodeAction).edit);
+    const command = a.command as lsp.Command | undefined;
+    if (command) await client.rpc.request('workspace/executeCommand', { command: command.command, arguments: command.arguments });
+  }
+}
+
+function symbol(s: lsp.DocumentSymbol | lsp.SymbolInformation): monaco.languages.DocumentSymbol {
+  const range = fromRange('location' in s ? s.location.range : s.range);
+  return {
+    name: s.name || '(anonyme)',
+    detail: 'detail' in s ? (s.detail ?? '') : '',
+    kind: (s.kind - 1) as monaco.languages.SymbolKind,
+    tags: [],
+    range,
+    selectionRange: 'selectionRange' in s ? fromRange(s.selectionRange) : range,
+    children: 'children' in s ? s.children?.map(symbol) : undefined,
+  };
+}

@@ -1,0 +1,71 @@
+{
+  "name": "triskell",
+  "productName": "Triskell",
+  "version": "0.1.0",
+  "description": "IDE pour Go, Python et Perl",
+  "private": true,
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "start": "npm run build && electron .",
+    "test": "npm run build && vitest run",
+    "setup:sandbox": "sudo chown root:root node_modules/electron/dist/chrome-sandbox && sudo chmod 4755 node_modules/electron/dist/chrome-sandbox",
+    "dist": "npm run build && electron-builder --linux"
+  },
+  "dependencies": {
+    "basedpyright": "^1.40.3",
+    "node-pty": "^1.1.0",
+    "perlnavigator-server": "^0.8.20"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@vscode/debugprotocol": "^1.68.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "monaco-editor": "^0.58.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "vscode-languageserver-protocol": "^3.18.7"
+  },
+  "build": {
+    "appId": "ide.triskell.app",
+    "npmRebuild": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "!dist/**/*.map",
+      "package.json",
+      "!node_modules/node-pty/{deps,src,third_party,prebuilds}/**",
+      "!node_modules/node-pty/build/{deps,Release/obj.target,Release/.deps}/**"
+    ],
+    "asarUnpack": [
+      "dist/resources/**",
+      "node_modules/**"
+    ],
+    "linux": {
+      "target": [
+        "deb",
+        "AppImage"
+      ],
+      "category": "Development",
+      "maintainer": "Triskell <triskell@example.invalid>",
+      "synopsis": "IDE pour Go, Python et Perl",
+      "executableName": "triskell"
+    },
+    "deb": {
+      "compression": "gz"
+    },
+    "electronLanguages": [
+      "fr",
+      "en-US"
+    ]
+  },
+  "homepage": "https://example.invalid/triskell"
+}

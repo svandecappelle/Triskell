@@ -1,0 +1,160 @@
+import type { Entry } from '../shared/types';
+import { api, basename, dirname, relative, workspace } from './context';
+import { ask, attempt, contextMenu, h, icon, iconButton } from './ui';
+
+const ICONS: Record<string, string> = { go: 'symbol-method', py: 'snake', pl: 'ruby', pm: 'ruby', t: 'beaker', md: 'markdown', json: 'json' };
+
+export class Explorer {
+  readonly element: HTMLElement;
+  onOpen: (path: string) => void = () => {};
+  onRenamed: (from: string, to: string) => void = () => {};
+  private readonly tree = h('div', { class: 'tree', role: 'tree' });
+  private expanded = new Set<string>();
+  private children = new Map<string, Entry[]>();
+  private selected = '';
+
+  constructor() {
+    this.element = h('section', { class: 'view' },
+      h('header', {}, h('h2', {}, 'Explorateur'),
+        iconButton('new-file', 'Nouveau fichier', () => void this.create(false)),
+        iconButton('new-folder', 'Nouveau dossier', () => void this.create(true)),
+        iconButton('refresh', 'Actualiser', () => void this.refresh())),
+      this.tree);
+  }
+
+  async reset(): Promise<void> {
+    this.expanded.clear();
+    this.children.clear();
+    this.selected = '';
+    await this.refresh();
+  }
+
+  async refresh(): Promise<void> {
+    if (!workspace.root) return;
+    const dirs = [workspace.root, ...this.expanded];
+    await Promise.all(dirs.map(async (d) => {
+      try {
+        this.children.set(d, await api.listDir(d));
+      } catch {
+        this.expanded.delete(d);
+        this.children.delete(d);
+      }
+    }));
+    this.render();
+  }
+
+  /** Ne relit que les dossiers affichés touchés par la modification. */
+  async changed(paths: string[]): Promise<void> {
+    const dirs = new Set(paths.map(dirname));
+    if ([workspace.root, ...this.expanded].some((d) => dirs.has(d))) await this.refresh();
+  }
+
+  async reveal(path: string | null): Promise<void> {
+    if (!path || !path.startsWith(`${workspace.root}/`)) return;
+    this.selected = path;
+    let missing = false;
+    for (let d = dirname(path); d.length > workspace.root.length; d = dirname(d)) {
+      if (!this.expanded.has(d)) missing = true;
+      this.expanded.add(d);
+    }
+    if (missing) await this.refresh();
+    else this.render();
+    this.tree.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  private render(): void {
+    const rows: HTMLElement[] = [];
+    const visit = (dir: string, depth: number) => {
+      for (const e of this.children.get(dir) ?? []) {
+        const open = this.expanded.has(e.path);
+        rows.push(h('div', {
+          class: `row ${e.path === this.selected ? 'selected' : ''}`,
+          role: 'treeitem',
+          tabIndex: 0,
+          title: relative(e.path),
+          ariaExpanded: e.dir ? String(open) : undefined,
+          style: `padding-left:${8 + depth * 14}px`,
+          onclick: () => void this.activate(e),
+          onkeydown: (ev: KeyboardEvent) => this.key(ev, e),
+          oncontextmenu: (ev: MouseEvent) => this.menu(ev, e),
+        }, icon(e.dir ? (open ? 'chevron-down' : 'chevron-right') : (ICONS[e.name.split('.').pop()!] ?? 'file')), h('span', {}, e.name)));
+        if (e.dir && open) visit(e.path, depth + 1);
+      }
+    };
+    visit(workspace.root, 0);
+    const focused = this.tree.contains(document.activeElement);
+    this.tree.replaceChildren(...rows);
+    if (focused) this.tree.querySelector<HTMLElement>('.selected')?.focus();
+  }
+
+  private key(ev: KeyboardEvent, e: Entry): void {
+    const row = ev.currentTarget as HTMLElement;
+    if (ev.key === 'Enter' || ev.key === ' ') void this.activate(e);
+    else if (ev.key === 'ArrowDown') (row.nextElementSibling as HTMLElement)?.focus();
+    else if (ev.key === 'ArrowUp') (row.previousElementSibling as HTMLElement)?.focus();
+    else if (ev.key === 'F2') void this.rename(e);
+    else if (ev.key === 'Delete') void this.trash(e);
+    else return;
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+
+  private async activate(e: Entry): Promise<void> {
+    this.selected = e.path;
+    if (!e.dir) {
+      this.render();
+      return this.onOpen(e.path);
+    }
+    if (this.expanded.delete(e.path)) return this.render();
+    this.expanded.add(e.path);
+    this.children.set(e.path, (await attempt(() => api.listDir(e.path))) ?? []);
+    this.render();
+  }
+
+  private menu(ev: MouseEvent, e: Entry): void {
+    this.selected = e.path;
+    this.render();
+    contextMenu(ev, [
+      { label: 'Nouveau fichier…', run: () => void this.create(false) },
+      { label: 'Nouveau dossier…', run: () => void this.create(true) },
+      { label: 'Renommer…', run: () => void this.rename(e) },
+      { label: 'Copier le chemin relatif', run: () => void navigator.clipboard.writeText(relative(e.path)) },
+      { label: 'Mettre à la corbeille', run: () => void this.trash(e) },
+    ]);
+  }
+
+  async create(dir: boolean): Promise<void> {
+    if (!workspace.root) return;
+    const isDir = this.expanded.has(this.selected) || [...this.children.values()].flat().some((e) => e.dir && e.path === this.selected);
+    const base = this.selected ? (isDir ? this.selected : dirname(this.selected)) : workspace.root;
+    const prefix = relative(`${base}/`);
+    const name = await ask(dir ? 'Nom du nouveau dossier' : 'Nom du nouveau fichier', base === workspace.root ? '' : prefix);
+    if (!name) return;
+    const path = `${workspace.root}/${name}`;
+    await attempt(async () => {
+      await api.createEntry(path, dir);
+      await this.refresh();
+      if (dir) await this.reveal(path);
+      else this.onOpen(path);
+    });
+  }
+
+  private async rename(e: Entry): Promise<void> {
+    const name = await ask('Nouveau nom', basename(e.path));
+    if (!name || name === e.name) return;
+    const to = `${dirname(e.path)}/${name}`;
+    await attempt(async () => {
+      await api.renameEntry(e.path, to);
+      this.selected = to;
+      await this.refresh();
+      this.onRenamed(e.path, to);
+    });
+  }
+
+  private async trash(e: Entry): Promise<void> {
+    const choice = await api.confirm(`Mettre « ${e.name} » à la corbeille ?`, relative(e.path), ['Mettre à la corbeille', 'Annuler']);
+    if (choice !== 0) return;
+    await attempt(() => api.trashEntry(e.path));
+    await this.refresh();
+  }
+}

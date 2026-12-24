@@ -1,0 +1,177 @@
+import { existsSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import type { Settings, TestEvent, TestItem, TestState } from '../shared/types';
+import { perlIncludes } from './debug';
+import { exec, lines } from './exec';
+import { allFiles } from './files';
+import { resolveTool } from './tools';
+
+export const testId = (language: string, target: string, name = '') => `${language}\0${target}\0${name}`;
+type Emit = (event: TestEvent) => void;
+
+export class TestRunner {
+  private abort?: AbortController;
+
+  constructor(
+    private readonly root: string,
+    private readonly settings: () => Settings,
+    private readonly resources: string,
+    private readonly emit: Emit,
+  ) {}
+
+  private tool(id: string): string {
+    const path = resolveTool(id, this.settings(), this.root);
+    if (!path) throw new Error(`${id} est introuvable`);
+    return path;
+  }
+
+  async discover(): Promise<{ items: TestItem[]; errors: string[] }> {
+    const files = await allFiles(this.root);
+    const errors: string[] = [];
+    const guard = (p: Promise<TestItem[]>) =>
+      p.catch((e) => {
+        errors.push((e as Error).message);
+        return [] as TestItem[];
+      });
+    const found = await Promise.all([guard(this.discoverGo(files)), guard(this.discoverPython(files)), guard(this.discoverPerl(files))]);
+    return { items: found.flat(), errors };
+  }
+
+  /** Lecture du source : immédiate, et fonctionne même si le paquet ne compile pas. */
+  private async discoverGo(files: string[]): Promise<TestItem[]> {
+    const { readFile } = await import('node:fs/promises');
+    const packages = new Map<string, TestItem[]>();
+    for (const file of files.filter((f) => f.endsWith('_test.go'))) {
+      const dir = dirname(file);
+      if (!packages.has(dir)) packages.set(dir, []);
+      for (const m of (await readFile(file, 'utf8')).matchAll(/^func ((?:Test|Example|Fuzz)(?![a-z])\w*)\s*\(/gm)) {
+        if (m[1] !== 'TestMain') packages.get(dir)!.push({ id: testId('go', dir, m[1]), language: 'go', target: dir, name: m[1] });
+      }
+    }
+    return [...packages].flatMap(([dir, tests]) => [{ id: testId('go', dir), language: 'go' as const, target: dir, name: '' }, ...tests]);
+  }
+
+  private async discoverPython(files: string[]): Promise<TestItem[]> {
+    if (!files.some((f) => /(^|\/)(test_[^/]*|[^/]*_test)\.py$/.test(f))) return [];
+    const items = new Map<string, TestItem[]>();
+    const problems: string[] = [];
+    const run = await this.pytest(['--collect-only', '-q'], (e) => {
+      if (e.state) return void problems.push(`${e.node} : ${e.output}`);
+      if (!items.has(e.path)) items.set(e.path, [{ id: testId('python', e.path), language: 'python', target: e.path, name: '' }]);
+      const name = e.node.slice(e.node.indexOf('::') + 2);
+      items.get(e.path)!.push({ id: testId('python', e.path, name), language: 'python', target: e.path, name });
+    });
+    if (!items.size && run.code !== 5) throw new Error(problems[0] ?? lastLine(run.stderr || run.stdout) ?? 'pytest a échoué');
+    return [...items.values()].flat();
+  }
+
+  private async discoverPerl(files: string[]): Promise<TestItem[]> {
+    return files.filter((f) => f.endsWith('.t')).sort().map((f) => ({ id: testId('perl', f), language: 'perl', target: f, name: '' }));
+  }
+
+  private async pytest(args: string[], onEvent: (e: any) => void, signal?: AbortSignal) {
+    // Les événements passent par un descripteur dédié, à l'abri de ce que les tests affichent.
+    const { spawn } = await import('node:child_process');
+    return new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(this.tool('python'), ['-m', 'pytest', '-p', 'triskell_pytest', '--rootdir', this.root, ...args], {
+        cwd: this.root,
+        env: { ...process.env, TRISKELL_FD: '3', PYTHONPATH: [this.resources, process.env.PYTHONPATH].filter(Boolean).join(':') },
+        stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
+        signal,
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout!.setEncoding('utf8').on('data', (d) => (stdout += d));
+      child.stderr!.setEncoding('utf8').on('data', (d) => (stderr += d));
+      const feed = lines((l) => l && onEvent(JSON.parse(l)));
+      (child.stdio[3] as NodeJS.ReadableStream).setEncoding('utf8').on('data', feed);
+      child.on('error', (e) => (e.name === 'AbortError' ? undefined : reject(e)));
+      child.on('close', (code) => resolve({ code: code ?? -1, stdout, stderr }));
+    });
+  }
+
+  async run(items: TestItem[]): Promise<void> {
+    this.stop();
+    const { signal } = (this.abort = new AbortController());
+    const groups = Map.groupBy(items, (i) => testId(i.language, i.target));
+    for (const group of groups.values()) {
+      if (signal.aborted) break;
+      const { language, target } = group[0];
+      const names = group.some((i) => !i.name) ? [] : group.map((i) => i.name);
+      const whole = testId(language, target);
+      for (const i of group) this.emit({ id: i.id, state: 'running' });
+      try {
+        const state = await this[language](target, names, signal);
+        if (!names.length) this.emit({ id: whole, ...state });
+      } catch (e) {
+        for (const i of group) this.emit({ id: i.id, state: 'failed', output: (e as Error).message });
+      }
+      if (signal.aborted) for (const i of group) this.emit({ id: i.id, state: 'unknown' });
+    }
+  }
+
+  stop(): void {
+    this.abort?.abort();
+  }
+
+  private async go(dir: string, names: string[], signal: AbortSignal): Promise<Omit<TestEvent, 'id'>> {
+    const output = new Map<string, string>();
+    let all = '';
+    const seen = new Set<string>();
+    const args = ['test', '-json', ...(names.length ? ['-run', `^(${names.join('|')})$`] : []), '.'];
+    const r = await exec(this.tool('go'), args, {
+      cwd: dir,
+      signal,
+      onStdout: lines((line) => {
+        let e: any;
+        try {
+          e = JSON.parse(line);
+        } catch {
+          all += `${line}\n`;
+          return;
+        }
+        if (e.Output) {
+          all += e.Output;
+          // La sortie d'un sous-test est rattachée au test parent.
+          const top = e.Test?.split('/')[0];
+          if (top) output.set(top, (output.get(top) ?? '') + e.Output);
+        }
+        const state = ({ run: 'running', pass: 'passed', fail: 'failed', skip: 'skipped' } as Record<string, TestState>)[e.Action];
+        if (!state || !e.Test || e.Test.includes('/')) return;
+        if (state !== 'running') seen.add(e.Test);
+        this.emit({ id: testId('go', dir, e.Test), state, ms: Math.round((e.Elapsed ?? 0) * 1000), output: output.get(e.Test) });
+      }),
+    });
+    // Erreur de compilation : aucun test n'a tourné.
+    if (r.code !== 0) for (const n of names) if (!seen.has(n)) this.emit({ id: testId('go', dir, n), state: 'failed', output: all + r.stderr });
+    return { state: r.code === 0 ? 'passed' : 'failed', output: all + r.stderr };
+  }
+
+  private async python(file: string, names: string[], signal: AbortSignal): Promise<Omit<TestEvent, 'id'>> {
+    const rel = relative(this.root, file);
+    let reported = 0;
+    const r = await this.pytest(
+      names.length ? names.map((n) => `${rel}::${n}`) : [rel],
+      (e) => {
+        const at = e.node.indexOf('::');
+        if (at < 0) return;
+        reported++;
+        this.emit({ id: testId('python', file, e.node.slice(at + 2)), state: e.state, ms: e.ms, output: e.output });
+      },
+      signal,
+    );
+    if (!reported && r.code !== 0) for (const n of names) this.emit({ id: testId('python', file, n), state: 'failed', output: r.stdout + r.stderr });
+    return { state: r.code === 0 ? 'passed' : r.code === 5 ? 'skipped' : 'failed', output: r.stdout + r.stderr };
+  }
+
+  private async perl(file: string, _names: string[], signal: AbortSignal): Promise<Omit<TestEvent, 'id'>> {
+    const started = Date.now();
+    const includes = perlIncludes(this.root, this.settings()).flatMap((p) => ['-I', p]);
+    const blib = existsSync(join(this.root, 'blib')) ? ['-b'] : [];
+    const r = await exec(this.tool('prove'), ['-v', '--nocolor', ...blib, ...includes, relative(this.root, file)], { cwd: this.root, signal });
+    const skipped = /\.\. skipped/.test(r.stdout);
+    return { state: r.code !== 0 ? 'failed' : skipped ? 'skipped' : 'passed', ms: Date.now() - started, output: r.stdout + r.stderr };
+  }
+}
+
+const lastLine = (text: string) => text.trim().split('\n').pop();

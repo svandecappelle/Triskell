@@ -1,0 +1,20 @@
+/** Découpe une ligne d'arguments en respectant les guillemets. */
+export function splitArgs(text: string): string[] {
+  return [...text.matchAll(/(?:[^\s"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g)].map((m) =>
+    m[0].replace(/"((?:\\.|[^"\\])*)"|'([^']*)'/g, (_, d, s) => (d !== undefined ? d.replace(/\\(.)/g, '$1') : s)));
+}
+
+export function fuzzyScore(query: string, text: string): number {
+  const t = text.toLowerCase();
+  const at = t.indexOf(query);
+  if (at >= 0) return 1000 - at - (t.length - query.length) * 0.5 > 0 ? 1000 - at - (t.length - query.length) * 0.5 : 1;
+  let score = 0;
+  let from = 0;
+  for (const c of query) {
+    const i = t.indexOf(c, from);
+    if (i < 0) return 0;
+    score += i === from ? 5 : /[/_.\-\s]/.test(t[i - 1] ?? '/') ? 4 : 1;
+    from = i + 1;
+  }
+  return score;
+}

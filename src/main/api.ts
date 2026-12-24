@@ -1,0 +1,210 @@
+import { dialog, shell, type BrowserWindow } from 'electron';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import * as pty from 'node-pty';
+import type { LaunchConfig, LspServer, MainEvents, TestItem } from '../shared/types';
+import { debugPlan, type DebugRequest, expand, perlIncludes, preflight } from './debug';
+import * as files from './files';
+import * as git from './git';
+import { Processes } from './processes';
+import { resourcesDir, serverSpecs } from './servers';
+import { ensureSettingsFile, loadSettings, userSettingsPath, workspaceSettingsPath } from './settings';
+import { TestRunner } from './testing';
+import { installTool, resolveTool, toolStatus } from './tools';
+
+interface State {
+  trusted: string[];
+  recent: string[];
+}
+
+export function createApi(window: BrowserWindow, userData: string) {
+  const emit = <K extends keyof MainEvents>(event: K, payload: MainEvents[K]) => {
+    if (!window.isDestroyed()) window.webContents.send(event, payload);
+  };
+  const statePath = join(userData, 'state.json');
+  const state: State = { trusted: [], recent: [] };
+  try {
+    Object.assign(state, JSON.parse(readFileSync(statePath, 'utf8')));
+  } catch {
+    // Premier lancement.
+  }
+  const saveState = () => writeFileSync(statePath, JSON.stringify(state));
+
+  let root: string | null = null;
+  let trusted = false;
+  let unwatch = () => {};
+  let runner: TestRunner | undefined;
+  let nextTerm = 0;
+  const terms = new Map<number, pty.IPty>();
+  const processes = new Processes(emit);
+
+  const settings = () => loadSettings(root, trusted);
+  const workspace = () => {
+    if (!root) throw new Error('Aucun dossier ouvert');
+    return root;
+  };
+  /** Outils, Git, tests et exécution peuvent lancer du code du projet : dossier approuvé exigé. */
+  const trustedRoot = () => {
+    const r = workspace();
+    if (!trusted) throw new Error('Dossier non approuvé : fonction désactivée');
+    return r;
+  };
+  const writable = (path: string) => {
+    const p = resolve(path);
+    // Résout les liens symboliques du plus proche dossier existant.
+    let base = p;
+    while (!existsSync(base)) base = dirname(base);
+    const real = realpathSync(base);
+    if ((root && files.isInside(root, real) && files.isInside(root, p)) || p === userSettingsPath()) return p;
+    throw new Error('Écriture refusée : fichier hors du dossier ouvert');
+  };
+  const closeWorkspace = () => {
+    unwatch();
+    runner?.stop();
+    processes.stopAll();
+    for (const t of terms.values()) t.kill();
+    terms.clear();
+  };
+
+  const api = {
+    // ---- dossier de travail ----
+    async pickFolder(): Promise<string | null> {
+      const r = await dialog.showOpenDialog(window, { properties: ['openDirectory', 'createDirectory'], title: 'Ouvrir un dossier' });
+      return r.filePaths[0] ?? null;
+    },
+    async openFolder(path: string): Promise<{ root: string; name: string; trusted: boolean }> {
+      const real = realpathSync(path);
+      const known = state.trusted.includes(real);
+      if (!known) {
+        const { response } = await dialog.showMessageBox(window, {
+          type: 'question',
+          message: `Faire confiance au dossier « ${basename(real)} » ?`,
+          detail:
+            'Les serveurs de langage, Git, les tests et le débogueur peuvent exécuter du code contenu dans ce dossier.\n\nSans confiance, l’IDE se limite à l’édition.',
+          buttons: ['Faire confiance', 'Édition seule'],
+          defaultId: 1,
+          cancelId: 1,
+        });
+        if (response === 0) state.trusted.push(real);
+      }
+      closeWorkspace();
+      root = real;
+      trusted = state.trusted.includes(real);
+      state.recent = [real, ...state.recent.filter((p) => p !== real)].slice(0, 10);
+      saveState();
+      unwatch = files.watchTree(real, (paths) => emit('fs-changed', paths));
+      runner = new TestRunner(real, settings, resourcesDir(), (e) => emit('test-event', e));
+      window.setTitle(`${basename(real)} — Triskell`);
+      return { root: real, name: basename(real), trusted };
+    },
+    recent: () => state.recent.filter((p) => existsSync(p)),
+    settings,
+    settingsFile(scope: 'user' | 'workspace'): string {
+      const path = scope === 'user' ? userSettingsPath() : workspaceSettingsPath(workspace());
+      ensureSettingsFile(path);
+      return path;
+    },
+    async confirm(message: string, detail: string, buttons: string[]): Promise<number> {
+      const r = await dialog.showMessageBox(window, { type: 'warning', message, detail, buttons, defaultId: 0, cancelId: buttons.length - 1 });
+      return r.response;
+    },
+
+    // ---- fichiers ----
+    listDir: (path: string) => files.listDir(path),
+    readFile: (path: string) => files.readText(path),
+    writeFile: (path: string, text: string, expected?: number) => files.writeText(writable(path), text, expected),
+    createEntry: (path: string, dir: boolean) => files.create(writable(path), dir),
+    renameEntry: (from: string, to: string) => files.move(writable(from), writable(to)),
+    trashEntry: (path: string) => shell.trashItem(writable(path)),
+    allFiles: () => files.allFiles(workspace()),
+    search: (query: string, options: { regex: boolean; caseSensitive: boolean }) => files.search(workspace(), query, options),
+
+    // ---- serveurs de langage et débogueurs ----
+    lspServers: (): LspServer[] => serverSpecs(trustedRoot(), settings()).map((s) => s.server),
+    async lspStart(id: string): Promise<number> {
+      const found = serverSpecs(trustedRoot(), settings()).find((s) => s.server.id === id);
+      if (!found) throw new Error(`Serveur indisponible : ${id}`);
+      return processes.start(found.spec);
+    },
+    async debugStart(req: DebugRequest) {
+      const plan = debugPlan(trustedRoot(), settings(), req);
+      await preflight(plan);
+      return { id: await processes.start(plan.spec), adapter: plan.adapter, launch: plan.launch };
+    },
+    procSend: (id: number, msg: unknown) => processes.send(id, msg),
+    procStop: (id: number) => processes.stop(id),
+    toolStatus: () => toolStatus(settings(), root),
+    installTool: (id: string) => installTool(id, (t) => emit('install-log', t)),
+
+    // ---- terminal et exécution ----
+    termCreate(cols: number, rows: number): number {
+      const cwd = trustedRoot();
+      const id = ++nextTerm;
+      const term = pty.spawn(process.env.SHELL || '/bin/bash', [], {
+        name: 'xterm-256color',
+        cols,
+        rows,
+        cwd,
+        env: { ...process.env, TERM_PROGRAM: 'triskell', COLORTERM: 'truecolor' } as Record<string, string>,
+      });
+      terms.set(id, term);
+      term.onData((data) => emit('term-data', { id, data }));
+      term.onExit(({ exitCode }) => {
+        terms.delete(id);
+        emit('term-exit', { id, code: exitCode });
+      });
+      return id;
+    },
+    termWrite: (id: number, data: string) => terms.get(id)?.write(data),
+    termResize: (id: number, cols: number, rows: number) => terms.get(id)?.resize(cols, rows),
+    termKill: (id: number) => terms.get(id)?.kill(),
+    /** Ligne de commande qui lance une configuration, à saisir dans un terminal. */
+    runCommand(config: LaunchConfig): string {
+      const r = trustedRoot();
+      const program = expand(r, config.program);
+      const tool = resolveTool(config.language, settings(), r) ?? config.language;
+      const cwd = config.cwd ? expand(r, config.cwd) : config.language === 'go' ? dirname(program) : r;
+      const env = Object.entries(config.env ?? {}).map(([k, v]) => `${k}=${quote(v)}`);
+      const head = {
+        go: [tool, 'run', '.'],
+        python: [tool, program],
+        perl: [tool, ...perlIncludes(r, settings()).map((p) => `-I${p}`), program],
+      }[config.language];
+      return `cd ${quote(cwd)} && ${[...env, ...[...head, ...(config.args ?? [])].map(quote)].join(' ')}`;
+    },
+
+    // ---- tests ----
+    testDiscover: () => (trustedRoot(), runner!.discover()),
+    testRun: (items: TestItem[]) => (trustedRoot(), runner!.run(items)),
+    testStop: () => runner?.stop(),
+
+    // ---- git ----
+    gitStatus: () => git.status(trustedRoot()),
+    gitInit: () => git.init(trustedRoot()),
+    gitStage: async (paths: string[]) => git.stage(await gitRoot(), paths),
+    gitUnstage: async (paths: string[]) => git.unstage(await gitRoot(), paths),
+    gitDiscard: async (path: string, untracked: boolean) => {
+      const r = await gitRoot();
+      if (untracked) await shell.trashItem(writable(join(r, path)));
+      else await git.discard(r, path);
+    },
+    gitCommit: async (message: string) => git.commit(await gitRoot(), message),
+    gitBranches: async () => git.branches(await gitRoot()),
+    gitCheckout: async (branch: string, create: boolean) => git.checkout(await gitRoot(), branch, create),
+    gitPull: async () => git.pull(await gitRoot()),
+    gitPush: async () => git.push(await gitRoot()),
+    gitLog: async () => git.log(await gitRoot()),
+    gitOriginal: async (path: string, staged: boolean) => git.original(await gitRoot(), path, staged),
+    gitIndexed: async (path: string) => git.indexed(await gitRoot(), path),
+  };
+  const gitRoot = async () => {
+    const s = await git.status(trustedRoot());
+    if (!s.repo) throw new Error('Ce dossier n’est pas un dépôt Git');
+    return s.root;
+  };
+  return { api, dispose: closeWorkspace };
+}
+
+const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+
+export type Api = ReturnType<typeof createApi>['api'];
