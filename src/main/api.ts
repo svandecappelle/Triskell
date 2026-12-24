@@ -6,6 +6,7 @@ import type { GitStash, LaunchConfig, LspServer, MainEvents, Session, TestItem }
 import { debugPlan, type DebugRequest, expand, perlIncludes, preflight } from './debug';
 import * as files from './files';
 import * as git from './git';
+import type { SearchOptions, SearchResult } from '../shared/search';
 import type { CustomTheme } from '../shared/themes';
 import { Processes } from './processes';
 import { resourcesDir, serverSpecs } from './servers';
@@ -135,7 +136,10 @@ export function createApi(window: BrowserWindow, userData: string) {
     renameEntry: (from: string, to: string) => files.move(writable(from), writable(to)),
     trashEntry: (path: string) => shell.trashItem(writable(path)),
     allFiles: () => files.allFiles(workspace()),
-    search: (query: string, options: { regex: boolean; caseSensitive: boolean }) => files.search(workspace(), query, options),
+    async search(query: string, options: SearchOptions, unsaved: Record<string, string>): Promise<SearchResult> {
+      const r = workspace();
+      return files.search(r, query, options, unsaved, trusted && !options.ignored ? await git.ignored(r) : []);
+    },
 
     // ---- serveurs de langage et débogueurs ----
     lspServers: (): LspServer[] => serverSpecs(trustedRoot(), settings()).map((s) => s.server),

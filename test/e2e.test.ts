@@ -394,7 +394,7 @@ describe.concurrent('application', () => {
     await openFile(page, 'app.py');
     await cursor(page, 5, 1);
     await page.keyboard.type('# brouillon\n');
-    await until(() => session().data.tabs.some((t: any) => t.unsaved?.text.includes('# brouillon')), 'session écrite pendant la frappe');
+    await until(() => session().data.tabs.some((t: any) => t.unsaved?.text.includes('# brouillon\n')), 'session écrite pendant la frappe');
     expect(statSync(session().file).mode & 0o777).toBe(0o600);
 
     // Arrêt brutal, puis relance sans indiquer de dossier.
@@ -534,6 +534,79 @@ describe.concurrent('application', () => {
     await page.keyboard.press('Control+Shift+I');
     await until(async () => (await value(page)).includes('\nvar x = 1\n'), 'mise en forme');
     expect(await page.evaluate(() => (window as any).__triskell.editors.editor.getPosition().lineNumber)).toBe(11);
+    expect(errors).toEqual([]);
+  });
+
+  test('remplacer dans le projet : aperçu, choix, texte non enregistré, fichier changé, annulation', async (ctx) => {
+    const root = tempDir('triskell-remplacer-');
+    const write = (name: string, text: string) => writeFileSync(join(root, name), text);
+    const read = (name: string) => readFileSync(join(root, name), 'utf8');
+    const start: Record<string, string> = { 'a.txt': 'vieux vieux\nvieux\n', 'b.txt': 'un vieux\r\nfin\r\n', 'c.txt': 'vieux c\n', 'd.txt': 'vieux d\n', 'ignore.log': 'vieux\n', '.gitignore': '*.log\n' };
+    for (const [n, t] of Object.entries(start)) write(n, t);
+    sh(root, 'git', 'init', '-q');
+    const { app, page, errors, shot } = await launch(ctx, root);
+    const view = page.locator('.view:not([hidden])');
+    const summary = (text: string) => view.locator(`.hint:has-text("${text}")`).waitFor();
+    await openFile(page, 'a.txt');
+    // c.txt est ouvert avec un texte non enregistré : il doit être modifié dans l'éditeur seulement.
+    await openFile(page, 'c.txt');
+    await cursor(page, 1);
+    await page.keyboard.type('vieux brouillon ');
+    await page.keyboard.press('Control+Shift+h');
+    await page.waitForSelector('input[type=search]:focus');
+    await page.keyboard.type('vieux');
+    await page.keyboard.press('Enter');
+    await summary('7 occurrence(s) dans 4 fichier(s)');
+    await page.fill('[aria-label="Remplacer par"]', 'neuf');
+    expect(await view.locator('.search-hit').first().locator('ins').innerText()).toBe('neuf');
+    await shot('remplacer');
+
+    // Une occurrence au milieu d'une ligne, puis une autre écartée.
+    await view.locator('.search-hit').nth(1).hover();
+    await view.locator('.search-hit').nth(1).locator('[title="Remplacer"]').click();
+    await summary('1 remplacement(s)');
+    expect(read('a.txt')).toBe('vieux neuf\nvieux\n');
+    await view.locator('.search-hit').first().hover();
+    await view.locator('.search-hit').first().locator('[title="Écarter"]').click();
+
+    // d.txt change après la recherche : il est laissé tel quel, et signalé.
+    write('d.txt', 'autre, vieux d\n');
+    await app.evaluate(({ dialog }) => {
+      const show = dialog.showMessageBox as any;
+      dialog.showMessageBox = ((...a: any[]) => ((globalThis as any).question = a[1].message, show(...a))) as any;
+    });
+    await view.locator('button:has-text("Tout remplacer (5)")').click();
+    await page.waitForSelector('.toast.error:has-text("d.txt : modifié depuis la recherche")');
+    expect(await app.evaluate(() => (globalThis as any).question)).toBe('Remplacer 5 occurrence(s) dans 4 fichier(s) ?');
+    expect([read('a.txt'), read('b.txt'), read('c.txt'), read('d.txt'), read('ignore.log')]).toEqual(['vieux neuf\nneuf\n', 'un neuf\r\nfin\r\n', 'vieux c\n', 'autre, vieux d\n', 'vieux\n']);
+    expect(await value(page)).toBe('neuf brouillon neuf c\n');
+    expect(await page.locator('.tab.dirty').allInnerTexts().then((t) => t.map((x) => x.trim()))).toEqual(['c.txt']);
+    // L'onglet intact suit le disque.
+    await page.click('.tab:has-text("a.txt")');
+    await until(async () => (await value(page)) === 'vieux neuf\nneuf\n', 'onglet rechargé');
+
+    // Annuler : b.txt a encore changé, il n'est pas écrasé.
+    write('b.txt', 'réécrit\n');
+    await view.locator('button:has-text("Annuler le dernier")').click();
+    await page.waitForSelector('.toast.error:has-text("b.txt : modifié depuis le remplacement")');
+    expect([read('a.txt'), read('b.txt')]).toEqual(['vieux neuf\nvieux\n', 'réécrit\n']);
+    await page.click('.tab:has-text("c.txt")');
+    expect(await value(page)).toBe('vieux brouillon vieux c\n');
+    await view.locator('button:has-text("Annuler le dernier")').click();
+    await until(() => read('a.txt') === start['a.txt'], 'premier remplacement annulé');
+
+    // Expression régulière, filtre, fichiers ignorés.
+    await view.locator('label:has-text("Expression régulière")').click();
+    await view.locator('label:has-text("Fichiers ignorés")').click();
+    await page.fill('[aria-label="Fichiers à inclure ou à exclure"]', '*.log');
+    await page.fill('input[type=search]', '(vi)(eux)');
+    await page.fill('[aria-label="Remplacer par"]', '$2-$1');
+    await page.press('[aria-label="Remplacer par"]', 'Enter');
+    await summary('1 occurrence(s) dans 1 fichier(s)');
+    expect(await view.locator('ins').innerText()).toBe('eux-vi');
+    expect(read('ignore.log')).toBe('vieux\n');
+    await view.locator('button:has-text("Tout remplacer (1)")').click();
+    await until(() => read('ignore.log') === 'eux-vi\n', 'groupes');
     expect(errors).toEqual([]);
   });
 
@@ -746,7 +819,7 @@ describe.concurrent('application', () => {
     await page.click('.activity [title^="Recherche"]');
     await page.fill('input[type=search]', 'package');
     await page.press('input[type=search]', 'Enter');
-    await page.waitForSelector('.view:not([hidden]) .group:has-text("Late.pm")');
+    await page.waitForSelector('.search-file:has-text("Late.pm")');
     await page.click('.activity [title="Outils de langage"]');
     await page.waitForSelector('.tool:has-text("Delve")');
     await shot('outils-clair');

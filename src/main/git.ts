@@ -256,3 +256,9 @@ export async function blame(root: string, path: string, text: string): Promise<{
   }
   return { commits, lines };
 }
+
+/** Fichiers et dossiers (terminés par « / ») ignorés, relatifs au dossier donné ; vide hors d'un dépôt. */
+export async function ignored(dir: string): Promise<string[]> {
+  const r = await exec('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], { cwd: dir }).catch(() => null);
+  return r?.code === 0 ? r.stdout.split('\0').filter(Boolean) : [];
+}

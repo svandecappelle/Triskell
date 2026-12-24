@@ -1,3 +1,4 @@
+import { findHits, fingerprint, matcher, replaceHits } from '../src/shared/search';
 import { expect, test } from 'vitest';
 import { encodeMessage, MessageDecoder } from '../src/shared/framing';
 import { RpcClient } from '../src/shared/rpc';
@@ -61,4 +62,38 @@ test('statut Git : espaces, renommage, conflit', () => {
       { path: 'nouveau.t', status: '?', staged: false },
     ],
   });
+});
+
+const OPTIONS = { regex: false, caseSensitive: true, wholeWord: false, files: '', ignored: false };
+function replaceIn(text: string, query: string, template: string, options: Partial<typeof OPTIONS> = {}, choose: (i: number) => boolean = () => true) {
+  const o = { ...OPTIONS, ...options };
+  const hits = findHits(text, matcher(query, o));
+  return replaceHits(text, hits, new Set(hits.filter((_, i) => choose(i))), template, o.regex);
+}
+
+test('remplacement : texte littéral, groupes, mot entier, fins de ligne', () => {
+  const done = (...a: Parameters<typeof replaceIn>) => replaceIn(...a).text;
+  expect(done('a.b a.b axb', 'a.b', '$1$&')).toBe('$1$& $1$& axb');
+  expect(done('nom prénom nom_x nom', 'nom', 'N', { wholeWord: true })).toBe('N prénom nom_x N');
+  expect(done('été Été', 'ÉTÉ', 'x', { caseSensitive: false })).toBe('x x');
+  expect(done('f(a, b)', '(\\w), (?<deux>\\w)', '$<deux>, $1 $$ $& $9 $12', { regex: true })).toBe('f(b, a $ a, b $9 a2)');
+  expect(done('x\r\ny\r\n', '^(.)$', '$1\\n\\t!', { regex: true })).toBe('x\r\n\t!\r\ny\r\n\t!\r\n');
+  expect(done('a\n\nb', '^', '# ', { regex: true })).toBe('# a\n# \n# b');
+  expect(done('un deux', 'un ', '')).toBe('deux');
+  expect(done('😀a😀', 'a', 'é')).toBe('😀é😀');
+  expect(() => matcher('(', { ...OPTIONS, regex: true })).toThrow();
+});
+
+test('remplacement partiel : les autres occurrences sont suivies à leur nouvelle place', () => {
+  let seed = 3;
+  const random = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  for (let i = 0; i < 300; i++) {
+    const text = Array.from({ length: random(60) }, () => ['a', 'b', ' ', '\n', '\r\n', 'é'][random(6)]).join('');
+    const kept = replaceIn(text, 'a', ['', 'bb', 'x\\ny'][random(3)], { regex: true }, () => random(2) === 0);
+    const applied = [...kept.edits].reverse().reduce((t, e) => t.slice(0, e.start) + e.text + t.slice(e.end), text);
+    expect(applied).toBe(kept.text);
+    // Aucun texte de remplacement ne contient « a » : une nouvelle recherche doit rendre exactement le reste.
+    expect(kept.rest).toEqual(findHits(kept.text, matcher('a', OPTIONS)));
+  }
+  expect(fingerprint('ab')).not.toBe(fingerprint('ba'));
 });

@@ -122,12 +122,6 @@ export interface TestEvent {
   ms?: number;
   output?: string;
 }
-export interface SearchHit {
-  path: string;
-  line: number;
-  column: number;
-  text: string;
-}
 export interface LspServer {
   id: string;
   language: Language;

@@ -22,7 +22,7 @@ import { ask, attempt, h, icon, pick, toast } from './ui';
 const editors = new EditorArea();
 const lsp = new LanguageClients(editors);
 const explorer = new Explorer();
-const search = new SearchView();
+const search = new SearchView(editors);
 const git = new GitView(editors);
 const annotations = new Annotations(editors);
 const debug = new DebugView(editors);
@@ -121,7 +121,7 @@ async function loadSettings(): Promise<void> {
 explorer.onOpen = (path) => void attempt(() => editors.open(path));
 explorer.onRenamed = (from, to) => void attempt(() => editors.renamed(from, to));
 explorer.onHistory = (path) => (showView('git'), void git.showHistory(path));
-search.onOpen = (hit) => void attempt(() => editors.open(hit.path, { line: hit.line, column: hit.column }));
+search.onOpen = (path, hit) => void attempt(() => editors.open(path, { line: hit.line, column: hit.column }));
 editors.onActive = (path) => {
   void explorer.reveal(path);
   updateCursor();
@@ -206,6 +206,7 @@ async function openFolder(path?: string | null): Promise<void> {
     panel.closeTerminals();
     tests.reset();
     git.reset();
+    search.reset();
     annotations.update();
     Object.assign(workspace, opened);
     await loadSettings();
@@ -241,12 +242,8 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'go.file': { label: 'Aller au fichier…', keys: 'ctrl+p', run: goToFile },
   'go.command': { label: 'Toutes les commandes…', keys: 'ctrl+shift+p', run: palette },
   'go.symbol': { label: 'Aller au symbole du fichier…', keys: 'ctrl+shift+o', run: () => editors.action('editor.action.quickOutline') },
-  'view.search': { label: 'Rechercher dans le projet', keys: 'ctrl+shift+f', run: () => {
-    const e = editors.editor;
-    const selection = e.getSelection();
-    showView('search');
-    search.focus(selection && selection.startLineNumber === selection.endLineNumber ? e.getModel()?.getValueInRange(selection) : undefined);
-  } },
+  'view.search': { label: 'Rechercher dans le projet', keys: 'ctrl+shift+f', run: () => openSearch(false) },
+  'view.replace': { label: 'Remplacer dans le projet', keys: 'ctrl+shift+h', run: () => openSearch(true) },
   'view.git': { label: 'Afficher Git', run: () => showView('git') },
   'git.history': { label: 'Historique Git du fichier actif', run: () => editors.path && (showView('git'), git.showHistory(editors.path)) },
   'git.nextChange': { label: 'Git : modification suivante', keys: 'alt+f5', run: () => annotations.goToChange(1) },
@@ -290,6 +287,13 @@ const NEEDS_NO_FOLDER = new Set(['folder.open', 'view.panel', 'theme.pick']);
 function runCommand(id: string): void {
   if (!workspace.root && !NEEDS_NO_FOLDER.has(id)) return;
   void attempt(async () => void (await commands[id]?.run()));
+}
+
+function openSearch(replace: boolean): void {
+  const e = editors.editor;
+  const selection = e.getSelection();
+  showView('search');
+  search.focus(selection && selection.startLineNumber === selection.endLineNumber ? e.getModel()?.getValueInRange(selection) : undefined, replace);
 }
 
 async function pickTheme(): Promise<void> {

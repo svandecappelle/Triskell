@@ -55,6 +55,7 @@ function menu(window: BrowserWindow): Menu {
         item('Aller au fichier…', 'go.file', 'Ctrl+P'),
         item('Toutes les commandes…', 'go.command', 'Ctrl+Shift+P'),
         item('Rechercher dans le projet', 'view.search', 'Ctrl+Shift+F'),
+        item('Remplacer dans le projet', 'view.replace', 'Ctrl+Shift+H'),
         item('Aller à la définition', 'editor.definition', 'F12'),
         item('Trouver les références', 'editor.references', 'Shift+F12'),
       ],

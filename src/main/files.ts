@@ -1,7 +1,8 @@
 import { type FSWatcher, watch } from 'node:fs';
 import { mkdir, readdir, readFile, rename, stat, writeFile, access } from 'node:fs/promises';
-import { dirname, join, relative, sep } from 'node:path';
-import type { Entry, FileData, SearchHit } from '../shared/types';
+import { dirname, join, matchesGlob, relative, sep } from 'node:path';
+import { type FileHits, fingerprint, findHits, matcher, type SearchOptions, type SearchResult } from '../shared/search';
+import type { Entry, FileData } from '../shared/types';
 
 export const IGNORED = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', '.mypy_cache', '.pytest_cache', '.ruff_cache', 'blib']);
 const MAX_SIZE = 20 << 20;
@@ -84,25 +85,56 @@ export async function allFiles(root: string, limit = 50_000): Promise<string[]> 
   return out;
 }
 
-export async function search(root: string, query: string, options: { regex: boolean; caseSensitive: boolean }): Promise<SearchHit[]> {
-  if (!query) return [];
-  const source = options.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(source, options.caseSensitive ? 'u' : 'iu');
-  const hits: SearchHit[] = [];
+const MAX_HITS = 5000;
+
+/** Filtre de fichiers : sans « / », un motif vaut dans tous les dossiers ; « ! » exclut. */
+export function fileFilter(patterns: string): (path: string) => boolean {
+  const list = patterns.split(',').map((p) => p.trim()).filter(Boolean).map((p) => {
+    const not = p.startsWith('!');
+    let glob = p.slice(not ? 1 : 0).replace(/^\.?\//, '');
+    const folder = glob.endsWith('/');
+    if (folder) glob = glob.slice(0, -1);
+    if (!glob.includes('/')) glob = `**/${glob}`;
+    // Un nom de dossier vaut pour tout ce qu'il contient.
+    return { not, test: (path: string) => (!folder && matchesGlob(path, glob)) || matchesGlob(path, `${glob}/**`) };
+  });
+  const wanted = list.filter((p) => !p.not);
+  return (path) => (!wanted.length || wanted.some((p) => p.test(path))) && !list.some((p) => p.not && p.test(path));
+}
+
+/** `unsaved` : texte des fichiers modifiés dans l'éditeur ; `skip` : fichiers et dossiers (terminés par « / ») à laisser de côté. */
+export async function search(root: string, query: string, options: SearchOptions, unsaved: Record<string, string> = {}, skip: string[] = []): Promise<SearchResult> {
+  const files: FileHits[] = [];
+  if (!query) return { files, truncated: false };
+  const re = matcher(query, options);
+  const wanted = fileFilter(options.files);
+  const skipped = new Set(skip);
+  const isSkipped = (path: string) => {
+    if (skipped.has(path)) return true;
+    for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) if (skipped.has(path.slice(0, i + 1))) return true;
+    return false;
+  };
+  let count = 0;
   for await (const path of walk(root)) {
-    const info = await stat(path).catch(() => null);
-    if (!info || info.size > 2 << 20) continue;
-    const data = await readFile(path).catch(() => null);
-    if (!data || data.subarray(0, 8000).includes(0)) continue;
-    const text = data.toString('utf8').split(/\r?\n/);
-    for (let i = 0; i < text.length; i++) {
-      const m = re.exec(text[i]);
-      if (!m) continue;
-      hits.push({ path, line: i + 1, column: m.index + 1, text: text[i].slice(0, 300) });
-      if (hits.length >= 2000) return hits;
+    const name = relative(root, path);
+    if (!wanted(name) || (skipped.size && isSkipped(name))) continue;
+    let text = Object.hasOwn(unsaved, path) ? unsaved[path] : undefined;
+    if (text === undefined) {
+      const info = await stat(path).catch(() => null);
+      if (!info || info.size > 2 << 20) continue;
+      const data = await readFile(path).catch(() => null);
+      if (!data || data.subarray(0, 8000).includes(0)) continue;
+      text = data.toString('utf8');
     }
+    const hits = findHits(text, re, MAX_HITS + 1 - count);
+    if (!hits.length) continue;
+    count += hits.length;
+    if (count > MAX_HITS) hits.pop();
+    if (hits.length) files.push({ path, hash: fingerprint(text), hits });
+    if (count > MAX_HITS) return { files, truncated: true };
   }
-  return hits;
+  files.sort((a, b) => a.path.localeCompare(b.path));
+  return { files, truncated: false };
 }
 
 /** Surveillance récursive, regroupée pour absorber les rafales (git checkout, go build…). */

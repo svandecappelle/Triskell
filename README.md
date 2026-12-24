@@ -33,7 +33,7 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 | | |
 |---|---|
 | Ctrl+P / Ctrl+Maj+P | aller au fichier / toutes les commandes |
-| Ctrl+Maj+F | rechercher dans le projet |
+| Ctrl+Maj+F / Ctrl+Maj+H | rechercher / remplacer dans le projet |
 | F12, Maj+F12, F2 | définition, références, renommer |
 | Ctrl+F5 / F5 | exécuter / déboguer le fichier actif |
 | F9, F10, F11, Maj+F11 | point d'arrêt, pas à pas, entrer, sortir |
@@ -45,6 +45,13 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 En rouvrant un dossier, vous retrouvez ses onglets, la position du curseur, les points d'arrêt et le texte non enregistré, même après un arrêt brutal.
 Sans dossier indiqué au lancement, le dernier dossier approuvé est rouvert.
 Les sessions sont dans `~/.config/Triskell/sessions`, lisibles par vous seul.
+
+## Rechercher et remplacer
+
+- **Fichiers** : motifs séparés par des virgules, `!` pour exclure (`*.go, !*_test.go, src/`). Les fichiers ignorés par Git sont écartés, sauf si la case est cochée.
+- **Remplacer** : l'aperçu montre chaque changement, à appliquer ou à écarter un par un. En expression régulière : `$1`, `$<nom>`, `$&`, `\n`, `\t`.
+- Un fichier avec du texte non enregistré est modifié dans l'éditeur seulement. Un fichier changé depuis la recherche n'est pas touché.
+- **Annuler le dernier** rétablit les fichiers, tant que le dossier reste ouvert.
 
 ## Git
 

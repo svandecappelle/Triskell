@@ -1,6 +1,7 @@
 import * as monaco from 'monaco-editor';
 import type { Breakpoints } from '../shared/dap';
 import { BUILTIN, COLOR_KEYS, SYNTAX_KEYS } from '../shared/themes';
+import type { Edit } from '../shared/search';
 import type { Session } from '../shared/types';
 import { api, basename, languageOf, relative, workspace } from './context';
 import { ask, attempt, cleanError, h, icon, iconButton, toast } from './ui';
@@ -237,6 +238,19 @@ export class EditorArea {
     if (active) this.show(active);
     for (const path of this.breakpoints.keys()) this.onBreakpoints(path);
     return recovered;
+  }
+
+  /** Textes modifiés et pas encore enregistrés, par chemin. */
+  unsaved(): Record<string, string> {
+    return Object.fromEntries(this.tabs.filter((t) => this.isDirty(t)).map((t) => [t.path, t.model!.getValue()]));
+  }
+
+  /** Modifie un fichier ouvert sans l'enregistrer ; Ctrl+Z annule. */
+  edit(path: string, edits: Edit[]): void {
+    const { model } = this.tabs.find((t) => t.model && t.path === path)!;
+    model!.pushStackElement();
+    model!.pushEditOperations([], edits.map((e) => ({ range: monaco.Range.fromPositions(model!.getPositionAt(e.start), model!.getPositionAt(e.end)), text: e.text })), () => null);
+    model!.pushStackElement();
   }
 
   /** Ligne du curseur dans la version modifiée de la comparaison affichée. */

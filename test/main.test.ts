@@ -5,7 +5,7 @@ import * as files from '../src/main/files';
 import * as git from '../src/main/git';
 import { TestRunner } from '../src/main/testing';
 import type { TestEvent } from '../src/shared/types';
-import { has, project, settings, sh, sleep } from './fixture';
+import { has, project, settings, sh, sleep, tempDir } from './fixture';
 
 test('fichiers : conflit sur le disque, binaire, latin-1, renommage sans écrasement', async () => {
   const root = project();
@@ -27,9 +27,24 @@ test('recherche, parcours et frontière du dossier', async () => {
   mkdirSync(join(root, 'node_modules'));
   writeFileSync(join(root, 'node_modules', 'x.js'), 'Calc');
   symlinkSync('/', join(root, 'racine'));
-  const hits = await files.search(root, 'calc::ADD', { regex: false, caseSensitive: false });
-  expect(hits.map((h) => h.path.slice(root.length + 1)).sort()).toEqual(['main.pl', 't/calc.t']);
-  expect(await files.search(root, 'calc::ADD', { regex: false, caseSensitive: true })).toEqual([]);
+  const options = { regex: false, caseSensitive: false, wholeWord: false, files: '', ignored: false };
+  const search = async (query: string, more: Partial<typeof options> = {}, ...rest: [Record<string, string>?, string[]?]) =>
+    (await files.search(root, query, { ...options, ...more }, ...rest)).files.map((f) => f.path.slice(root.length + 1));
+  expect(await search('calc::ADD')).toEqual(['main.pl', 't/calc.t']);
+  expect(await search('calc::ADD', { caseSensitive: true })).toEqual([]);
+  expect(await search('calc::add', { files: '*.pl' })).toEqual(['main.pl']);
+  expect(await search('calc::add', { files: '!t/' })).toEqual(['main.pl']);
+  expect(await search('calc::add', { files: 't' })).toEqual(['t/calc.t']);
+  expect(await search('calc::add', { files: 'lib/*, *.t, !bad*' })).toEqual(['t/calc.t']);
+  expect(await search('inédit', {}, { [join(root, 'app.py')]: 'inédit' })).toEqual(['app.py']);
+  // Les fichiers ignorés par Git sont écartés, dossiers compris.
+  sh(root, 'git', 'init', '-q');
+  writeFileSync(join(root, '.gitignore'), 't/\nmain.pl\n');
+  expect(await search('calc::add', {}, {}, await git.ignored(root))).toEqual([]);
+  expect(await git.ignored(tempDir('triskell-sans-git-'))).toEqual([]);
+  writeFileSync(join(root, 'long.txt'), 'zz\n'.repeat(6000));
+  const long = await files.search(root, 'zz', options);
+  expect([long.truncated, long.files[0].hits.length]).toEqual([true, 5000]);
   expect(files.isInside('/a/b', '/a/bc')).toBe(false);
   expect(files.isInside('/a/b', '/a/b/..c')).toBe(true);
 });
