@@ -36,6 +36,7 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 | F12, Maj+F12, F2 | définition, références, renommer |
 | Ctrl+F5 / F5 | exécuter / déboguer le fichier actif |
 | F9, F10, F11, Maj+F11 | point d'arrêt, pas à pas, entrer, sortir |
+| Ctrl+`+`, Ctrl+`-`, Ctrl+0, Ctrl+molette | taille de police de l'éditeur (`fontSize` fixe la taille de départ) |
 | Maj+clic dans la marge | point d'arrêt conditionnel |
 
 ## Réglages

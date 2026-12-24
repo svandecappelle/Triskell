@@ -42,6 +42,7 @@ const status = {
   problems: h('button', { title: 'Problèmes', onclick: () => panel.show('problems') }),
   debug: h('span', {}),
   spacer: h('span', { class: 'spacer' }),
+  zoom: h('button', { title: 'Rétablir la taille de police (Ctrl+0)', onclick: () => editors.zoom(0) }),
   cursor: h('span', {}),
   language: h('span', {}),
   servers: h('button', { title: 'Journal des serveurs de langage', onclick: () => (panel.setOutput(lsp.log || 'Journal vide.'), panel.show('output')) }),
@@ -113,6 +114,7 @@ editors.onSaved = (path) => {
   void git.refresh();
   if (path.endsWith('/settings.json') && /\.?triskell\/settings\.json$/.test(path)) void loadSettings().then(() => attempt(() => lsp.restart()));
 };
+editors.onZoom = (size, zoomed) => status.zoom.replaceChildren(...(zoomed ? [icon('zoom-in'), `${size} px`] : []));
 editors.formatter = async (model) => {
   if (model === editors.editor.getModel()) await editors.editor.getAction('editor.action.formatDocument')?.run();
 };
@@ -222,6 +224,9 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   } },
   'view.git': { label: 'Afficher Git', run: () => showView('git') },
   'view.panel': { label: 'Panneau inférieur', keys: 'ctrl+j', run: () => panel.toggle() },
+  'editor.zoomIn': { label: 'Agrandir la police de l’éditeur', keys: 'ctrl+=', run: () => editors.zoom(1) },
+  'editor.zoomOut': { label: 'Réduire la police de l’éditeur', keys: 'ctrl+-', run: () => editors.zoom(-1) },
+  'editor.zoomReset': { label: 'Rétablir la taille de police', keys: 'ctrl+0', run: () => editors.zoom(0) },
   'editor.format': { label: 'Mettre en forme', keys: 'ctrl+shift+i', run: () => editors.action('editor.action.formatDocument') },
   'editor.rename': { label: 'Renommer le symbole', run: () => editors.action('editor.action.rename') },
   'editor.definition': { label: 'Aller à la définition', run: () => editors.action('editor.action.revealDefinition') },
@@ -240,6 +245,8 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'settings.workspace': { label: 'Réglages du projet', run: async () => editors.open(await api.settingsFile('workspace')) },
   'tools.show': { label: 'Outils de langage', run: () => showView('tools') },
 };
+// « + » demande Maj sur la rangée du haut, pas sur le pavé numérique ; en AZERTY, « 0 » se tape avec Maj.
+const ALIASES = { 'ctrl++': 'editor.zoomIn', 'ctrl+shift++': 'editor.zoomIn', 'ctrl+à': 'editor.zoomReset', 'ctrl+shift+0': 'editor.zoomReset' };
 const NEEDS_NO_FOLDER = new Set(['folder.open', 'view.panel']);
 
 function runCommand(id: string): void {
@@ -265,7 +272,7 @@ async function runFile(): Promise<void> {
   await panel.runInTerminal(await api.runCommand(config));
 }
 
-const shortcuts = new Map(Object.entries(commands).filter(([, c]) => c.keys).map(([id, c]) => [c.keys!, id]));
+const shortcuts = new Map([...Object.entries(commands).filter(([, c]) => c.keys).map(([id, c]) => [c.keys!, id] as const), ...Object.entries(ALIASES)]);
 addEventListener('keydown', (e) => {
   const key = `${e.ctrlKey ? 'ctrl+' : ''}${e.shiftKey ? 'shift+' : ''}${e.altKey ? 'alt+' : ''}${e.key.toLowerCase()}`;
   const id = shortcuts.get(key);

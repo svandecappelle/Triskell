@@ -204,6 +204,46 @@ describe.concurrent('application', () => {
     expect(errors).toEqual([]);
   });
 
+  test('zoom de la police : clavier, molette, bornes et mémorisation', async (ctx) => {
+    const { app, page, errors, shot } = await launch(ctx, project());
+    const size = () => page.evaluate(() => {
+      const { editors, monaco } = (window as any).__triskell;
+      return editors.editor.getOption(monaco.editor.EditorOption.fontSize) as number;
+    });
+    await openFile(page, 'main.go');
+    expect(await size()).toBe(14);
+    await page.keyboard.press('Control+=');
+    await page.keyboard.press('Control+Shift++');
+    await page.keyboard.press('Control+NumpadAdd');
+    expect(await size()).toBe(17);
+    await page.waitForSelector('.status button:has-text("17 px")');
+    await shot('zoom');
+    await page.keyboard.press('Control+-');
+    expect(await size()).toBe(16);
+    await page.hover('.view-lines');
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -120);
+    await until(async () => (await size()) === 17, 'molette vers le haut');
+    await page.mouse.wheel(0, 120);
+    await page.mouse.wheel(0, 120);
+    await until(async () => (await size()) === 15, 'molette vers le bas');
+    await page.keyboard.up('Control');
+    // La taille survit au rechargement ; l'interface, elle, ne bouge pas.
+    await page.reload();
+    await page.waitForSelector('.workbench:not([hidden]) .tree .row');
+    expect(await size()).toBe(15);
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.zoomLevel)).toBe(0);
+    await page.evaluate(() => { for (let i = 0; i < 80; i++) (window as any).__triskell.runCommand('editor.zoomOut'); });
+    await until(async () => (await size()) === 6, 'borne basse');
+    await openFile(page, 'main.go');
+    await page.keyboard.press('Control+=');
+    expect(await size()).toBe(7);
+    await page.keyboard.press('Control+0');
+    expect(await size()).toBe(14);
+    expect(await value(page)).toBe(FILES['main.go']);
+    expect(errors).toEqual([]);
+  });
+
   test('Git, tests, recherche et outils', async (ctx) => {
     const root = project();
     for (const args of [['init', '-q'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false'], ['add', '-A'], ['commit', '-qm', 'départ']]) sh(root, 'git', ...args);
