@@ -11,6 +11,8 @@ npm run setup:sandbox    # Ubuntu 24.04+, une fois : active le bac à sable (sud
 npm start                # ou : npm start -- /chemin/du/projet
 ```
 
+Sans accès à sudo : `npm run start:no-sandbox`. Chromium perd alors son isolation ; à réserver aux projets de confiance.
+
 Au premier lancement, ouvrez la vue **Outils de langage** (icône outils) pour installer ce qui manque.
 Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste sont respectés.
 

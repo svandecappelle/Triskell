@@ -176,6 +176,38 @@ describe.concurrent('application', () => {
     expect(errors).toEqual([]);
   });
 
+  test.for(['dark', 'light'])('menus contextuels opaques et lisibles (%s)', async (theme, ctx) => {
+    const { page, shot } = await launch(ctx, project(), { theme });
+    // Le fond peut être peint par un parent, mais sans sortir du menu (parentElement s'arrête au shadow DOM).
+    const paint = (selector: string) =>
+      page.locator(selector).first().evaluate((el) => {
+        const color = getComputedStyle(el.querySelector('button, .action-label')!).color;
+        let background = 'aucun';
+        for (let e: Element | null = el; e && e !== document.body; e = e.parentElement) {
+          const c = getComputedStyle(e).backgroundColor;
+          if (c !== 'rgba(0, 0, 0, 0)') {
+            background = c;
+            break;
+          }
+        }
+        return { background, color };
+      });
+    await openFile(page, 'main.go');
+    await page.click('.tree .row:has-text("app.py")', { button: 'right' });
+    await page.waitForSelector('.context-menu');
+    await shot(`menu-explorateur-${theme}`);
+    const explorer = await paint('.context-menu');
+    await page.keyboard.press('Escape');
+    await page.click('.view-line >> nth=2', { button: 'right' });
+    await page.waitForSelector('.monaco-menu .action-label');
+    await shot(`menu-editeur-${theme}`);
+    const editor = await paint('.monaco-menu');
+    for (const menu of [explorer, editor]) {
+      expect(menu.background).toMatch(/^rgb\(/);
+      expect(menu.color).not.toBe(menu.background);
+    }
+  });
+
   test('dossier non approuvé : édition possible, exécution refusée', async (ctx) => {
     const root = project();
     const { page, errors } = await launch(ctx, root, { trusted: false });

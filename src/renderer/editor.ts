@@ -39,8 +39,9 @@ export class EditorArea {
 
   private readonly diffEditor: monaco.editor.IStandaloneDiffEditor;
   private readonly tabBar = h('div', { class: 'tabs', role: 'tablist' });
-  private readonly codeHost = h('div', { class: 'editor-host' });
-  private readonly diffHost = h('div', { class: 'editor-host', hidden: true });
+  // monaco-component : les menus de Monaco s'attachent ici, hors de .monaco-editor, et y prennent leurs couleurs.
+  private readonly codeHost = h('div', { class: 'editor-host monaco-component' });
+  private readonly diffHost = h('div', { class: 'editor-host monaco-component', hidden: true });
   private readonly empty = h('div', { class: 'empty' });
   private tabs: Tab[] = [];
   private active?: Tab;

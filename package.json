@@ -9,6 +9,7 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "start": "npm run build && electron .",
+    "start:no-sandbox": "npm run build && electron . --no-sandbox",
     "test": "npm run build && vitest run",
     "setup:sandbox": "sudo chown root:root node_modules/electron/dist/chrome-sandbox && sudo chmod 4755 node_modules/electron/dist/chrome-sandbox",
     "dist": "npm run build && electron-builder --linux"
