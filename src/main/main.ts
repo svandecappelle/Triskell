@@ -76,6 +76,9 @@ function menu(window: BrowserWindow): Menu {
       submenu: [
         item('Panneau inférieur', 'view.panel', 'Ctrl+J'),
         sep,
+        item('Choisir un thème…', 'theme.pick'),
+        item('Personnaliser le thème…', 'theme.create'),
+        sep,
         item('Agrandir la police de l’éditeur', 'editor.zoomIn', 'Ctrl+='),
         item('Réduire la police de l’éditeur', 'editor.zoomOut', 'Ctrl+-'),
         item('Rétablir la taille de police', 'editor.zoomReset', 'Ctrl+0'),

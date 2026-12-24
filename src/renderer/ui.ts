@@ -57,8 +57,8 @@ export interface PickItem {
   value: string;
 }
 
-/** Sélecteur au clavier ; `free` autorise une saisie libre. */
-export function pick(placeholder: string, items: PickItem[], options: { free?: boolean; value?: string } = {}): Promise<string | null> {
+/** Sélecteur au clavier ; `free` autorise une saisie libre, `onActive` suit l'élément surligné. */
+export function pick(placeholder: string, items: PickItem[], options: { free?: boolean; value?: string; selected?: string; onActive?: (value: string) => void } = {}): Promise<string | null> {
   return new Promise((resolve) => {
     const previous = document.activeElement as HTMLElement | null;
     let shown: PickItem[] = [];
@@ -78,10 +78,11 @@ export function pick(placeholder: string, items: PickItem[], options: { free?: b
     const highlight = () => {
       [...list.children].forEach((c, i) => c.classList.toggle('active', i === active));
       list.children[active]?.scrollIntoView({ block: 'nearest' });
+      if (shown[active]) options.onActive?.(shown[active].value);
     };
     const render = () => {
       shown = options.free && !items.length ? [] : fuzzy(input.value, items).slice(0, 100);
-      active = 0;
+      active = input.value ? 0 : Math.max(0, shown.findIndex((i) => i.value === options.selected));
       list.replaceChildren(
         ...shown.map((item) =>
           h('div', { class: 'pick-item', role: 'option', onmousedown: (e: MouseEvent) => (e.preventDefault(), finish(item.value)) },

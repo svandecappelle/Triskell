@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Settings } from '../shared/types';
@@ -7,6 +7,7 @@ export const DEFAULTS: Settings = {
   fontSize: 14,
   tabSize: 4,
   theme: 'auto',
+  themes: {},
   formatOnSave: false,
   tools: {},
   lsp: {
@@ -43,6 +44,15 @@ export function merge<T>(base: T, over: any): T {
 export function loadSettings(root: string | null, trusted: boolean): Settings {
   const user = merge(DEFAULTS, read(userSettingsPath()));
   return root && trusted ? merge(user, read(workspaceSettingsPath(root))) : user;
+}
+
+/** Change une valeur des réglages utilisateur en gardant les autres. */
+export function saveUserSetting(key: 'theme' | 'themes', value: unknown): void {
+  const path = userSettingsPath();
+  ensureSettingsFile(path);
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify({ ...read(path), [key]: value }, null, 2)}\n`);
+  renameSync(temp, realpathSync(path));
 }
 
 export function ensureSettingsFile(path: string): void {

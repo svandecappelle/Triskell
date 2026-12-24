@@ -1,16 +1,38 @@
 import * as monaco from 'monaco-editor';
 import type { Breakpoints } from '../shared/dap';
+import { BUILTIN, COLOR_KEYS, SYNTAX_KEYS } from '../shared/themes';
 import { api, basename, languageOf, relative, workspace } from './context';
 import { ask, attempt, cleanError, h, icon, iconButton, toast } from './ui';
 
-(self as any).MonacoEnvironment = { getWorker: () => new Worker('editor.worker.js') };
+(self as any).MonacoEnvironment = { getWorker: (_: string, label: string) => new Worker(label === 'json' ? 'json.worker.js' : 'editor.worker.js') };
 
 for (const [id, extensions] of Object.entries({ perl: ['.t', '.psgi', '.pod'], go: ['.go'], ini: ['.toml', '.cfg'] })) {
   monaco.languages.register({ id, extensions });
 }
 monaco.languages.register({ id: 'go-mod', filenames: ['go.mod', 'go.sum', 'go.work'] });
-// Sans serveur de langage dédié, les vérifications JS/JSON intégrées n'apporteraient que du bruit.
-const HIGHLIGHT_ONLY: Record<string, string> = { json: 'javascript' };
+// Coloration seule pour ces langages : leurs modules d'analyse ne sont pas embarqués.
+for (const d of [monaco.typescript.typescriptDefaults, monaco.typescript.javascriptDefaults, monaco.css.cssDefaults, monaco.css.scssDefaults, monaco.css.lessDefaults,
+  monaco.html.htmlDefaults, monaco.html.handlebarDefaults, monaco.html.razorDefaults]) d.setModeConfiguration({});
+
+/** Décrit settings.json : complétion des clés et sélecteur de couleur pour les thèmes. */
+const colors = (keys: readonly string[]) => ({ type: 'object', additionalProperties: false, properties: Object.fromEntries(keys.map((k) => [k, { type: 'string', format: 'color-hex' }])) });
+monaco.json.jsonDefaults.setDiagnosticsOptions({
+  validate: true,
+  allowComments: true, // tsconfig.json et consorts
+  schemas: [{
+    uri: 'triskell://schemas/settings.json',
+    fileMatch: ['**/triskell/settings.json', '**/.triskell/settings.json'],
+    schema: {
+      type: 'object',
+      properties: {
+        fontSize: { type: 'number' }, tabSize: { type: 'number' }, formatOnSave: { type: 'boolean' },
+        theme: { type: 'string', description: '« auto », un thème intégré ou une clé de « themes »', examples: ['auto', ...Object.keys(BUILTIN)] },
+        themes: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { label: { type: 'string' }, extends: { type: 'string', examples: Object.keys(BUILTIN) }, colors: colors(COLOR_KEYS), syntax: colors(SYNTAX_KEYS) } } },
+        tools: { type: 'object' }, lsp: { type: 'object' }, perlInclude: { type: 'array', items: { type: 'string' } }, launch: { type: 'array' },
+      },
+    },
+  }],
+});
 
 interface Tab {
   key: string;
@@ -154,8 +176,6 @@ export class EditorArea {
 
   private createModel(uri: monaco.Uri, text: string): monaco.editor.ITextModel {
     const model = monaco.editor.createModel(text, undefined, uri);
-    const mapped = HIGHLIGHT_ONLY[model.getLanguageId()];
-    if (mapped) monaco.editor.setModelLanguage(model, mapped);
     if (model.getLanguageId() === 'plaintext' && /^#!.*\b(python|perl)/.test(text)) {
       monaco.editor.setModelLanguage(model, /^#!.*perl/.test(text) ? 'perl' : 'python');
     }

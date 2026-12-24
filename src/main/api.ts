@@ -6,9 +6,10 @@ import type { LaunchConfig, LspServer, MainEvents, TestItem } from '../shared/ty
 import { debugPlan, type DebugRequest, expand, perlIncludes, preflight } from './debug';
 import * as files from './files';
 import * as git from './git';
+import type { CustomTheme } from '../shared/themes';
 import { Processes } from './processes';
 import { resourcesDir, serverSpecs } from './servers';
-import { ensureSettingsFile, loadSettings, userSettingsPath, workspaceSettingsPath } from './settings';
+import { ensureSettingsFile, loadSettings, saveUserSetting, userSettingsPath, workspaceSettingsPath } from './settings';
 import { TestRunner } from './testing';
 import { installTool, resolveTool, toolStatus } from './tools';
 
@@ -99,6 +100,14 @@ export function createApi(window: BrowserWindow, userData: string) {
     },
     recent: () => state.recent.filter((p) => existsSync(p)),
     settings,
+    chooseTheme: (id: string) => saveUserSetting('theme', id),
+    /** Ajoute un thème aux réglages utilisateur et le choisit. */
+    createTheme(id: string, theme: CustomTheme): void {
+      const own = loadSettings(null, false).themes;
+      if (Object.hasOwn(own, id)) throw new Error(`Le thème « ${id} » existe déjà`);
+      saveUserSetting('themes', { ...own, [id]: theme });
+      saveUserSetting('theme', id);
+    },
     settingsFile(scope: 'user' | 'workspace'): string {
       const path = scope === 'user' ? userSettingsPath() : workspaceSettingsPath(workspace());
       ensureSettingsFile(path);

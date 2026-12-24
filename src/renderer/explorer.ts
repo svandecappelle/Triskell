@@ -1,8 +1,7 @@
 import type { Entry } from '../shared/types';
 import { api, basename, dirname, relative, workspace } from './context';
+import { fileIconElement } from './file-icon';
 import { ask, attempt, contextMenu, h, icon, iconButton } from './ui';
-
-const ICONS: Record<string, string> = { go: 'symbol-method', py: 'snake', pl: 'ruby', pm: 'ruby', t: 'beaker', md: 'markdown', json: 'json' };
 
 export class Explorer {
   readonly element: HTMLElement;
@@ -77,7 +76,7 @@ export class Explorer {
           onclick: () => void this.activate(e),
           onkeydown: (ev: KeyboardEvent) => this.key(ev, e),
           oncontextmenu: (ev: MouseEvent) => this.menu(ev, e),
-        }, icon(e.dir ? (open ? 'chevron-down' : 'chevron-right') : (ICONS[e.name.split('.').pop()!] ?? 'file')), h('span', {}, e.name)));
+        }, e.dir ? icon(open ? 'chevron-down' : 'chevron-right') : fileIconElement(e.name), h('span', {}, e.name)));
         if (e.dir && open) visit(e.path, depth + 1);
       }
     };

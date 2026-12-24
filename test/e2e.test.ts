@@ -244,6 +244,79 @@ describe.concurrent('application', () => {
     expect(errors).toEqual([]);
   });
 
+  test('thèmes : aperçu, choix, personnalisation, thème du projet ; icônes de fichiers', async (ctx) => {
+    const root = project();
+    for (const f of ['go.sum', 'README.md', 'Dockerfile', '.gitignore', 'data.json', 'ci.yml', 'run.sh']) writeFileSync(join(root, f), '');
+    const { app, page, errors, shot } = await launch(ctx, root);
+    const bg = () => page.evaluate(() => [
+      getComputedStyle(document.body).backgroundColor,
+      getComputedStyle(document.querySelector('.monaco-editor .monaco-editor-background')!).backgroundColor,
+    ].join(' / '));
+    const both = (rgb: string) => `${rgb} / ${rgb}`;
+    const settingsPath = await page.evaluate(() => (window as any).triskell.call('settingsFile', ['user']) as Promise<string>);
+    const saved = () => JSON.parse(readFileSync(settingsPath, 'utf8'));
+    const run = (id: string) => page.evaluate((i) => (window as any).__triskell.runCommand(i), id);
+
+    // Chaque fichier a son dessin et sa couleur.
+    const icons = await page.locator('.tree .row .seti').evaluateAll((all) => all.map((e) => [e.parentElement!.textContent, getComputedStyle(e, '::before').maskImage.slice(0, 9), getComputedStyle(e, '::before').backgroundColor]));
+    expect(icons.find((i) => i[0] === 'main.go')).toEqual(['main.go', 'url("data', 'rgb(81, 154, 186)']);
+    expect(icons.find((i) => i[0] === 'main_test.go')![2]).toBe('rgb(227, 121, 51)');
+    expect(icons).toHaveLength(await page.locator('.tree .row').count() - 2);
+    await openFile(page, 'main.go');
+    await shot('icones-sombre');
+
+    const initial = await bg();
+    expect(initial).toBe(both('rgb(27, 29, 35)'));
+    await run('theme.pick');
+    await page.fill('.pick input', 'dracula');
+    await until(async () => (await bg()) === both('rgb(40, 42, 54)'), 'aperçu');
+    await page.keyboard.press('Escape');
+    await until(async () => (await bg()) === initial, 'retour après Échap');
+    expect(saved().theme).toBe('dark');
+
+    await run('theme.pick');
+    await page.fill('.pick input', 'github');
+    await page.keyboard.press('Enter');
+    await until(async () => (await bg()) === both('rgb(255, 255, 255)') && saved().theme === 'github-light', 'thème choisi');
+    expect(saved().tools).toBeTruthy(); // les autres réglages sont gardés
+    await shot('icones-clair');
+
+    await run('theme.create');
+    await page.fill('.pick input', 'Mon équipe');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.tab.active:has-text("settings.json")');
+    expect(saved()).toMatchObject({ theme: 'mon-equipe', themes: { 'mon-equipe': { label: 'Mon équipe', colors: { bg: '#ffffff' } } } });
+    // Le schéma des réglages donne une pastille de couleur, et signale une clé erronée.
+    await page.evaluate(() => (window as any).__triskell.editors.editor.revealLine(8));
+    await page.waitForSelector('.colorpicker-color-decoration');
+    await shot('theme-personnalise');
+    await page.evaluate(() => {
+      const m = (window as any).__triskell.editors.editor.getModel();
+      m.setValue(m.getValue().replace('"bg": "#ffffff"', '"bg": "#102030"').replace('"text": "#1f2328"', '"text": "#eeeeee"'));
+    });
+    await page.keyboard.press('Control+s');
+    await until(async () => (await bg()) === both('rgb(16, 32, 48)'), 'couleur modifiée appliquée');
+    expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('dark');
+
+    await page.evaluate(() => {
+      const m = (window as any).__triskell.editors.editor.getModel();
+      m.setValue(m.getValue().replace('"bg"', '"fond"'));
+    });
+    await until(async () => (await markers(page, 'settings.json')).some((m) => m.includes('fond')), 'clé inconnue signalée');
+    await openFile(page, 'data.json');
+    await page.evaluate(() => (window as any).__triskell.editors.editor.getModel().setValue('{"a": }'));
+    await until(async () => (await markers(page, 'data.json')).length > 0, 'erreur de syntaxe JSON');
+
+    // Le thème du projet passe avant celui de l'utilisateur.
+    mkdirSync(join(root, '.triskell'), { recursive: true });
+    writeFileSync(join(root, '.triskell', 'settings.json'), JSON.stringify({ theme: 'equipe', themes: { equipe: { extends: 'nord', colors: { bg: '#203040' } } } }));
+    await page.reload();
+    await page.waitForSelector('.workbench:not([hidden]) .tree .row');
+    await until(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor === 'rgb(32, 48, 64)'), 'thème du projet');
+    expect(app.windows()).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+
   test('Git, tests, recherche et outils', async (ctx) => {
     const root = project();
     for (const args of [['init', '-q'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false'], ['add', '-A'], ['commit', '-qm', 'départ']]) sh(root, 'git', ...args);

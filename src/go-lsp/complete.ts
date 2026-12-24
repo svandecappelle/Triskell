@@ -1,5 +1,5 @@
 /** Complétion Go : rassemble ce que `go list` sait du paquet, puis interroge resources/go/complete.go. */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -23,6 +23,7 @@ const cacheDir = () => join(process.env.XDG_CACHE_HOME || join(homedir(), '.cach
 
 export class Completer {
   private helpers = new Map<string, Promise<string>>();
+  private builds = new Map<string, Promise<string>>();
   private packages = new Map<string, Promise<Listed[]>>();
 
   constructor(private readonly go: string, private readonly source: string, private readonly signal?: AbortSignal) {}
@@ -43,8 +44,18 @@ export class Completer {
     const key = createHash('sha256').update(version).update(readFileSync(this.source)).digest('hex').slice(0, 16);
     const binary = join(cacheDir(), `go-complete-${key}`);
     if (existsSync(binary)) return binary;
+    // Plusieurs dossiers ouverts ensemble partagent la même compilation.
+    let building = this.builds.get(binary);
+    if (!building) {
+      building = this.compile(binary, version).finally(() => this.builds.delete(binary));
+      this.builds.set(binary, building);
+    }
+    return building;
+  }
+
+  private async compile(binary: string, version: string): Promise<string> {
     mkdirSync(cacheDir(), { recursive: true });
-    const temp = `${binary}.${process.pid}`;
+    const temp = `${binary}.${randomUUID()}`;
     const options = goOptions(dirname(this.source), this.signal);
     const toolchain = /^go[\d.]+(rc\d+)?$/.test(version) ? version : 'local';
     const r = await exec(this.go, ['build', '-o', temp, this.source], { ...options, env: { ...options.env, GOTOOLCHAIN: toolchain, GOWORK: 'off', GOFLAGS: '' } });

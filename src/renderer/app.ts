@@ -1,5 +1,6 @@
 import '@xterm/xterm/css/xterm.css';
 import * as monaco from 'monaco-editor';
+import 'virtual:seti.css';
 import './style.css';
 import { api, basename, languageOf, on, relative, workspace } from './context';
 import { DebugView } from './debug';
@@ -10,8 +11,10 @@ import { LanguageClients } from './lsp';
 import { Panel } from './panel';
 import { SearchView } from './search';
 import { TestsView } from './tests';
+import { BUILTIN } from '../shared/themes';
+import { applyTheme as setTheme, currentTheme, onSystemTheme } from './theme';
 import { ToolsView } from './tools';
-import { attempt, h, icon, pick } from './ui';
+import { ask, attempt, h, icon, pick, toast } from './ui';
 
 const editors = new EditorArea();
 const lsp = new LanguageClients(editors);
@@ -80,17 +83,12 @@ resizable(sideHandle, (e) => (sidebar.style.width = `${Math.max(180, Math.min(in
 resizable(panelHandle, (e) => (panel.element.style.height = `${Math.max(80, Math.min(innerHeight * 0.8, innerHeight - 24 - e.clientY))}px`));
 
 // ---- thème et réglages ----
-monaco.editor.defineTheme('triskell-dark', { base: 'vs-dark', inherit: true, rules: [], colors: { 'editor.background': '#1b1d23', 'editorGutter.background': '#1b1d23', 'editor.lineHighlightBackground': '#22252d' } });
-monaco.editor.defineTheme('triskell-light', { base: 'vs', inherit: true, rules: [], colors: { 'editor.background': '#fdfdfc' } });
-const systemDark = matchMedia('(prefers-color-scheme: dark)');
-function applyTheme(): void {
-  const setting = workspace.settings.theme ?? 'auto';
-  const theme = setting === 'auto' ? (systemDark.matches ? 'dark' : 'light') : setting;
-  document.documentElement.dataset.theme = theme;
-  monaco.editor.setTheme(`triskell-${theme}`);
+function applyTheme(id?: string): void {
+  setTheme(id);
   panel.applyTheme();
 }
-systemDark.addEventListener('change', applyTheme);
+onSystemTheme(() => applyTheme());
+applyTheme();
 
 async function loadSettings(): Promise<void> {
   const settings = await attempt(() => api.settings());
@@ -243,15 +241,42 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'lsp.restart': { label: 'Redémarrer les serveurs de langage', run: () => lsp.restart() },
   'settings.user': { label: 'Réglages utilisateur', keys: 'ctrl+,', run: async () => editors.open(await api.settingsFile('user')) },
   'settings.workspace': { label: 'Réglages du projet', run: async () => editors.open(await api.settingsFile('workspace')) },
+  'theme.pick': { label: 'Choisir un thème de couleurs…', run: pickTheme },
+  'theme.create': { label: 'Personnaliser le thème de couleurs…', run: createTheme },
   'tools.show': { label: 'Outils de langage', run: () => showView('tools') },
 };
 // « + » demande Maj sur la rangée du haut, pas sur le pavé numérique ; en AZERTY, « 0 » se tape avec Maj.
 const ALIASES = { 'ctrl++': 'editor.zoomIn', 'ctrl+shift++': 'editor.zoomIn', 'ctrl+à': 'editor.zoomReset', 'ctrl+shift+0': 'editor.zoomReset' };
-const NEEDS_NO_FOLDER = new Set(['folder.open', 'view.panel']);
+const NEEDS_NO_FOLDER = new Set(['folder.open', 'view.panel', 'theme.pick']);
 
 function runCommand(id: string): void {
   if (!workspace.root && !NEEDS_NO_FOLDER.has(id)) return;
   void attempt(async () => void (await commands[id]?.run()));
+}
+
+async function pickTheme(): Promise<void> {
+  const own = workspace.settings.themes;
+  const id = await pick('Thème de couleurs (flèches pour l’aperçu)', [
+    { value: 'auto', label: 'Automatique', detail: 'clair ou sombre, comme le système' },
+    ...Object.entries(own).map(([value, t]) => ({ value, label: t.label || value, detail: 'personnalisé' })),
+    ...Object.entries(BUILTIN).filter(([k]) => !Object.hasOwn(own, k)).map(([value, t]) => ({ value, label: t.label, detail: t.base === 'light' ? 'clair' : 'sombre' })),
+  ], { selected: workspace.settings.theme, onActive: applyTheme });
+  if (id) await attempt(() => api.chooseTheme(id));
+  await loadSettings();
+  if (id && workspace.settings.theme !== id) toast('Les réglages de ce projet imposent un autre thème.');
+}
+
+/** Copie toutes les couleurs du thème affiché dans les réglages, prêtes à être modifiées. */
+async function createTheme(): Promise<void> {
+  const label = (await ask('Nom du nouveau thème'))?.trim();
+  if (!label) return;
+  const id = label.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'theme';
+  if (Object.hasOwn(BUILTIN, id) || id === 'auto') return toast(`« ${label} » est le nom d’un thème intégré`, 'error');
+  const { colors, syntax } = currentTheme().theme;
+  await api.createTheme(id, { label, colors, syntax });
+  await loadSettings();
+  await editors.open(await api.settingsFile('user'));
+  toast('Modifiez les couleurs puis enregistrez : le thème s’applique aussitôt.');
 }
 
 async function goToFile(): Promise<void> {

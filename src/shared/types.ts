@@ -1,3 +1,5 @@
+import type { CustomTheme } from './themes';
+
 export type Language = 'go' | 'python' | 'perl';
 
 export interface Entry {
@@ -20,7 +22,9 @@ export interface LaunchConfig {
 export interface Settings {
   fontSize: number;
   tabSize: number;
-  theme: 'auto' | 'dark' | 'light';
+  /** « auto », un thème intégré ou une clé de `themes`. */
+  theme: string;
+  themes: Record<string, CustomTheme>;
   formatOnSave: boolean;
   /** Chemins explicites vers les outils : { gopls: "/opt/gopls", python: "…" } */
   tools: Record<string, string>;

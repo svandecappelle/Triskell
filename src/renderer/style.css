@@ -1,12 +1,11 @@
+/* Les couleurs de l'interface sont posées par theme.ts. */
 :root {
-  --bg: #1b1d23; --side: #20232a; --panel: #181a1f; --line: #31353f; --text: #d6d9e0; --muted: #98a0af;
-  --accent: #4fb3a5; --accent-text: #0d1f1c; --hover: #2a2e37; --selection: #2f4a4b; --error: #f0787a; --warning: #e2b35a; --ok: #7cc77f;
   color-scheme: dark;
+  --i-blue: #519aba; --i-green: #8dc149; --i-orange: #e37933; --i-pink: #f55385; --i-purple: #a074c4; --i-red: #dd4b52; --i-yellow: #cbcb41; --i-white: #d4d7d6; --i-grey: #7b8a90; --i-grey-light: #8b9da3;
 }
 :root[data-theme='light'] {
-  --bg: #fdfdfc; --side: #f2f3f1; --panel: #f8f8f6; --line: #d5d8d4; --text: #23272e; --muted: #5d6572;
-  --accent: #14756a; --accent-text: #ffffff; --hover: #e5e8e4; --selection: #c9e3df; --error: #b3292e; --warning: #8a6100; --ok: #2c7a34;
   color-scheme: light;
+  --i-blue: #2f7596; --i-green: #4f7d1c; --i-orange: #b9531a; --i-pink: #c42d61; --i-purple: #7f4fa8; --i-red: #b8383d; --i-yellow: #857a00; --i-white: #6b7478; --i-grey: #7d898e; --i-grey-light: #64757b;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -55,7 +54,12 @@ textarea { resize: vertical; }
 
 .tree, .scroll { flex: 1; overflow: auto; min-height: 0; }
 .row { display: flex; align-items: center; gap: 6px; padding: 1px 8px 1px 12px; min-height: 24px; cursor: pointer; white-space: nowrap; }
-.row > span:not(.codicon, .row-actions, .git-status) { overflow: hidden; text-overflow: ellipsis; }
+.row > span:not(.codicon, .seti, .row-actions, .git-status) { overflow: hidden; text-overflow: ellipsis; }
+/* Les dessins seti ont une large marge : agrandis, ils gardent la place d'une icône de 16 px. */
+.seti { width: 16px; height: 16px; flex-shrink: 0; position: relative; }
+.seti::before { content: ''; position: absolute; inset: -5px; background: currentColor; mask: var(--seti) center / contain no-repeat; }
+.i-blue { color: var(--i-blue); } .i-green { color: var(--i-green); } .i-orange { color: var(--i-orange); } .i-pink { color: var(--i-pink); } .i-purple { color: var(--i-purple); }
+.i-red { color: var(--i-red); } .i-yellow { color: var(--i-yellow); } .i-white { color: var(--i-white); } .i-grey { color: var(--i-grey); } .i-grey-light { color: var(--i-grey-light); }
 .row small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .row:hover { background: var(--hover); }
 .row.selected { background: var(--selection); }
