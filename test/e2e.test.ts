@@ -1456,7 +1456,7 @@ describe.concurrent('application', () => {
 describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
   // Un serveur par test : le premier coupe toutes les connexions du sien.
   let servers: Server[] = [];
-  beforeAll(async () => void (servers = await Promise.all([startServer(), startServer()])));
+  beforeAll(async () => void (servers = await Promise.all([startServer(), startServer(), startServer()])));
   afterAll(() => servers.forEach((s) => s.stop()));
   const connected = (page: Page) => page.waitForSelector('.workbench:not([hidden]) .tree .row', { timeout: 45_000 });
   const terminal = (page: Page) => page.evaluate(() => [...document.querySelectorAll('.term:not([hidden]) .xterm-rows > div')].map((d) => d.textContent).join('\n'));
@@ -1563,6 +1563,59 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     expect(JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')).recent).toEqual([uri]);
     await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
     await until(() => agents() === '', 'plus rien ne tourne sur le serveur');
+  });
+
+  test('conflit en trois volets, coupure pendant la résolution', async (ctx) => {
+    const server = servers[2];
+    const root = project();
+    const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    const file = join(root, 'texte.txt');
+    const lines = (change: Record<number, string> = {}) => Array.from({ length: 100 }, (_, i) => change[i + 1] ?? `ligne ${i + 1}`).join('\n') + '\n';
+    const commit = (text: string, message: string) => (writeFileSync(file, text), git('add', '-A'), git('commit', '-qm', message));
+    for (const args of [['init', '-q', '-b', 'master'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false']]) git(...args);
+    commit(lines(), 'départ');
+    git('switch', '-qc', 'autre');
+    commit(`neuf\n${lines({ 20: 'droite é', 80: 'droite 80' })}`, 'côté droit');
+    git('switch', '-q', 'master');
+    commit(lines({ 20: 'gauche é', 80: 'gauche 80' }), 'côté gauche');
+    expect(() => git('merge', 'autre')).toThrow();
+
+    const { page, errors, shot } = await launch(ctx, `ssh://essai${root}`, { env: server.env, wait: false });
+    await connected(page);
+    await page.click('.activity [title="Git"]');
+    const row = page.locator('.git-conflicts .row:has-text("texte.txt")');
+    const bar = page.locator('.merge-tools');
+    const panes = page.locator('.merging .merge-pane');
+    await row.click();
+    await bar.locator('text=Conflit 1 sur 2').waitFor();
+    for (const [i, text] of ['gauche', 'gauche', 'droite'].entries()) await panes.nth(i).locator(`.view-line:has-text("${text}\u00a0é")`).waitFor();
+    await shot('ssh-conflit');
+    await panes.nth(2).locator('.merge-take').first().click();
+    await bar.locator('text=Conflit 1 sur 1').waitFor();
+    expect(readFileSync(file, 'utf8')).toContain('<<<<<<< HEAD\ngauche é');
+
+    // Le premier choix, pas encore enregistré, survit à la coupure.
+    server.cut();
+    await page.waitForSelector('.remote-lost:not([hidden])');
+    await page.click('.remote-lost button');
+    await page.waitForSelector('.remote-lost', { state: 'hidden', timeout: 20_000 });
+    // La reconnexion rouvre le dossier, donc l'explorateur.
+    await page.waitForSelector('.tab.active.dirty:has-text("texte.txt")');
+    await page.click('.activity [title="Git"]');
+    await row.click();
+    await bar.locator('text=Conflit 1 sur 1').waitFor();
+    await shot('ssh-conflit-repris');
+    await bar.locator('text=Garder les deux').click();
+    await bar.locator('text=Aucun conflit restant').waitFor();
+    await bar.locator('text=Marquer comme résolu').click();
+    await page.waitForSelector('.notice:has-text("Tous les conflits sont réglés")');
+    await page.waitForSelector('.merging', { state: 'detached' });
+    expect(readFileSync(file, 'utf8')).toBe(`neuf\n${lines({ 20: 'droite é', 80: 'gauche 80\ndroite 80' })}`);
+    await page.click('.notice >> text=Continuer');
+    await page.waitForSelector('.notice', { state: 'detached' });
+    expect(git('log', '-1', '--format=%p').split(' ')).toHaveLength(2);
+    expect(git('--no-optional-locks', 'status', '--porcelain')).toBe('');
+    expect(errors.filter((e) => !/perdue/.test(e))).toEqual([]);
   });
 
   test('choix du serveur et du dossier, empreinte, phrase secrète, échecs', async (ctx) => {
