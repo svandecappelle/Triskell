@@ -35,7 +35,13 @@ export interface TestCommand {
   command: string;
   /** Pour lancer tous les tests en une fois. */
   all?: string;
+  /** Go : lance Delve en serveur sur {Port}. */
+  debug?: string;
+  /** Go : écrit un profil de couverture dans {Profile}. */
+  coverage?: string | { command: string; all?: string };
 }
+/** Ce que l'on demande à la commande de test. */
+export type TestPurpose = 'run' | 'debug' | 'coverage';
 export interface Settings {
   fontSize: number;
   tabSize: number;

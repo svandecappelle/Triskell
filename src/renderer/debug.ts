@@ -1,17 +1,28 @@
 import type { DebugProtocol as P } from '@vscode/debugprotocol';
 import { DapClient, type DebugState } from '../shared/dap';
+import { testCommand } from '../shared/test-command';
 import { splitArgs } from '../shared/text';
-import type { LaunchConfig, TestItem } from '../shared/types';
+import type { LaunchConfig, Task, TestItem } from '../shared/types';
 import { api, basename, languageOf, on, relative, workspace } from './context';
 import type { EditorArea } from './editor';
 import { attempt, cleanError, h, icon, iconButton, toast } from './ui';
 
 const STATES: Record<DebugState, string> = { starting: 'Démarrage…', running: 'En cours d’exécution', stopped: 'Arrêté', ended: 'Terminé' };
 
+/** Annoncé par Delve quand il attend un client. */
+const LISTENING = /API server listening at: /;
+
 export class DebugView {
   readonly element: HTMLElement;
   onOutput: (text: string, category: string) => void = () => {};
   onState: (state: DebugState | null) => void = () => {};
+  /** Commande de test des réglages, qui lance Delve dans un terminal ; `found` : il attend. */
+  onCommand: (task: Task, watch: { text: RegExp; found: () => void }) => Promise<{ stopped: boolean }> = async () => ({ stopped: true });
+  onStopCommand: () => Promise<void> = async () => {};
+  /** Commande lancée, débogueur pas encore joint. */
+  private preparing?: object;
+  /** La commande qui porte la session tourne encore. */
+  private command?: { running: boolean };
   private readonly config = h('select', { ariaLabel: 'Configuration de lancement' });
   private readonly args = h('input', { type: 'text', placeholder: 'Arguments du programme', ariaLabel: 'Arguments du programme', spellcheck: false });
   private readonly controls = h('div', { class: 'debug-controls' });
@@ -45,7 +56,7 @@ export class DebugView {
   }
 
   get state(): DebugState | null {
-    return this.session?.client.state ?? null;
+    return this.session?.client.state ?? (this.preparing ? 'starting' : null);
   }
 
   applySettings(): void {
@@ -73,37 +84,84 @@ export class DebugView {
   }
 
   async debugTest(item: TestItem): Promise<void> {
+    if (testCommand(workspace.settings, item.language, !!workspace.remote, 'debug')) return this.debugCommand(item);
     const test = item.language === 'go' ? (item.name ? `^${item.name}$` : '') : item.name ? `${relative(item.target)}::${item.name}` : '';
     await this.launch({ name: item.name || basename(item.target), language: item.language, program: item.target, test });
   }
 
+  /** La commande de l'utilisateur lance Delve, souvent dans un conteneur ; on s'y joint dès qu'il écoute. */
+  private async debugCommand(item: TestItem): Promise<void> {
+    if (this.session || this.preparing) return toast('Une session de débogage est déjà en cours', 'error');
+    const turn = (this.preparing = {});
+    this.onOutput('', 'clear');
+    this.early = [];
+    this.onState('starting');
+    void this.render();
+    await attempt(async () => {
+      try {
+        await this.editors.saveAll();
+        const { task, port } = await api.testTask([item], false, 'debug');
+        if (this.preparing !== turn) return;
+        const { promise: ready, resolve, reject } = Promise.withResolvers<boolean>();
+        const command: { running: boolean } = { running: true };
+        this.command = command;
+        void this.onCommand(task, { text: LISTENING, found: () => resolve(true) }).then(({ stopped }) => {
+          command.running = false;
+          if (stopped) resolve(false);
+          else reject(new Error('La commande a fini sans que Delve attende de connexion : voir le terminal'));
+        }, (e) => {
+          command.running = false;
+          reject(e);
+        });
+        if (!(await ready) || this.preparing !== turn) return;
+        const plan = await api.debugAttach(port!, item.target);
+        if (this.preparing !== turn) return void api.procStop(plan.id);
+        this.preparing = undefined;
+        await this.connect(plan);
+      } catch (e) {
+        if (this.preparing === turn && this.command?.running) void this.onStopCommand();
+        throw e;
+      } finally {
+        if (this.preparing === turn) {
+          this.preparing = undefined;
+          this.onState(null);
+          void this.render();
+        }
+      }
+    });
+  }
+
   private async launch(request: Parameters<typeof api.debugStart>[0]): Promise<void> {
-    if (this.session) return toast('Une session de débogage est déjà en cours', 'error');
+    if (this.session || this.preparing) return toast('Une session de débogage est déjà en cours', 'error');
     await this.editors.saveAll();
     this.onOutput('', 'clear');
     this.early = [];
     await attempt(async () => {
-      const { id, adapter, launch } = await api.debugStart(request);
-      const client = new DapClient((msg) => void api.procSend(id, msg), this.editors.breakpoints, {
-        state: (state) => this.stateChanged(state),
-        stopped: (frames, reason, text) => void this.stopped(frames, reason, text),
-        output: (text, category) => this.onOutput(text, category),
-        breakpoints: () => {
-          this.editors.renderBreakpoints();
-          void this.render();
-        },
-      });
-      this.session = { client, id };
+      const plan = await api.debugStart(request);
       this.onState('starting');
-      void this.render();
-      for (const m of this.early.splice(0)) if (m.id === id) void client.receive(m.msg);
-      try {
-        await client.start(adapter, launch);
-      } catch (e) {
-        if ((client.state as DebugState) !== 'ended') await client.stop();
-        throw e;
-      }
+      await this.connect(plan);
     });
+  }
+
+  private async connect({ id, adapter, launch }: Awaited<ReturnType<typeof api.debugStart>>): Promise<void> {
+    const client = new DapClient((msg) => void api.procSend(id, msg), this.editors.breakpoints, {
+      state: (state) => this.stateChanged(state),
+      stopped: (frames, reason, text) => void this.stopped(frames, reason, text),
+      output: (text, category) => this.onOutput(text, category),
+      breakpoints: () => {
+        this.editors.renderBreakpoints();
+        void this.render();
+      },
+    });
+    this.session = { client, id };
+    void this.render();
+    for (const m of this.early.splice(0)) if (m.id === id) void client.receive(m.msg);
+    try {
+      await client.start(adapter, launch);
+    } catch (e) {
+      if ((client.state as DebugState) !== 'ended') await client.stop();
+      throw e;
+    }
   }
 
   private stateChanged(state: DebugState): void {
@@ -116,6 +174,10 @@ export class DebugView {
       const id = this.session?.id;
       this.session = undefined;
       if (id) void api.procStop(id);
+      // Delve finit avec la session, et la commande avec lui ; sinon on l'arrête.
+      const { command } = this;
+      this.command = undefined;
+      if (command) setTimeout(() => command.running && void this.onStopCommand(), 5000);
       for (const list of this.editors.breakpoints.values()) for (const b of list) b.verified = undefined;
       this.editors.renderBreakpoints();
       this.onState(null);
@@ -141,6 +203,12 @@ export class DebugView {
     void attempt(() => this.session?.client.resume(command));
   }
   async stop(): Promise<void> {
+    if (this.preparing) {
+      this.preparing = undefined;
+      this.onState(null);
+      void this.render();
+      return this.onStopCommand();
+    }
     await this.session?.client.stop();
   }
 
@@ -159,7 +227,7 @@ export class DebugView {
   private async render(): Promise<void> {
     const run = ++this.renderId;
     const client = this.session?.client;
-    const state = client?.state;
+    const state = this.state;
     const button = (name: string, title: string, enabled: boolean, action: () => void) => {
       const b = iconButton(name, title, action);
       b.disabled = !enabled;
@@ -169,11 +237,11 @@ export class DebugView {
     this.controls.replaceChildren(
       client
         ? button(halted ? 'debug-continue' : 'debug-pause', halted ? 'Continuer (F5)' : 'Pause', halted || state === 'running', () => void (halted ? this.startOrContinue() : attempt(() => client.pause())))
-        : button('debug-start', 'Déboguer (F5)', true, () => void this.startOrContinue()),
+        : button('debug-start', 'Déboguer (F5)', !state, () => void this.startOrContinue()),
       button('debug-step-over', 'Pas à pas principal (F10)', halted, () => this.step('next')),
       button('debug-step-into', 'Entrer (F11)', halted, () => this.step('stepIn')),
       button('debug-step-out', 'Sortir (Maj+F11)', halted, () => this.step('stepOut')),
-      button('debug-stop', 'Arrêter (Maj+F5)', !!client, () => void this.stop()),
+      button('debug-stop', 'Arrêter (Maj+F5)', !!state, () => void this.stop()),
       h('span', { class: 'hint' }, state ? STATES[state] : ''),
     );
 

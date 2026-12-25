@@ -4,6 +4,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, test, type TestContext } from 'vitest';
+import { DEFAULTS } from '../src/main/settings';
+import { resolveTool } from '../src/main/tools';
 import { canServe, PASSPHRASE, type Server, startServer } from './sshd';
 import { DEBUG_PYTHON, FILES, has, PYTEST_PATH, project, sh, tempDir, until } from './fixture';
 
@@ -1283,6 +1285,76 @@ exec go test -v "$@"
     await page.waitForSelector('.test:has-text("TestAdd") .codicon-circle-outline');
     expect(errors).toEqual([]);
   });
+  test.skipIf(!has('dlv'))('commande de test : débogage dans un « conteneur », points d’arrêt ajoutés en route, couverture', async (ctx) => {
+    const root = project();
+    mkdirSync(join(root, '.triskell'));
+    const code = 'package main\n\nimport (\n\t"fmt"\n\t"time"\n)\n\nfunc Add(a, b int) int {\n\tsum := a + b\n\treturn sum\n}\n\nvar tours int\n\nfunc tour() {\n\ttours++\n\ttime.Sleep(20 * time.Millisecond)\n}\n\nfunc main() { fmt.Println(Add(2, 3)) }\n';
+    writeFileSync(join(root, 'main.go'), code);
+    writeFileSync(join(root, 'long_test.go'), 'package main\n\nimport "testing"\n\nfunc TestLong(t *testing.T) {\n\tAdd(1, 2)\n\tfor tours < 1000 {\n\t\ttour()\n\t}\n}\n');
+    // Comme dans un conteneur : le projet y a un autre chemin.
+    const inside = join(tempDir('triskell-conteneur-'), 'go', 'src', 'exemple');
+    const dlv = resolveTool('dlv', DEFAULTS, null);
+    writeFileSync(join(root, 'deboguer.sh'), `#!/bin/sh
+echo "Préparation"
+[ -e refus ] && { echo "image absente"; exit 3; }
+[ -e lent ] && { touch pret; sleep 60; }
+rm -rf ${inside}; mkdir -p ${inside}; cp -r go.mod *.go ${inside}; cd ${inside}
+exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -test.v -test.run="$3"
+`, { mode: 0o755 });
+    writeFileSync(join(root, '.triskell', 'settings.json'), JSON.stringify({ testCommands: { go: { command: 'exit 9', debug: "./deboguer.sh {Port} {Dir} '^{TestName}$'", coverage: "go test -v -coverprofile={Profile} -run '^{TestName}$' ./{Dir}" } } }));
+    const { page, errors, shot } = await launch(ctx, root);
+    const lens = (text: string) => page.locator('.codelens-decoration a').filter({ hasText: text });
+    const stopLine = () => page.evaluate(() => {
+      const { editors } = (window as any).__triskell;
+      return `${editors.path.split('/').pop()}:${editors.editor.getPosition().lineNumber}`;
+    });
+    const debugging = (on: boolean) => page.waitForSelector(on ? 'body.debugging' : 'body:not(.debugging)', { timeout: 20_000 });
+    await openFile(page, 'main.go');
+    await cursor(page, 9);
+    await page.keyboard.press('F9');
+    await openFile(page, 'long_test.go');
+    await lens('Déboguer').last().click();
+    await page.waitForSelector('.debug-line', { timeout: 40_000 });
+    // Le fichier ouvert est celui du projet, pas celui du conteneur.
+    expect(await stopLine()).toBe('main.go:9');
+    expect(await page.evaluate(() => (window as any).__triskell.editors.path)).toBe(join(root, 'main.go'));
+    await page.waitForSelector('.variable:has-text("a"):has-text("1")');
+    await shot('commande-debug');
+    // Ajouté pendant que le test tourne.
+    await page.keyboard.press('F5');
+    await page.waitForSelector('.debug-line', { state: 'detached' });
+    await cursor(page, 16);
+    await page.keyboard.press('F9');
+    await page.waitForSelector('.debug-line', { timeout: 15_000 });
+    expect(await stopLine()).toBe('main.go:16');
+    // Retiré, le test va au bout ; ou bien on arrête : la commande finit avec la session.
+    await page.keyboard.press('Shift+F5');
+    await debugging(false);
+    await page.waitForFunction(() => /Terminée|Échec|Arrêtée/.test([...document.querySelectorAll('.term .xterm-rows')].map((e) => e.textContent).join('')), null, { timeout: 10_000 });
+
+    // Annulé avant que Delve soit prêt.
+    writeFileSync(join(root, 'lent'), '');
+    await openFile(page, 'long_test.go');
+    await lens('Déboguer').last().click();
+    await until(() => existsSync(join(root, 'pret')), 'commande lancée');
+    await page.keyboard.press('Shift+F5');
+    await debugging(false);
+    rmSync(join(root, 'lent'));
+    // La commande échoue avant Delve.
+    writeFileSync(join(root, 'refus'), '');
+    await lens('Déboguer').last().click();
+    await page.waitForSelector('.toast.error:has-text("sans que Delve attende")', { timeout: 15_000 });
+    await debugging(false);
+
+    await openFile(page, 'main_test.go');
+    await cursor(page, 5);
+    await lens('Couverture').nth(1).click();
+    await page.click('.activity [title="Tests"]');
+    await page.waitForSelector('.coverage .row:has-text("main.go")', { timeout: 20_000 });
+    await page.waitForSelector('.term .xterm-rows:has-text("-coverprofile")', { state: 'attached' });
+    expect(errors).toEqual([]);
+  });
+
   test.skipIf(!PYTEST_PATH)('boutons au-dessus des tests Python : classe, test paramétré, fichier entier', async (ctx) => {
     const root = project();
     writeFileSync(join(root, 'test_app.py'), 'import pytest\n\n\nclass TestCas:\n    def test_a(self):\n        assert True\n\n\n@pytest.mark.parametrize("n", [1, 2])\ndef test_param(n):\n    assert n == 1\n');

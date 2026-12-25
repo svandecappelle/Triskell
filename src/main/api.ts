@@ -112,7 +112,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     if (!remote) return (local.methods as Record<string, (...a: any[]) => unknown>)[method](...args);
     const result = await remote.call(method, ...args);
     if (method === 'lspStart') remoteProcs.add(result);
-    if (method === 'debugStart') remoteProcs.add(result.id);
+    if (method === 'debugStart' || method === 'debugAttach') remoteProcs.add(result.id);
     return result;
   }
   /** Même appel que le dossier soit ici ou sur un serveur. */

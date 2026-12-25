@@ -2,7 +2,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { testTask } from '../src/main/testing';
+import { Coverage } from '../src/main/coverage';
+import { commandCoverage, testTask } from '../src/main/testing';
 import { commandResults, fillCommand, readTestOutput, testCommand } from '../src/shared/test-command';
 import type { TestItem } from '../src/shared/types';
 import { project, settings } from './fixture';
@@ -97,4 +98,59 @@ test('commande de test : tâche d’un test, d’un paquet, de tout le projet, e
   execFileSync('rm', [join(root, 'go.mod')]);
   const inner = { ...item('TestX', join(root, 'svc', 'in')), file: join(root, 'svc', 'in', 'x_test.go') };
   expect(await testTask(root, { ...config, testCommands: { go: 'outil {Dir} {File}' } }, [inner], false)).toMatchObject({ task: { command: 'outil in in/x_test.go', cwd: join(root, 'svc') }, targets: { 'svc/in': join(root, 'svc', 'in') } });
+});
+
+test('commande de test : débogage et couverture, choix et paramètres exigés', async () => {
+  const root = project();
+  const on = (go: any, purpose: 'run' | 'debug' | 'coverage', remote = false) => testCommand({ ...settings(), testCommands: { go, python: go } }, 'go', remote, purpose);
+  const full = { command: 'a', debug: 'd {Port}', coverage: { command: 'c {Profile}', all: 'e {Profile}' } };
+  expect([on(full, 'run')?.command, on(full, 'debug'), on(full, 'coverage')]).toEqual(['a', { command: 'd {Port}' }, full.coverage]);
+  expect([on('a', 'debug'), on({ command: 'a' }, 'coverage'), on({ ...full, remote: false }, 'debug', true), on({ ...full, remote: 'x' }, 'debug', true)]).toEqual([undefined, undefined, undefined, undefined]);
+  expect(on({ ...full, remote: true }, 'debug', true)).toEqual({ command: 'd {Port}' });
+  // Propres à Go : Python garde son lanceur.
+  expect(testCommand({ ...settings(), testCommands: { python: full } }, 'python', false, 'debug')).toBeUndefined();
+
+  const one = [{ ...item('TestAdd', root), file: join(root, 'main_test.go') }];
+  const task = (go: any, purpose: 'run' | 'debug' | 'coverage') => testTask(root, { ...settings(), testCommands: { go } }, one, false, false, purpose);
+  const debug = await task({ command: 'a', debug: "dlv -l :{Port} '^{TestName}$' {Dir}" }, 'debug');
+  expect(debug.port).toBeGreaterThan(1023);
+  expect(debug.task).toMatchObject({ name: 'Débogage : TestAdd', command: `dlv -l :${debug.port} '^TestAdd$' .` });
+  await expect(task({ command: 'a', debug: 'dlv' }, 'debug')).rejects.toThrow('« testCommands.go.debug » doit contenir {Port}');
+  await expect(task({ command: 'a', coverage: 'go test' }, 'coverage')).rejects.toThrow('{Profile}');
+  await expect(task('a {Port}', 'run')).rejects.toThrow('{Port}');
+});
+
+test('commande de test : couverture de plusieurs paquets, blocs répétés, profil absent', async () => {
+  const root = project();
+  for (const [dir, name] of [['a', 'A'], ['b', 'B'], ['c', 'C']]) {
+    mkdirSync(join(root, dir));
+    writeFileSync(join(root, dir, `${dir}.go`), `package ${dir}\n\nfunc ${name}(x int) int {\n\tif x > 1 {\n\t\treturn 1\n\t}\n\treturn 0\n}\n`);
+    writeFileSync(join(root, dir, `${dir}_test.go`), `package ${dir}\n\nimport "testing"\n\nfunc Test${name}(t *testing.T) { ${name}(${dir === 'a' ? 2 : 0}) }\n`);
+  }
+  const config = { ...settings(), testCommands: { go: { command: 'x', coverage: { command: "go test -v -coverpkg=./a,./b,./c -coverprofile={Profile} -run '^{TestName}$' ./{Dir}", all: 'go test -coverpkg=./a,./b,./c -coverprofile={Profile} ./a ./b' } } } };
+  const items = ['a', 'b'].map((d) => ({ ...item('', join(root, d)), file: join(root, d, `${d}_test.go`) }));
+  const measure = async (asked: TestItem[], all: boolean) => {
+    const { task, profile } = await testTask(root, config, asked, all, false, 'coverage');
+    const r = spawnSync('/bin/sh', ['-c', task.command], { cwd: task.cwd, encoding: 'utf8' });
+    expect(r.status, r.stderr).toBe(0);
+    const report = await commandCoverage(root, [profile!], asked, all);
+    expect(spawnSync('ls', [profile!]).status).not.toBe(0);
+    return report;
+  };
+  const one = await measure([items[0]], false);
+  // Les fichiers d'autres paquets que ce test n'atteint pas sont écartés.
+  expect(one.files.map((f) => [f.path.slice(root.length + 1), f.covered, f.total, f.hit, f.miss])).toEqual([['a/a.go', 2, 3, [4, 5], [7]]]);
+  const all = await measure(items, true);
+  expect(all.files.filter((f) => /\/[abc]\.go$/.test(f.path)).map((f) => [f.path.slice(root.length + 1), f.covered, f.total])).toEqual([['a/a.go', 2, 3], ['b/b.go', 2, 3]]);
+  expect(all.unloaded).toContain(join(root, 'c', 'c.go'));
+  expect(all.errors).toEqual([]);
+  const { profile } = await testTask(root, config, [items[0]], false, false, 'coverage');
+  expect((await commandCoverage(root, [profile!], [items[0]], false)).errors[0]).toContain('{Profile}');
+  // Un chemin que Triskell n'a pas donné n'est ni lu ni effacé.
+  await commandCoverage(root, [join(root, 'go.mod')], [items[0]], false);
+  expect(spawnSync('ls', [join(root, 'go.mod')]).status).toBe(0);
+
+  const nested = new Coverage(root);
+  await nested.goProfiles(['mode: set\nm/b/b.go:3.20,4.11 1 1\n'], [{ path: 'm', dir: join(root, 'a') }, { path: 'm/b', dir: join(root, 'b') }]);
+  expect((await nested.report([])).files.map((f) => f.path)).toEqual([join(root, 'b', 'b.go')]);
 });

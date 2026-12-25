@@ -17,7 +17,7 @@ interface Term {
   fit: FitAddon;
   host: HTMLElement;
   /** Le terminal d'une tâche reste ouvert quand elle se termine. */
-  task?: { task: Task; state: 'running' | 'passed' | 'failed' | 'stopped'; since: number; ended: Promise<void>; end: () => void; code: number; output: string; interrupted?: boolean };
+  task?: { task: Task; state: 'running' | 'passed' | 'failed' | 'stopped'; since: number; ended: Promise<void>; end: () => void; code: number; output: string; interrupted?: boolean; watch?: { text: RegExp; found: () => void } };
 }
 const MAX_OUTPUT = 20 << 20;
 const TASK_ICONS = { running: 'sync', passed: 'pass', failed: 'error', stopped: 'circle-slash' };
@@ -68,7 +68,13 @@ export class Panel {
       const term = this.terms.find((t) => t.id === id);
       term?.xterm.write(data);
       // Les résultats sont à la fin.
-      if (term?.task?.task.source === 'test') term.task.output = (term.task.output + data).slice(-MAX_OUTPUT);
+      if (term?.task?.task.source !== 'test') return;
+      const run = term.task;
+      run.output = (run.output + data).slice(-MAX_OUTPUT);
+      if (run.watch?.text.test(run.output.slice(-data.length - 200))) {
+        run.watch.found();
+        run.watch = undefined;
+      }
     });
     on('term-exit', ({ id, code, signal }) => this.exited(id, code, signal));
     new ResizeObserver(() => this.fit()).observe(this.terminals);
@@ -181,13 +187,14 @@ export class Panel {
     await this.newTerminal(task);
   }
 
-  /** Lance la commande de test dans le terminal des tests, toujours le même, et rend ce qu'elle a affiché. */
-  async runTests(task: Task): Promise<{ output: string; code: number; stopped: boolean }> {
+  /** Lance la commande de test dans le terminal des tests, toujours le même, et rend ce qu'elle a affiché. `watch` guette un texte. */
+  async runTests(task: Task, watch?: { text: RegExp; found: () => void }): Promise<{ output: string; code: number; stopped: boolean }> {
     await this.stopTests();
     const previous = this.terms.find((t) => t.task?.task.source === 'test');
     if (previous) this.removeTerm(previous.id);
     const focused = document.activeElement as HTMLElement | null;
     const { task: run, xterm } = await this.newTerminal(task);
+    run!.watch = watch;
     // On voit où la commande tourne, et laquelle ; cette ligne ne compte pas dans sa sortie.
     xterm.write(`\x1b[2m${workspace.remote ? `Sur ${workspace.remote}` : 'Sur ce poste'} : ${task.command.replace(/\n/g, '\r\n')}\x1b[0m\r\n`);
     // On continue d'écrire pendant les tests ; un clic suffit pour répondre à une question de la commande.

@@ -1,8 +1,8 @@
 /** Dossier ouvert : tout ce qui lit ses fichiers ou lance ses programmes. Tourne sur le poste, ou sur le serveur dans l'agent SSH. */
 import { existsSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import type { GitStash, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem } from '../shared/types';
-import { debugPlan, type DebugRequest, expand, perlIncludes, preflight } from './debug';
+import type { GitStash, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem, TestPurpose } from '../shared/types';
+import { debugPlan, type DebugRequest, expand, goAttach, perlIncludes, preflight } from './debug';
 import * as files from './files';
 import * as git from './git';
 import type { SearchOptions, SearchResult } from '../shared/search';
@@ -12,7 +12,7 @@ import { missingServers, resourcesDir, serverSpecs } from './servers';
 import { ensureSettingsFile, loadSettings, workspaceSettingsPath } from './settings';
 import { SymbolIndex } from './symbols';
 import { locate, projectTasks, goDownload } from './tasks';
-import { testTask, TestRunner } from './testing';
+import { commandCoverage, testTask, TestRunner } from './testing';
 import { installTool, resolveTool, toolStatus } from './tools';
 
 export type Emit = <K extends keyof MainEvents>(event: K, payload: MainEvents[K]) => void;
@@ -105,6 +105,11 @@ export function createWorkspace(host: WorkspaceHost) {
       await preflight(plan);
       return { id: await processes.start(plan.spec), adapter: plan.adapter, launch: plan.launch };
     },
+    /** Delve lancé par la commande de test, dans le dossier `dir`. */
+    async debugAttach(port: number, dir: string) {
+      const launch = await goAttach(trustedRoot(), settings(), dir);
+      return { id: await processes.attach(port), adapter: 'go', launch };
+    },
     procSend: (id: number, msg: unknown) => processes.send(id, msg),
     procStop: (id: number) => processes.stop(id),
     toolStatus: () => toolStatus(settings(), root),
@@ -152,7 +157,8 @@ export function createWorkspace(host: WorkspaceHost) {
     testDiscover: () => (trustedRoot(), runner!.discover()),
     testRun: (items: TestItem[], coverage?: 'some' | 'all') => (trustedRoot(), runner!.run(items, coverage)),
     testStop: () => runner?.stop(),
-    testTask: (items: TestItem[], all: boolean) => testTask(trustedRoot(), settings(), items, all, !!host.runDir),
+    testTask: (items: TestItem[], all: boolean, purpose?: TestPurpose) => testTask(trustedRoot(), settings(), items, all, !!host.runDir, purpose),
+    testCoverage: (profiles: string[], items: TestItem[], all: boolean) => commandCoverage(trustedRoot(), profiles, items, all),
 
     // ---- git ----
     gitStatus: () => git.status(trustedRoot()),

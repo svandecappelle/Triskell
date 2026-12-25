@@ -53,7 +53,7 @@ export class DapClient {
         locale: 'fr',
       })) ?? {};
     // La réponse à « launch » n'arrive qu'après configurationDone chez certains adaptateurs.
-    await this.request('launch', launch);
+    await this.request(launch.request === 'attach' ? 'attach' : 'launch', launch);
     if (this.state === 'starting') this.setState('running');
   }
 

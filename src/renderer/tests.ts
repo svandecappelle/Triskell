@@ -31,7 +31,8 @@ export class TestsView {
   private frame = 0;
   /** Change à chaque lancement ou arrêt : les commandes qui restaient à lancer sont abandonnées. */
   private turn = 0;
-  private again: () => void = () => {};
+  /** Relance ce que montre le terminal des tests. */
+  again: () => void = () => {};
 
   constructor() {
     this.element = h('section', { class: 'view' },
@@ -77,8 +78,8 @@ export class TestsView {
   }
   rerun = () => this.again();
 
-  /** La mesure de couverture a besoin du lanceur intégré. */
-  private usesCommand = (item: TestItem, coverage?: string) => !coverage && !!testCommand(workspace.settings, item.language, !!workspace.remote);
+  private command = (item: TestItem, coverage?: string) => testCommand(workspace.settings, item.language, !!workspace.remote, coverage ? 'coverage' : 'run');
+  private usesCommand = (item: TestItem, coverage?: string) => !!this.command(item, coverage);
 
   private async run(items: TestItem[], coverage?: 'some' | 'all', every = false): Promise<void> {
     if (!items.length) return;
@@ -93,21 +94,37 @@ export class TestsView {
     await attempt(() => this.onStopCommand());
     if (!others.length) void api.testStop();
     const report = others.length ? await attempt(() => api.testRun(others, coverage)) : undefined;
-    await attempt(() => this.runCommands(own, every, turn));
+    const measured = await attempt(() => this.runCommands(own, every, turn, coverage));
     // Sans rapport (arrêt, échec), la mesure précédente reste affichée.
-    if (report) this.showCoverage(report);
+    const reports = [report, measured].filter((r) => !!r);
+    if (reports.length && turn === this.turn) {
+      this.showCoverage({ files: reports.flatMap((r) => r.files), unloaded: reports.flatMap((r) => r.unloaded), errors: reports.flatMap((r) => r.errors) });
+    }
     this.busy--;
     this.render();
   }
 
-  private async runCommands(items: TestItem[], every: boolean, turn: number): Promise<void> {
+  private async runCommands(items: TestItem[], every: boolean, turn: number, coverage?: 'some' | 'all'): Promise<CoverageReport | undefined> {
+    const profiles: string[] = [];
+    let complete = false;
+    try {
+      complete = await this.runGroups(items, every, turn, coverage, profiles);
+    } finally {
+      // Même arrêtée : les fichiers temporaires sont effacés à la lecture.
+      const report = profiles.length ? await attempt(() => api.testCoverage(profiles, items, coverage === 'all')) : undefined;
+      if (complete && report) return report;
+    }
+  }
+
+  private async runGroups(items: TestItem[], every: boolean, turn: number, coverage: string | undefined, profiles: string[]): Promise<boolean> {
     const { results } = this;
-    const inOne = (i: TestItem) => every && !!testCommand(workspace.settings, i.language, !!workspace.remote)?.all;
+    const inOne = (i: TestItem) => every && !!this.command(i, coverage)?.all;
     for (const group of Map.groupBy(items, (i) => (inOne(i) ? i.language : `${i.language}\0${i.target}`)).values()) {
-      if (turn !== this.turn) return;
+      if (turn !== this.turn) return false;
       // Le paquet ou le fichier entier passe avant ses tests : c'est lui qui est lancé.
-      const { task, targets } = await api.testTask([...group].sort((a, b) => Number(!!a.name) - Number(!!b.name)), inOne(group[0]));
-      if (turn !== this.turn) return;
+      const { task, targets, profile } = await api.testTask([...group].sort((a, b) => Number(!!a.name) - Number(!!b.name)), inOne(group[0]), coverage ? 'coverage' : 'run');
+      if (profile) profiles.push(profile);
+      if (turn !== this.turn) return false;
       for (const { id } of group) results.set(id, { id, state: 'running' });
       this.render();
       const { output, code, stopped } = await this.onCommand(task);
@@ -118,8 +135,9 @@ export class TestsView {
       for (const e of found) if (!stopped || read.tests.some((t) => e.id.endsWith(`\0${t.name}`))) results.set(e.id, e);
       if (!stopped && !read.recognized) toast(`Aucun résultat de test reconnu dans la sortie de « ${task.command} »`, 'error');
       this.render();
-      if (stopped) return;
+      if (stopped) return false;
     }
+    return true;
   }
 
   /** Lance depuis l'éditeur : un échec montre sa sortie, puisque la vue Tests peut être fermée. */

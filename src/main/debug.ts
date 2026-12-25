@@ -69,6 +69,32 @@ export function debugPlan(root: string, settings: Settings, req: DebugRequest): 
   }
 }
 
+/**
+ * Demande faite à un Delve lancé par la commande de l'utilisateur, souvent dans un conteneur où le projet a un autre chemin :
+ * Delve retrouve la correspondance à partir des dossiers des modules.
+ */
+export async function goAttach(root: string, settings: Settings, dir: string): Promise<Record<string, unknown>> {
+  const go = resolveTool('go', settings, root);
+  const ask = async (...args: string[]) => {
+    const r = go ? await exec(go, args, { cwd: dir, env: { ...goEnv(go), GOPROXY: 'off' } }) : undefined;
+    return r?.code === 0 ? r.stdout.trim() : '';
+  };
+  const format = ['-m', '-f', '{{if .Dir}}{{.Path}}\t{{.Dir}}{{end}}'];
+  const [goroot, all] = await Promise.all([ask('env', 'GOROOT'), ask('list', ...format, 'all')]);
+  const own = await ask('list', ...format);
+  const parse = (text: string) => text.split('\n').filter(Boolean).map((l) => l.split('\t'));
+  const mine = parse(own);
+  // Delve compare des débuts de noms : une dépendance dont le nom en prolonge ou en débute un autre fausserait le résultat.
+  const names = [...new Set([...mine, ...parse(all)].map(([m]) => m))];
+  const clear = parse(all).filter(([m]) => !names.some((n) => n !== m && (n.startsWith(m) || m.startsWith(n))));
+  return {
+    request: 'attach',
+    mode: 'remote',
+    stopOnEntry: false,
+    guessSubstitutePath: { ImportPathOfMainPackage: '', ClientGOROOT: goroot, ClientModuleDirectories: Object.fromEntries([...clear, ...mine]) },
+  };
+}
+
 /** debugpy se bloque sans message si l'interpréteur a été compilé sans ctypes (pyenv sans libffi-dev). */
 export async function preflight(plan: DebugPlan): Promise<void> {
   if (plan.adapter !== 'python') return;

@@ -140,7 +140,24 @@ Les fichiers modifiés sont enregistrés avant chaque lancement.
 - Dossier ouvert en SSH : la commande tourne sur le serveur, avec l'environnement du serveur. `remote` (facultatif) règle ce cas : `true` (par défaut) pour la même commande, `false` pour le lanceur intégré, une autre commande, ou un objet avec `command` et `all`.
 - La commande tourne dans un terminal, qui indique la machine et où l'on peut répondre à ses questions. « Arrêter » lui envoie Ctrl+C.
 - Les résultats sont lus dans sa sortie (`go test`, pytest, prove) ; `-v` donne celui de chaque test. Sans résultat reconnu, aucun test n'est marqué réussi.
-- **Déboguer** et **Couverture** gardent le lanceur intégré.
+
+**Déboguer** et **Couverture** gardent le lanceur intégré, sauf en Go avec `debug` et `coverage` :
+
+```json
+"go": {
+  "command": "…",
+  "debug": "GOLANGCI_LINT_DISABLE=yes GO_TEST_PACKAGES='--headless --listen=:{Port} --api-version=2' make_local_go_tests.sh --debug --test-verbose --docker-opt=--publish=127.0.0.1:{Port}:{Port} --run='^{TestName}$' {Dir}",
+  "coverage": {
+    "command": "GOLANGCI_LINT_DISABLE=yes make_local_go_tests.sh --cover --test-verbose --run='^{TestName}$' {Dir} && cp .go-build-cache/coverage.out {Profile}",
+    "all": "GOLANGCI_LINT_DISABLE=yes make_local_go_tests.sh --cover --test-verbose && cp .go-build-cache/coverage.out {Profile}"
+  }
+}
+```
+
+- `debug` lance Delve en serveur (`dlv test --headless`) sur `{Port}`, un port libre choisi par Triskell. Dans un conteneur, publiez ce port sur `127.0.0.1` seulement : Delve ne demande pas de mot de passe. Triskell s'y joint dès que Delve écoute et retrouve les fichiers du projet, même si le conteneur leur donne un autre chemin.
+- Les points d'arrêt s'ajoutent et se retirent à tout moment, même pendant que le test tourne : clic dans la marge ou F9, Maj+clic pour une condition.
+- `coverage` écrit un profil de `go test -coverprofile` dans `{Profile}`. `make_local_go_tests.sh` n'en produit que si tous les tests réussissent. Pour un seul test ou paquet, seuls les fichiers atteints et ceux du paquet sont affichés.
+- Une commande `remote` à part a ses propres `debug` et `coverage`.
 
 ## Couverture des tests
 

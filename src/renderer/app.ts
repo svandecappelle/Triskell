@@ -176,10 +176,15 @@ tests.onOutput = (text) => (panel.setOutput(text), panel.show('output'));
 tests.onCommand = (task) => panel.runTests(task);
 tests.onStopCommand = () => panel.stopTests();
 panel.onRerunTests = tests.rerun;
+debug.onCommand = (task, watch) => panel.runTests(task, watch);
+debug.onStopCommand = () => panel.stopTests();
 tests.onBeforeRun = () => editors.saveAll();
 tests.onCoverage = (report) => coverage.set(report);
 tests.onOpenFile = (path, line) => void attempt(() => editors.open(path, { line }));
-tests.onDebug = (item) => void debug.debugTest(item);
+tests.onDebug = (item) => {
+  tests.again = () => tests.onDebug(item);
+  void debug.debugTest(item);
+};
 tests.onOpen = (item) => void attempt(async () => {
   if (item.language !== 'go') return openTest(item.target, item.name.split('::').pop()!.replace(/\[.*/, ''), 'def ');
   const files = (await api.listDir(item.target)).filter((e) => e.name.endsWith('_test.go'));

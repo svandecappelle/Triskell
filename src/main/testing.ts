@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
-import type { CoverageReport, Settings, Task, TestEvent, TestItem, TestState } from '../shared/types';
+import { basename, dirname, join, relative } from 'node:path';
+import type { CoverageReport, Settings, Task, TestEvent, TestItem, TestPurpose, TestState } from '../shared/types';
 import { fillCommand, testCommand } from '../shared/test-command';
 import { testLines } from '../shared/test-lines';
 import { Coverage } from './coverage';
@@ -222,35 +223,74 @@ function goBase(root: string, dir: string): string {
   for (let d = dir; d.startsWith(`${root}/`); d = dirname(d)) if (existsSync(join(d, 'go.mod'))) return d;
   return root;
 }
+const moduleName = async (dir: string) => /^module\s+"?([^\s"]+)/m.exec(await readFile(join(dir, 'go.mod'), 'utf8').catch(() => ''))?.[1];
 /** Chemin d'import d'un dossier, tel que `go test` l'affiche. */
 async function importPath(dir: string): Promise<string | undefined> {
   for (let d = dir; ; d = dirname(d)) {
-    const text = await readFile(join(d, 'go.mod'), 'utf8').catch(() => undefined);
-    const module = text && /^module\s+"?([^\s"]+)/m.exec(text)?.[1];
+    const module = await moduleName(d);
     if (module) return [module, relative(d, dir)].filter(Boolean).join('/');
     if (dirname(d) === d) return;
   }
 }
+const goModules = async (root: string) =>
+  (await Promise.all((await allFiles(root)).filter((f) => basename(f) === 'go.mod').map(async (f) => ({ dir: dirname(f), path: (await moduleName(dirname(f))) ?? '' })))).filter((m) => m.path);
 
-/**
- * Tâche qui lance la commande de l'utilisateur pour des tests d'une même cible, ou pour tous (`all`).
- * `targets` relie les noms affichés par la commande aux cibles.
- */
-export async function testTask(root: string, settings: Settings, items: TestItem[], all: boolean, remote = false): Promise<{ task: Task; targets: Record<string, string> }> {
+/** Profils demandés à une commande, avec l'heure de son lancement. */
+const profiles = new Map<string, number>();
+const freePort = () =>
+  new Promise<number>((resolve, reject) => {
+    const server = createServer().once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as AddressInfo;
+      server.close(() => resolve(port));
+    });
+  });
+
+export interface CommandTask {
+  task: Task;
+  /** Relie les noms affichés par la commande aux cibles. */
+  targets: Record<string, string>;
+  port?: number;
+  profile?: string;
+}
+
+/** Tâche qui lance la commande de l'utilisateur pour des tests d'une même cible, ou pour tous (`all`). */
+export async function testTask(root: string, settings: Settings, items: TestItem[], all: boolean, remote = false, purpose: TestPurpose = 'run'): Promise<CommandTask> {
   const { language, target, name, file = target } = items[0];
-  const config = testCommand(settings, language, remote);
+  const config = testCommand(settings, language, remote, purpose);
   const command = all ? config?.all : config?.command;
-  if (typeof command !== 'string' || !command.trim()) throw new Error(`Réglages : « testCommands.${language} » doit être une commande, ou un objet avec « command »`);
+  const key = `testCommands.${language}${purpose === 'run' ? '' : `.${purpose}`}`;
+  if (typeof command !== 'string' || !command.trim()) throw new Error(`Réglages : « ${key} » doit être une commande${purpose === 'debug' ? '' : ', ou un objet avec « command »'}`);
+  const needed = { run: '', debug: '{Port}', coverage: '{Profile}' }[purpose];
+  if (!command.includes(needed)) throw new Error(`Réglages : « ${key} » doit contenir ${needed}`);
   const cwd = language === 'go' && !all ? goBase(root, target) : root;
+  const port = purpose === 'debug' ? await freePort() : undefined;
+  const profile = purpose === 'coverage' ? join(await mkdtemp(join(tmpdir(), 'triskell-cover-')), 'profil') : undefined;
+  if (profile) profiles.set(profile, Date.now());
   // Un paquet Go entier : une expression qui accepte tous les noms, quelle que soit la façon dont la commande l'écrit.
-  const filled = fillCommand(name || language !== 'python' ? command : command.replaceAll('::{TestName}', ''), all ? {} : {
-    File: relative(cwd, file),
-    Dir: relative(cwd, dirname(file)) || '.',
-    TestName: name || (language === 'go' ? '.*' : ''),
+  const filled = fillCommand(name || language !== 'python' ? command : command.replaceAll('::{TestName}', ''), {
+    ...(all ? {} : { File: relative(cwd, file), Dir: relative(cwd, dirname(file)) || '.', TestName: name || (language === 'go' ? '.*' : '') }),
+    ...(port && { Port: String(port) }),
+    ...(profile && { Profile: profile }),
   });
   const targets: Record<string, string> = {};
   for (const t of new Set(items.map((i) => i.target))) targets[(language === 'go' && (await importPath(t))) || relative(cwd, t)] = t;
-  return { task: { name: all ? 'Tous les tests' : name || `Tests de ${relative(root, target) || '.'}`, source: 'test', command: filled, cwd }, targets };
+  const label = all ? 'Tous les tests' : name || `Tests de ${relative(root, target) || '.'}`;
+  return { task: { name: purpose === 'debug' ? `Débogage : ${label}` : label, source: 'test', command: filled, cwd }, targets, port, profile };
+}
+
+/** Lit puis efface les profils écrits par la commande. */
+export async function commandCoverage(root: string, paths: string[], items: TestItem[], all: boolean): Promise<CoverageReport> {
+  const asked = paths.filter((p) => profiles.has(p));
+  const cover = new Coverage(root, Math.min(Date.now(), ...asked.map((p) => profiles.get(p)!)));
+  const texts = await Promise.all(asked.map((p) => readFile(p, 'utf8').catch(() => '')));
+  for (const p of asked) {
+    profiles.delete(p);
+    await rm(dirname(p), { recursive: true, force: true });
+  }
+  if (texts.some((t) => !t)) cover.errors.add('Go : la commande n’a pas écrit le fichier {Profile}, la mesure manque. Certains outils ne l’écrivent que si tous les tests réussissent.');
+  await cover.goProfiles(texts, await goModules(root), all ? undefined : new Set(items.map((i) => i.target)));
+  return cover.report(items, all ? await allFiles(root) : undefined);
 }
 
 /** Dossier temporaire, seulement pour une mesure de couverture. */

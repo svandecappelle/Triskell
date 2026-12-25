@@ -1,32 +1,40 @@
 /** Commande de test choisie par l'utilisateur : remplissage de ses paramètres, et lecture de ce qu'elle affiche. */
 import { quote } from './text';
-import type { Language, Settings, TestCommand, TestEvent, TestItem, TestState } from './types';
+import type { Language, Settings, TestCommand, TestEvent, TestItem, TestPurpose, TestState } from './types';
 
 /** Commande à employer ici ; rien : le lanceur intégré. */
-export function testCommand(settings: Settings, language: Language, remote: boolean): TestCommand | undefined {
+export function testCommand(settings: Settings, language: Language, remote: boolean, purpose: TestPurpose = 'run'): { command: string; all?: string } | undefined {
   const config = settings.testCommands?.[language];
   const other = remote && typeof config === 'object' ? config?.remote : undefined;
   // « remote: true » : la même commande sur le serveur, comme sans « remote ».
   const chosen = other === undefined || other === null || other === true ? config : other;
-  return typeof chosen === 'string' ? (chosen ? { command: chosen } : undefined) : chosen || undefined;
+  const own: TestCommand | undefined = typeof chosen === 'string' ? (chosen ? { command: chosen } : undefined) : chosen || undefined;
+  if (purpose === 'run' || !own) return own;
+  // Delve et les profils de couverture sont propres à Go.
+  const special = language === 'go' ? own[purpose] : undefined;
+  return typeof special === 'string' ? (special ? { command: special } : undefined) : special || undefined;
 }
 
 export interface TestValues {
   File: string;
   Dir: string;
   TestName: string;
+  /** Port libre où Delve doit écouter. */
+  Port: string;
+  /** Fichier où écrire le profil de couverture. */
+  Profile: string;
 }
 
-/** Remplace {File}, {Dir} et {TestName}, protégés selon les guillemets qui les entourent. */
+/** Remplace les paramètres, comme {File}, protégés selon les guillemets qui les entourent. */
 export function fillCommand(command: string, values: Partial<TestValues>): string {
   let quoted = '';
   let out = '';
   for (let i = 0; i < command.length; i++) {
     const c = command[i];
-    const name = /^\{(File|Dir|TestName)\}/.exec(command.slice(i))?.[1] as keyof TestValues | undefined;
+    const name = /^\{(File|Dir|TestName|Port|Profile)\}/.exec(command.slice(i))?.[1] as keyof TestValues | undefined;
     if (name) {
       const value = values[name];
-      if (value === undefined) throw new Error(`{${name}} n’a pas de valeur quand tous les tests sont lancés ensemble`);
+      if (value === undefined) throw new Error(`Réglages : {${name}} n’a pas de sens dans cette commande de test : ${command}`);
       out += quoted === "'" ? value.replace(/'/g, `'\\''`) : quoted ? value.replace(/[\\$"`]/g, '\\$&') : value && quote(value);
       i += name.length + 1;
       continue;

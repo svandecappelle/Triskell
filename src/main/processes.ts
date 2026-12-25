@@ -15,7 +15,7 @@ type Emit = (event: 'proc-message' | 'proc-log' | 'proc-exit', payload: any) => 
 
 export class Processes {
   private next = 0;
-  private live = new Map<number, { child: ChildProcess; write: (b: Buffer) => void; socket?: Socket }>();
+  private live = new Map<number, { child?: ChildProcess; write: (b: Buffer) => void; socket?: Socket }>();
 
   constructor(private readonly emit: Emit) {}
 
@@ -45,6 +45,24 @@ export class Processes {
     socket.on('data', (d: Buffer) => decoder.push(d));
     socket.on('error', () => {});
     this.live.set(id, { child, socket, write: (b) => socket.write(b) });
+    return id;
+  }
+
+  /** Débogueur déjà lancé, par exemple dans un conteneur, qui écoute sur cette machine. */
+  async attach(port: number): Promise<number> {
+    const id = ++this.next;
+    const decoder = new MessageDecoder((msg) => this.emit('proc-message', { id, msg }));
+    const socket = await new Promise<Socket>((resolve, reject) => {
+      const s = connect(port, '127.0.0.1', () => resolve(s));
+      s.once('error', reject);
+    });
+    socket.on('error', () => {});
+    socket.on('data', (d: Buffer) => decoder.push(d));
+    socket.on('close', () => {
+      this.live.delete(id);
+      this.emit('proc-exit', { id, code: null });
+    });
+    this.live.set(id, { socket, write: (b) => socket.write(b) });
     return id;
   }
 
@@ -80,9 +98,11 @@ export class Processes {
   stop(id: number): void {
     const entry = this.live.get(id);
     if (!entry) return;
-    entry.child.kill('SIGTERM');
-    const timer = setTimeout(() => entry.child.kill('SIGKILL'), 3000);
-    entry.child.once('exit', () => clearTimeout(timer));
+    const { child, socket } = entry;
+    if (!child) return void socket?.destroy();
+    child.kill('SIGTERM');
+    const timer = setTimeout(() => child.kill('SIGKILL'), 3000);
+    child.once('exit', () => clearTimeout(timer));
   }
 
   stopAll(): void {

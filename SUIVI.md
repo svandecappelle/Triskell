@@ -9,6 +9,9 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [ ] **3. Relancer les tests à l’enregistrement** : seulement ceux du fichier ou du paquet modifié. *Mis de côté.*
 - [x] **4. Tâches du projet** : lancer `make`, un linter ou un script depuis la palette, avec les erreurs cliquables.
 - [x] **11. Dossier distant par SSH** : ouvrir un dossier d'un serveur, avec langages, terminal, Git, tests et débogueur sur place.
+- [ ] **12. Relancer seulement les tests en échec**.
+- [ ] **13. Redirection de ports en SSH** : ouvrir dans le navigateur local un service lancé sur le serveur.
+- [ ] **14. Nettoyer les anciennes copies de Triskell sur les serveurs** (`~/.cache/triskell`).
 
 ## Par langage
 
@@ -26,7 +29,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [ ] **10. Essais en conditions réelles**, jamais faits jusqu'ici :
   - [ ] installation du `.deb`
   - [ ] gopls
-  - [ ] Delve (tout le débogage Go en dépend)
+  - [x] Delve (tout le débogage Go en dépend)
   - [ ] SSH vers un vrai serveur : latence, rebond, mot de passe, code à usage unique
   - [ ] raccourcis sur un clavier AZERTY : Ctrl+`*`, Ctrl+1, Ctrl+2
 
@@ -47,4 +50,4 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - Tâches du projet, et emplacements cliquables dans les terminaux.
 - Dossier distant par SSH.
 - Dossiers et fichiers récents dans le menu Fichier.
-- Commande de test personnalisée par langage.
+- Commande de test personnalisée par langage ; en Go, aussi pour déboguer et mesurer la couverture, conteneur compris.

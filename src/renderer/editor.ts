@@ -35,9 +35,16 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
         themes: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { label: { type: 'string' }, extends: { type: 'string', examples: Object.keys(BUILTIN) }, colors: colors(COLOR_KEYS), syntax: colors(SYNTAX_KEYS) } } },
         tools: { type: 'object' }, lsp: { type: 'object' }, perlInclude: { type: 'array', items: { type: 'string' } }, launch: { type: 'array' }, tasks: { type: 'array' },
         testCommands: {
-          type: 'object', additionalProperties: false, description: 'Commande qui remplace le lanceur de tests. Paramètres : {File}, {Dir}, {TestName}',
+          type: 'object', additionalProperties: false, description: 'Commande qui remplace le lanceur de tests. Paramètres : {File}, {Dir}, {TestName}, et selon le cas {Port} ou {Profile}',
           properties: Object.fromEntries(['go', 'python', 'perl'].map((l) => {
             const properties = { command: { type: 'string' }, all: { type: 'string', description: 'Pour lancer tous les tests en une fois, sans paramètre' } };
+            if (l === 'go') {
+              const pair = { type: 'object', required: ['command'], additionalProperties: false, properties: { ...properties } };
+              Object.assign(properties, {
+                debug: { type: 'string', description: 'Lance Delve en serveur sur {Port} (dlv test --headless)' },
+                coverage: { anyOf: [{ type: 'string' }, pair], description: 'Écrit un profil de couverture Go dans {Profile}' },
+              });
+            }
             const own = { type: 'object', required: ['command'], additionalProperties: false, properties };
             const remote = { anyOf: [{ type: 'string' }, { type: 'boolean' }, own], description: 'Sur un serveur SSH : true, la même commande ; false, le lanceur intégré ; ou une autre commande' };
             return [l, { anyOf: [{ type: 'string' }, { ...own, properties: { ...properties, remote } }] }];

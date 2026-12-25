@@ -12,10 +12,9 @@ const MISS = 1;
 /** Réunit ce que rapportent les lancements successifs : une ligne atteinte une fois l'est pour de bon. */
 export class Coverage {
   readonly errors = new Set<string>();
-  private readonly started = Date.now();
   private readonly files = new Map<string, { lines: Map<number, number>; statements?: { covered: number; total: number } }>();
 
-  constructor(private readonly root: string) {}
+  constructor(private readonly root: string, private readonly started = Date.now()) {}
 
   private lines(path: string): Map<number, number> {
     if (!this.files.has(path)) this.files.set(path, { lines: new Map() });
@@ -55,13 +54,36 @@ export class Coverage {
   async go(dir: string, profile: string): Promise<void> {
     const blocks = Map.groupBy(parseGoProfile(await readFile(profile, 'utf8').catch(() => '')), (b) => b.file);
     for (const [file, list] of blocks) {
-      const path = join(dir, basename(file));
-      const text = await readFile(path, 'utf8').catch(() => undefined);
-      if (text === undefined) continue;
-      for (const [line, state] of goLines(text, list)) this.mark(path, line, state);
-      const count = (all: GoBlock[]) => all.reduce((n, b) => n + b.statements, 0);
-      // Comme `go test -cover` : le pourcentage porte sur les instructions, pas sur les lignes.
-      if (this.files.has(path)) this.files.get(path)!.statements = { covered: count(list.filter((b) => b.hit)), total: count(list) };
+      await this.goFile(join(dir, basename(file)), list);
+    }
+  }
+
+  private async goFile(path: string, list: GoBlock[]): Promise<void> {
+    const text = await readFile(path, 'utf8').catch(() => undefined);
+    if (text === undefined) return;
+    for (const [line, state] of goLines(text, list)) this.mark(path, line, state);
+    const count = (all: GoBlock[]) => all.reduce((n, b) => n + b.statements, 0);
+    // Comme `go test -cover` : le pourcentage porte sur les instructions, pas sur les lignes.
+    if (this.files.has(path)) this.files.get(path)!.statements = { covered: count(list.filter((b) => b.hit)), total: count(list) };
+  }
+
+  /**
+   * Profils d'une commande de l'utilisateur, qui peuvent couvrir tout le projet et répéter un bloc par paquet testé.
+   * `modules` : chemin d'import et dossier de chaque module. `dirs` : hors de ces dossiers, ne garder que les fichiers atteints.
+   */
+  async goProfiles(texts: string[], modules: { path: string; dir: string }[], dirs?: Set<string>): Promise<void> {
+    const merged = new Map<string, GoBlock>();
+    for (const b of texts.flatMap(parseGoProfile)) {
+      const key = `${b.file}:${b.from}:${b.to}`;
+      merged.set(key, { ...b, hit: b.hit || !!merged.get(key)?.hit });
+    }
+    const longest = [...modules].sort((a, b) => b.path.length - a.path.length);
+    for (const [file, list] of Map.groupBy(merged.values(), (b) => b.file)) {
+      const module = longest.find((m) => file.startsWith(`${m.path}/`));
+      if (!module) continue;
+      const path = join(module.dir, file.slice(module.path.length));
+      if (!isInside(this.root, path) || (dirs && !dirs.has(dirname(path)) && !list.some((b) => b.hit))) continue;
+      await this.goFile(path, list);
     }
   }
 
