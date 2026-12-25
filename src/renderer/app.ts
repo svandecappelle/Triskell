@@ -196,6 +196,8 @@ tools.onInstalling = () => (panel.setOutput(''), panel.show('output'));
 tools.onInstalled = () => void attempt(() => lsp.restart());
 on('install-log', (text) => panel.setOutput(text, true));
 on('fs-changed', (paths) => {
+  // Réglages modifiés hors de l'IDE, par exemple par « git pull ».
+  if (paths.includes(`${workspace.root}/.triskell/settings.json`)) void loadSettings();
   void explorer.changed(paths);
   void editors.externalChange(paths);
   void git.refresh();
@@ -459,4 +461,4 @@ void (async () => {
 })();
 
 // Accès de contrôle pour les tests de bout en bout.
-Object.assign(window, { __triskell: { editors, lsp, debug, languageOf, runCommand, monaco } });
+Object.assign(window, { __triskell: { workspace, editors, lsp, debug, languageOf, runCommand, monaco } });

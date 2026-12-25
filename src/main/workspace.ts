@@ -152,7 +152,7 @@ export function createWorkspace(host: WorkspaceHost) {
     testDiscover: () => (trustedRoot(), runner!.discover()),
     testRun: (items: TestItem[], coverage?: 'some' | 'all') => (trustedRoot(), runner!.run(items, coverage)),
     testStop: () => runner?.stop(),
-    testTask: (items: TestItem[], all: boolean) => testTask(trustedRoot(), settings(), items, all),
+    testTask: (items: TestItem[], all: boolean) => testTask(trustedRoot(), settings(), items, all, !!host.runDir),
 
     // ---- git ----
     gitStatus: () => git.status(trustedRoot()),

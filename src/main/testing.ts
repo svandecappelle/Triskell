@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import type { CoverageReport, Settings, Task, TestEvent, TestItem, TestState } from '../shared/types';
-import { fillCommand } from '../shared/test-command';
+import { fillCommand, testCommand } from '../shared/test-command';
 import { testLines } from '../shared/test-lines';
 import { Coverage } from './coverage';
 import { perlIncludes } from './debug';
@@ -236,10 +236,10 @@ async function importPath(dir: string): Promise<string | undefined> {
  * Tâche qui lance la commande de l'utilisateur pour des tests d'une même cible, ou pour tous (`all`).
  * `targets` relie les noms affichés par la commande aux cibles.
  */
-export async function testTask(root: string, settings: Settings, items: TestItem[], all: boolean): Promise<{ task: Task; targets: Record<string, string> }> {
+export async function testTask(root: string, settings: Settings, items: TestItem[], all: boolean, remote = false): Promise<{ task: Task; targets: Record<string, string> }> {
   const { language, target, name, file = target } = items[0];
-  const config = settings.testCommands[language];
-  const command = typeof config === 'string' ? config : all ? config?.all : config?.command;
+  const config = testCommand(settings, language, remote);
+  const command = all ? config?.all : config?.command;
   if (typeof command !== 'string' || !command.trim()) throw new Error(`Réglages : « testCommands.${language} » doit être une commande, ou un objet avec « command »`);
   const cwd = language === 'go' && !all ? goBase(root, target) : root;
   // Un paquet Go entier : une expression qui accepte tous les noms, quelle que soit la façon dont la commande l'écrit.

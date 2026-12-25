@@ -1,6 +1,15 @@
 /** Commande de test choisie par l'utilisateur : remplissage de ses paramètres, et lecture de ce qu'elle affiche. */
 import { quote } from './text';
-import type { Language, TestEvent, TestItem, TestState } from './types';
+import type { Language, Settings, TestCommand, TestEvent, TestItem, TestState } from './types';
+
+/** Commande à employer ici ; rien : le lanceur intégré. */
+export function testCommand(settings: Settings, language: Language, remote: boolean): TestCommand | undefined {
+  const config = settings.testCommands?.[language];
+  const other = remote && typeof config === 'object' ? config?.remote : undefined;
+  // « remote: true » : la même commande sur le serveur, comme sans « remote ».
+  const chosen = other === undefined || other === null || other === true ? config : other;
+  return typeof chosen === 'string' ? (chosen ? { command: chosen } : undefined) : chosen || undefined;
+}
 
 export interface TestValues {
   File: string;

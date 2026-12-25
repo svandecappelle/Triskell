@@ -1578,10 +1578,54 @@ exec go test -v "$@"
 describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
   // Un serveur par test : le premier coupe toutes les connexions du sien.
   let servers: Server[] = [];
-  beforeAll(async () => void (servers = await Promise.all([startServer(), startServer(), startServer()])));
+  beforeAll(async () => void (servers = await Promise.all([startServer(), startServer(), startServer(), startServer()])));
   afterAll(() => servers.forEach((s) => s.stop()));
   const connected = (page: Page) => page.waitForSelector('.workbench:not([hidden]) .tree .row', { timeout: 45_000 });
   const terminal = (page: Page) => page.evaluate(() => [...document.querySelectorAll('.term:not([hidden]) .xterm-rows > div')].map((d) => d.textContent).join('\n'));
+
+  test('commande de test SSH : sur le serveur, ou remplacée par « remote »', async (ctx) => {
+    const root = project();
+    mkdirSync(join(root, '.triskell'));
+    const file = join(root, '.triskell', 'settings.json');
+    // XDG_CACHE_HOME n'a cette valeur que sur le serveur de test.
+    const command = "echo \"cache:$XDG_CACHE_HOME\"; go test -v -run '^{TestName}$' ./{Dir}";
+    const write = (go: object) => writeFileSync(file, JSON.stringify({ testCommands: { go } }));
+    write({ command, remote: true });
+    const { page, errors } = await launch(ctx, `ssh://essai${root}`, { env: servers[3].env, wait: false });
+    await connected(page);
+    await openFile(page, 'main_test.go');
+    const run = async () => {
+      await cursor(page, 5);
+      await page.keyboard.press('Control+F10');
+    };
+    await run();
+    const lens = page.locator('.codelens-decoration a').filter({ hasText: 'Réussi' });
+    await lens.waitFor({ timeout: 30_000 });
+    const shown = (await terminal(page)).replace(/\n/g, '');
+    expect(shown).toContain('Sur essai');
+    expect(shown).toContain(`cache:${servers[3].cache}`);
+
+    // La fenêtre relit les réglages modifiés par un autre programme.
+    const applied = (value: unknown) => until(() => page.evaluate((v) => JSON.stringify((window as any).__triskell.workspace.settings.testCommands.go.remote) === v, JSON.stringify(value)), 'réglages relus');
+    write({ command: 'exit 1', remote: `echo distante; ${command}` });
+    await applied(`echo distante; ${command}`);
+    await run();
+    await until(async () => /^distante$/m.test(await terminal(page)), 'commande « remote »');
+    await lens.waitFor();
+
+    // Lanceur intégré : aucun nouveau terminal.
+    write({ command: 'exit 1', remote: false });
+    await applied(false);
+    await page.click('[title="Fermer ce terminal"]');
+    // « exit 1 » donnerait un échec : seul le lanceur intégré peut dire que ce test est ignoré.
+    const line = readFileSync(join(root, 'main_test.go'), 'utf8').split('\n').findIndex((l) => l.includes('func TestSkip')) + 1;
+    await cursor(page, line);
+    await page.evaluate((l) => (window as any).__triskell.editors.editor.revealLineInCenter(l), line);
+    await page.keyboard.press('Control+F10');
+    await page.locator('.codelens-decoration a').filter({ hasText: 'Ignoré' }).waitFor({ timeout: 30_000 });
+    expect(await page.locator('.term').count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
 
   test('ouverture, langages, terminal, tests, Git et reconnexion', async (ctx) => {
     const [server] = servers;

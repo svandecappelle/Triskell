@@ -36,7 +36,12 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
         tools: { type: 'object' }, lsp: { type: 'object' }, perlInclude: { type: 'array', items: { type: 'string' } }, launch: { type: 'array' }, tasks: { type: 'array' },
         testCommands: {
           type: 'object', additionalProperties: false, description: 'Commande qui remplace le lanceur de tests. Paramètres : {File}, {Dir}, {TestName}',
-          properties: Object.fromEntries(['go', 'python', 'perl'].map((l) => [l, { anyOf: [{ type: 'string' }, { type: 'object', required: ['command'], additionalProperties: false, properties: { command: { type: 'string' }, all: { type: 'string', description: 'Pour lancer tous les tests en une fois, sans paramètre' } } }] }])),
+          properties: Object.fromEntries(['go', 'python', 'perl'].map((l) => {
+            const properties = { command: { type: 'string' }, all: { type: 'string', description: 'Pour lancer tous les tests en une fois, sans paramètre' } };
+            const own = { type: 'object', required: ['command'], additionalProperties: false, properties };
+            const remote = { anyOf: [{ type: 'string' }, { type: 'boolean' }, own], description: 'Sur un serveur SSH : true, la même commande ; false, le lanceur intégré ; ou une autre commande' };
+            return [l, { anyOf: [{ type: 'string' }, { ...own, properties: { ...properties, remote } }] }];
+          })),
         },
       },
     },

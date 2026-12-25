@@ -31,6 +31,11 @@ export interface Task extends TaskConfig {
   cwd: string;
   description?: string;
 }
+export interface TestCommand {
+  command: string;
+  /** Pour lancer tous les tests en une fois. */
+  all?: string;
+}
 export interface Settings {
   fontSize: number;
   tabSize: number;
@@ -45,8 +50,8 @@ export interface Settings {
   perlInclude: string[];
   launch: LaunchConfig[];
   tasks: TaskConfig[];
-  /** Commande qui remplace le lanceur de tests d'un langage ; `all` sert à lancer tous les tests en une fois. */
-  testCommands: Partial<Record<Language, string | { command: string; all?: string }>>;
+  /** Commande qui remplace le lanceur de tests d'un langage ; `remote` la remplace sur un serveur SSH : `true` la garde, `false` y emploie le lanceur intégré. */
+  testCommands: Partial<Record<Language, string | (TestCommand & { remote?: string | boolean | TestCommand })>>;
 }
 export interface ToolStatus {
   id: string;

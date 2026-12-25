@@ -1,5 +1,5 @@
 import type { CoverageReport, FileCoverage, TestEvent, TestItem, TestState, Task } from '../shared/types';
-import { commandResults, readTestOutput } from '../shared/test-command';
+import { commandResults, readTestOutput, testCommand } from '../shared/test-command';
 import { api, on, relative, workspace } from './context';
 import { attempt, h, icon, iconButton, toast } from './ui';
 
@@ -78,7 +78,7 @@ export class TestsView {
   rerun = () => this.again();
 
   /** La mesure de couverture a besoin du lanceur intégré. */
-  private usesCommand = (item: TestItem, coverage?: string) => !coverage && !!workspace.settings.testCommands?.[item.language];
+  private usesCommand = (item: TestItem, coverage?: string) => !coverage && !!testCommand(workspace.settings, item.language, !!workspace.remote);
 
   private async run(items: TestItem[], coverage?: 'some' | 'all', every = false): Promise<void> {
     if (!items.length) return;
@@ -102,10 +102,7 @@ export class TestsView {
 
   private async runCommands(items: TestItem[], every: boolean, turn: number): Promise<void> {
     const { results } = this;
-    const inOne = (i: TestItem) => {
-      const config = workspace.settings.testCommands[i.language];
-      return every && typeof config === 'object' && !!config.all;
-    };
+    const inOne = (i: TestItem) => every && !!testCommand(workspace.settings, i.language, !!workspace.remote)?.all;
     for (const group of Map.groupBy(items, (i) => (inOne(i) ? i.language : `${i.language}\0${i.target}`)).values()) {
       if (turn !== this.turn) return;
       // Le paquet ou le fichier entier passe avant ses tests : c'est lui qui est lancé.

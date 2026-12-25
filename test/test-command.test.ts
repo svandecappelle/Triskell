@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { testTask } from '../src/main/testing';
-import { commandResults, fillCommand, readTestOutput } from '../src/shared/test-command';
+import { commandResults, fillCommand, readTestOutput, testCommand } from '../src/shared/test-command';
 import type { TestItem } from '../src/shared/types';
 import { project, settings } from './fixture';
 
@@ -13,6 +13,21 @@ test('commande de test : paramètres protégés selon les guillemets', () => {
   expect(shell(`{File} '{File}' "{File}" pre{Dir}/x \\{Dir} "\\"{Dir}"`)).toBe(`<${values.File}><${values.File}><${values.File}><prea b/x><{Dir}><"a b>`);
   expect(shell(`--run=^{TestName}$ '--run=^{TestName}$' "--run=^{TestName}$" \${HOME:+{Dir}}`).startsWith('<--run=^.*$><--run=^.*$><--run=^.*$>')).toBe(true);
   expect(() => fillCommand('go test {Dir}', {})).toThrow('{Dir}');
+});
+
+test('commande de test : autre choix sur un serveur SSH', () => {
+  const on = (go: any, remote: boolean) => testCommand({ ...settings(), testCommands: { go } }, 'go', remote);
+  for (const remote of [false, true]) {
+    expect(on('a', remote)).toEqual({ command: 'a' });
+    expect(on({ command: 'a', all: 'b' }, remote)).toMatchObject({ command: 'a', all: 'b' });
+    expect(on(undefined, remote)).toBeUndefined();
+  }
+  expect(on({ command: 'a', all: 'b', remote: false }, false)).toMatchObject({ command: 'a', all: 'b' });
+  expect(on({ command: 'a', all: 'b', remote: false }, true)).toBeUndefined();
+  expect(on({ command: 'a', all: 'b', remote: true }, true)).toMatchObject({ command: 'a', all: 'b' });
+  // « all » de la commande locale ne doit pas servir sur le serveur.
+  expect(on({ command: 'a', all: 'b', remote: 'c' }, true)).toEqual({ command: 'c' });
+  expect(on({ command: 'a', remote: { command: 'c', all: 'd' } }, true)).toEqual({ command: 'c', all: 'd' });
 });
 
 const item = (name: string, target = '/p/a'): TestItem => ({ id: `go\0${target}\0${name}`, language: 'go', target, name });

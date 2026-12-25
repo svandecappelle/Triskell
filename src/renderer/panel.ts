@@ -2,7 +2,7 @@ import type { Problem } from './lsp';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import * as monaco from 'monaco-editor';
-import { api, on, relative } from './context';
+import { api, on, relative, workspace } from './context';
 import type { FileLink } from '../shared/file-links';
 import type { Task } from '../shared/types';
 import { linkFiles } from './terminal-links';
@@ -187,7 +187,9 @@ export class Panel {
     const previous = this.terms.find((t) => t.task?.task.source === 'test');
     if (previous) this.removeTerm(previous.id);
     const focused = document.activeElement as HTMLElement | null;
-    const { task: run } = await this.newTerminal(task);
+    const { task: run, xterm } = await this.newTerminal(task);
+    // On voit où la commande tourne, et laquelle ; cette ligne ne compte pas dans sa sortie.
+    xterm.write(`\x1b[2m${workspace.remote ? `Sur ${workspace.remote}` : 'Sur ce poste'} : ${task.command.replace(/\n/g, '\r\n')}\x1b[0m\r\n`);
     // On continue d'écrire pendant les tests ; un clic suffit pour répondre à une question de la commande.
     if (focused?.closest('.editor-area')) focused.focus();
     await run!.ended;

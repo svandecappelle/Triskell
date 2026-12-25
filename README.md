@@ -137,7 +137,8 @@ Les fichiers modifiés sont enregistrés avant chaque lancement.
 - `{File}` : fichier du test. `{Dir}` : son dossier, pour les outils qui refusent un fichier. Les deux partent du dossier du projet, ou du module Go s'il est dans un sous-dossier ; la commande y est lancée.
 - `{TestName}` : nom du test. Pour un paquet Go entier, il vaut `.*` ; pour un fichier Python entier, `::{TestName}` est retiré.
 - `all` (facultatif) : lance tous les tests en une fois, sans paramètre. Sinon, la commande est lancée paquet par paquet ou fichier par fichier.
-- La commande tourne dans un terminal, où l'on peut répondre à ses questions. « Arrêter » lui envoie Ctrl+C.
+- Dossier ouvert en SSH : la commande tourne sur le serveur, avec l'environnement du serveur. `remote` (facultatif) règle ce cas : `true` (par défaut) pour la même commande, `false` pour le lanceur intégré, une autre commande, ou un objet avec `command` et `all`.
+- La commande tourne dans un terminal, qui indique la machine et où l'on peut répondre à ses questions. « Arrêter » lui envoie Ctrl+C.
 - Les résultats sont lus dans sa sortie (`go test`, pytest, prove) ; `-v` donne celui de chaque test. Sans résultat reconnu, aucun test n'est marqué réussi.
 - **Déboguer** et **Couverture** gardent le lanceur intégré.
 
