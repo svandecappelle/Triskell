@@ -1,4 +1,5 @@
 /** Tests repérés dans un texte, pour placer les boutons : immédiat, même si le code ne compile pas encore. */
+import { pythonBlocks } from './python';
 import type { Language } from './types';
 
 export interface TestLine {
@@ -28,22 +29,14 @@ function goTests(lines: string[]): TestLine[] {
 
 function pythonTests(lines: string[]): TestLine[] {
   const out: TestLine[] = [];
-  /** Blocs ouverts autour de la ligne ; `name` manque pour ceux où pytest ne cherche rien. */
-  const blocks: { indent: number; name?: string }[] = [];
-  let quote = '';
-  lines.forEach((text, i) => {
-    const inside = quote;
-    // Un exemple de code dans une chaîne n'est pas un test.
-    for (const [mark] of text.replace(quote ? /^$/ : /^\s*#.*/, '').matchAll(/"""|'''/g)) quote = !quote ? mark : quote === mark ? '' : quote;
-    const m = !inside && /^(\s*)(class|(?:async\s+)?def)\s+(\w+)(.*)/.exec(text);
-    if (!m) return;
-    const [, space, kind, name, rest] = m;
-    while (blocks.length && blocks.at(-1)!.indent >= space.length) blocks.pop();
-    const parents = blocks.map((b) => b.name);
-    const path = [...parents, name].join('::');
-    const wanted = !parents.includes(undefined) && (kind === 'class' ? name.startsWith('Test') || /TestCase\b/.test(rest) : name.startsWith('test'));
-    if (wanted) out.push({ line: i + 1, name: path });
-    blocks.push({ indent: space.length, name: wanted && kind === 'class' ? name : undefined });
-  });
+  /** Classes où pytest cherche des tests. */
+  const kept = new Set(['']);
+  for (const { line, kind, name, rest, classes } of pythonBlocks(lines)) {
+    if (!classes || !kept.has(classes.join('::'))) continue;
+    const path = [...classes, name].join('::');
+    if (kind === 'class' ? !name.startsWith('Test') && !/TestCase\b/.test(rest) : !name.startsWith('test')) continue;
+    if (kind === 'class') kept.add(path);
+    out.push({ line: line + 1, name: path });
+  }
   return out;
 }

@@ -55,11 +55,16 @@ export interface PickItem {
   label: string;
   detail?: string;
   value: string;
+  icon?: string;
+  /** Second texte comparé à la saisie, à la place de `detail`. */
+  search?: string;
 }
 
-/** Sélecteur au clavier ; `free` autorise une saisie libre, `onActive` suit l'élément surligné. */
-export function pick(placeholder: string, items: PickItem[], options: { free?: boolean; value?: string; selected?: string; onActive?: (value: string) => void } = {}): Promise<string | null> {
-  return new Promise((resolve) => {
+/** Sélecteur au clavier, ouvert même si la liste arrive plus tard ; `free` autorise une saisie libre, `onActive` suit l'élément surligné. */
+export function pick(placeholder: string, source: PickItem[] | Promise<PickItem[]>, options: { free?: boolean; value?: string; selected?: string; onActive?: (value: string) => void } = {}): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    let items = Array.isArray(source) ? source : [];
+    let loading = !Array.isArray(source);
     const previous = document.activeElement as HTMLElement | null;
     let shown: PickItem[] = [];
     let active = 0;
@@ -86,8 +91,9 @@ export function pick(placeholder: string, items: PickItem[], options: { free?: b
       list.replaceChildren(
         ...shown.map((item) =>
           h('div', { class: 'pick-item', role: 'option', onmousedown: (e: MouseEvent) => (e.preventDefault(), finish(item.value)) },
-            h('span', {}, item.label), item.detail && h('small', {}, item.detail)),
+            item.icon && icon(item.icon), h('span', {}, item.label), item.detail && h('small', {}, item.detail)),
         ),
+        ...(loading ? [h('p', { class: 'hint' }, 'Recherche en cours…')] : !shown.length && !options.free ? [h('p', { class: 'hint' }, 'Aucun résultat')] : []),
       );
       highlight();
     };
@@ -97,7 +103,7 @@ export function pick(placeholder: string, items: PickItem[], options: { free?: b
       // finish() rend le focus à l'éditeur : sans cela, il recevrait aussi la touche Entrée.
       if (e.key === 'Escape' || e.key === 'Enter') e.preventDefault();
       if (e.key === 'Escape') finish(null);
-      else if (e.key === 'Enter') finish(shown[active]?.value ?? (options.free ? input.value : null));
+      else if (e.key === 'Enter') loading || finish(shown[active]?.value ?? (options.free ? input.value : null));
       else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         if (shown.length) active = (active + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length;
@@ -108,6 +114,16 @@ export function pick(placeholder: string, items: PickItem[], options: { free?: b
     render();
     input.focus();
     input.select();
+    if (!Array.isArray(source)) {
+      source.then((list) => {
+        items = list;
+        loading = false;
+        if (!done) render();
+      }, (e) => {
+        finish(null);
+        reject(e);
+      });
+    }
   });
 }
 
@@ -118,7 +134,7 @@ export function fuzzy(query: string, items: PickItem[]): PickItem[] {
   if (!q) return items;
   const scored: { item: PickItem; score: number }[] = [];
   for (const item of items) {
-    const score = Math.max(fuzzyScore(q, item.label) * 2, fuzzyScore(q, item.detail ?? ''));
+    const score = Math.max(fuzzyScore(q, item.label) * 2, fuzzyScore(q, item.search ?? item.detail ?? ''));
     if (score > 0) scored.push({ item, score });
   }
   return scored.sort((a, b) => b.score - a.score).map((s) => s.item);

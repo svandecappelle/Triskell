@@ -12,6 +12,7 @@ import { Processes } from './processes';
 import { resourcesDir, serverSpecs } from './servers';
 import { Sessions } from './session';
 import { ensureSettingsFile, loadSettings, saveUserSetting, userSettingsPath, workspaceSettingsPath } from './settings';
+import { SymbolIndex } from './symbols';
 import { TestRunner } from './testing';
 import { installTool, resolveTool, toolStatus } from './tools';
 
@@ -37,6 +38,7 @@ export function createApi(window: BrowserWindow, userData: string) {
   let trusted = false;
   let unwatch = () => {};
   let runner: TestRunner | undefined;
+  let symbols: SymbolIndex | undefined;
   let nextTerm = 0;
   const terms = new Map<number, pty.IPty>();
   const processes = new Processes(emit);
@@ -97,6 +99,7 @@ export function createApi(window: BrowserWindow, userData: string) {
       state.recent = [real, ...state.recent.filter((p) => p !== real)].slice(0, 10);
       saveState();
       unwatch = files.watchTree(real, (paths) => emit('fs-changed', paths));
+      symbols = new SymbolIndex(real);
       runner = new TestRunner(real, settings, resourcesDir(), (e) => emit('test-event', e));
       window.setTitle(`${basename(real)} — Triskell`);
       return { root: real, name: basename(real), trusted };
@@ -139,6 +142,12 @@ export function createApi(window: BrowserWindow, userData: string) {
     async search(query: string, options: SearchOptions, unsaved: Record<string, string>): Promise<SearchResult> {
       const r = workspace();
       return files.search(r, query, options, unsaved, trusted && !options.ignored ? await git.ignored(r) : []);
+    },
+
+    /** Simple lecture des fichiers : permise même sans confiance, comme la recherche. */
+    async symbols(unsaved: Record<string, string>) {
+      const r = workspace();
+      return symbols!.list(unsaved, trusted ? await git.ignored(r) : []);
     },
 
     // ---- serveurs de langage et débogueurs ----

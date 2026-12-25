@@ -1012,6 +1012,46 @@ describe.concurrent('application', () => {
     expect(errors).toEqual([]);
   });
 
+  test('symboles du projet : saisie, texte non enregistré, aucun résultat, dossier non approuvé', async (ctx) => {
+    const root = project();
+    const { page, errors, shot } = await launch(ctx, root, { trusted: false });
+    const search = async (text: string) => {
+      await page.keyboard.press('Control+t');
+      // Saisie sans attendre la liste : rien ne doit aller dans l'éditeur.
+      await page.keyboard.type(text);
+    };
+    const at = () => page.evaluate(() => {
+      const { editors } = (window as any).__triskell;
+      const p = editors.editor.getPosition();
+      return `${editors.path.split('/').pop()} ${p.lineNumber}:${p.column}`;
+    });
+    await openFile(page, 'main.go');
+    await search('calc.add');
+    await page.waitForSelector('.pick-item.active:has-text("Calc.pm:5")');
+    await shot('symboles');
+    await page.keyboard.press('Enter');
+    await until(async () => (await at()) === 'Calc.pm 5:5', 'fonction Perl');
+    await search('Calc::add');
+    await page.waitForSelector('.pick-item.active:has-text("Calc.pm:5")');
+    await page.keyboard.press('Escape');
+    // Le nom exact passe devant, même en Go ; la liste suit le texte affiché.
+    await openFile(page, 'main.go');
+    await page.evaluate(() => (window as any).__triskell.editors.editor.getModel().setValue('package main\n\n\nfunc ServeurHttp() {}\n'));
+    await search('sh');
+    await page.waitForSelector('.pick-item:has-text("ServeurHttp")');
+    await page.keyboard.press('Escape');
+    await search('serveurhttp');
+    await page.waitForSelector('.pick-item.active:has-text("main.go:4")');
+    await page.keyboard.press('Enter');
+    await until(async () => (await at()) === 'main.go 4:6', 'fonction pas encore enregistrée');
+    await search('zzzz');
+    await page.waitForSelector('.pick :text("Aucun résultat")');
+    await page.keyboard.press('Enter');
+    expect(await page.locator('.overlay').count()).toBe(0);
+    expect(await value(page)).toBe('package main\n\n\nfunc ServeurHttp() {}\n');
+    expect(errors).toEqual([]);
+  });
+
   test.skipIf(!PYTEST_PATH)('boutons au-dessus des tests Python : classe, test paramétré, fichier entier', async (ctx) => {
     const root = project();
     writeFileSync(join(root, 'test_app.py'), 'import pytest\n\n\nclass TestCas:\n    def test_a(self):\n        assert True\n\n\n@pytest.mark.parametrize("n", [1, 2])\ndef test_param(n):\n    assert n == 1\n');

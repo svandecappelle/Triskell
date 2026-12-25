@@ -102,22 +102,28 @@ export function fileFilter(patterns: string): (path: string) => boolean {
   return (path) => (!wanted.length || wanted.some((p) => p.test(path))) && !list.some((p) => p.not && p.test(path));
 }
 
+/** Reconnaît les chemins à laisser de côté : fichiers, ou dossiers terminés par « / ». */
+export function skipper(skip: string[]): (path: string) => boolean {
+  const skipped = new Set(skip);
+  return (path) => {
+    if (!skipped.size) return false;
+    if (skipped.has(path)) return true;
+    for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) if (skipped.has(path.slice(0, i + 1))) return true;
+    return false;
+  };
+}
+
 /** `unsaved` : texte des fichiers modifiés dans l'éditeur ; `skip` : fichiers et dossiers (terminés par « / ») à laisser de côté. */
 export async function search(root: string, query: string, options: SearchOptions, unsaved: Record<string, string> = {}, skip: string[] = []): Promise<SearchResult> {
   const files: FileHits[] = [];
   if (!query) return { files, truncated: false };
   const re = matcher(query, options);
   const wanted = fileFilter(options.files);
-  const skipped = new Set(skip);
-  const isSkipped = (path: string) => {
-    if (skipped.has(path)) return true;
-    for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) if (skipped.has(path.slice(0, i + 1))) return true;
-    return false;
-  };
+  const isSkipped = skipper(skip);
   let count = 0;
   for await (const path of walk(root)) {
     const name = relative(root, path);
-    if (!wanted(name) || (skipped.size && isSkipped(name))) continue;
+    if (!wanted(name) || isSkipped(name)) continue;
     let text = Object.hasOwn(unsaved, path) ? unsaved[path] : undefined;
     if (text === undefined) {
       const info = await stat(path).catch(() => null);

@@ -164,6 +164,7 @@ button.group:hover { background: var(--hover); }
 .pick-list { max-height: 50vh; overflow: auto; margin-top: 4px; }
 .pick-item { display: flex; align-items: baseline; gap: 10px; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
 .pick-item small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-item .codicon { align-self: center; color: var(--accent); }
 .pick-item.active { background: var(--selection); }
 .context-menu { position: fixed; z-index: 110; display: flex; flex-direction: column; background: var(--side); border: 1px solid var(--line); border-radius: 6px; padding: 4px; box-shadow: 0 8px 24px #0005; }
 .context-menu button { background: none; border: 0; text-align: left; } .context-menu button:hover { background: var(--hover); }

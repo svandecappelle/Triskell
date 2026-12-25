@@ -53,6 +53,7 @@ function menu(window: BrowserWindow): Menu {
       label: 'Navigation',
       submenu: [
         item('Aller au fichier…', 'go.file', 'Ctrl+P'),
+        item('Aller au symbole du projet…', 'go.projectSymbol', 'Ctrl+T'),
         item('Toutes les commandes…', 'go.command', 'Ctrl+Shift+P'),
         item('Rechercher dans le projet', 'view.search', 'Ctrl+Shift+F'),
         item('Remplacer dans le projet', 'view.replace', 'Ctrl+Shift+H'),

@@ -237,6 +237,7 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'file.close': { label: 'Fermer l’onglet', keys: 'ctrl+w', run: () => editors.requestClose() },
   'go.file': { label: 'Aller au fichier…', keys: 'ctrl+p', run: goToFile },
   'go.command': { label: 'Toutes les commandes…', keys: 'ctrl+shift+p', run: palette },
+  'go.projectSymbol': { label: 'Aller au symbole du projet…', keys: 'ctrl+t', run: goToSymbol },
   'go.symbol': { label: 'Aller au symbole du fichier…', keys: 'ctrl+shift+o', run: () => editors.action('editor.action.quickOutline') },
   'view.search': { label: 'Rechercher dans le projet', keys: 'ctrl+shift+f', run: () => openSearch(false) },
   'view.replace': { label: 'Remplacer dans le projet', keys: 'ctrl+shift+h', run: () => openSearch(true) },
@@ -325,9 +326,32 @@ async function createTheme(): Promise<void> {
 }
 
 async function goToFile(): Promise<void> {
-  const files = await api.allFiles();
-  const path = await pick('Nom du fichier', files.map((f) => ({ label: basename(f), detail: relative(f), value: f })));
+  const files = api.allFiles().then((all) => all.map((f) => ({ label: basename(f), detail: relative(f), value: f })));
+  const path = await pick('Nom du fichier', files);
   if (path) await editors.open(path);
+}
+
+async function goToSymbol(): Promise<void> {
+  const active = editors.path;
+  let found: { path: string; line: number; column: number }[] = [];
+  const items = api.symbols(editors.unsaved()).then((files) => {
+    // Sans saisie, la liste commence par le fichier affiché.
+    files.sort((a, b) => Number(b.path === active) - Number(a.path === active));
+    const all = files.flatMap(({ path, symbols }) => symbols.map((s) => ({ ...s, path })));
+    found = all;
+    return all.map((s, i) => ({
+      label: s.name,
+      detail: `${s.container ? `${s.container} · ` : ''}${relative(s.path)}:${s.line}`,
+      // « Calc.add » comme « Calc::add » trouvent une fonction Perl.
+      search: s.container ? `${s.container}.${s.name}${languageOf(s.path) === 'perl' ? ` ${s.container}::${s.name}` : ''}` : s.name,
+      icon: `symbol-${s.kind === 'struct' ? 'structure' : s.kind}`,
+      value: String(i),
+    }));
+  });
+  const choice = await pick('Nom d’une fonction, d’un type, d’une constante…', items);
+  if (choice === null) return;
+  const { path, line, column } = found[Number(choice)];
+  await editors.open(path, { line, column });
 }
 
 async function palette(): Promise<void> {

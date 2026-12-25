@@ -13,7 +13,7 @@ export function fuzzyScore(query: string, text: string): number {
   for (const c of query) {
     const i = t.indexOf(c, from);
     if (i < 0) return 0;
-    score += i === from ? 5 : /[/_.\-\s]/.test(t[i - 1] ?? '/') ? 4 : 1;
+    score += i === from ? 5 : /[/_.:\-\s]/.test(t[i - 1] ?? '/') || text[i] !== t[i] ? 4 : 1;
     from = i + 1;
   }
   return score;
