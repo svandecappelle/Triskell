@@ -134,6 +134,7 @@ editors.formatter = async (model) => {
   await editors.showing(model)?.getAction('editor.action.formatDocument')?.run();
 };
 lsp.onMarkers = () => panel.refreshProblems();
+panel.closedProblems = () => lsp.closedProblems();
 lsp.onState = (states) => {
   const icons = { ready: 'pass', starting: 'sync', stopped: 'error' };
   status.servers.replaceChildren(...states.map((s) => h('span', { class: 'server' }, icon(icons[s.state]), s.id)));

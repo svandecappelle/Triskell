@@ -1,3 +1,4 @@
+import type { Problem } from './lsp';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import * as monaco from 'monaco-editor';
@@ -26,6 +27,8 @@ export class Panel {
   onOpenLink: (paths: string[], link: FileLink) => void = () => {};
   onBeforeTask: () => Promise<void> = async () => {};
   onEvaluate: (expression: string) => void = () => {};
+  /** Problèmes des fichiers fermés. */
+  closedProblems: () => Problem[] = () => [];
   onProblems: (errors: number, warnings: number) => void = () => {};
   private active: PanelTab = 'problems';
   private readonly tabs = h('div', { class: 'panel-tabs', role: 'tablist' });
@@ -236,9 +239,18 @@ export class Panel {
   }
 
   // ---- problèmes ----
+  private refreshing?: number;
+  /** Un serveur peut signaler des centaines de fichiers d'affilée : un seul affichage pour tous. */
   refreshProblems(): void {
+    this.refreshing ??= window.setTimeout(() => {
+      this.refreshing = undefined;
+      this.showProblems();
+    }, 50);
+  }
+
+  private showProblems(): void {
     const S = monaco.MarkerSeverity;
-    const markers = monaco.editor.getModelMarkers({}).filter((m) => m.resource.scheme === 'file' && m.severity !== S.Hint).sort((a, b) => b.severity - a.severity || a.resource.path.localeCompare(b.resource.path) || a.startLineNumber - b.startLineNumber);
+    const markers = [...monaco.editor.getModelMarkers({}), ...this.closedProblems()].filter((m) => m.resource.scheme === 'file' && m.severity !== S.Hint).sort((a, b) => b.severity - a.severity || a.resource.path.localeCompare(b.resource.path) || a.startLineNumber - b.startLineNumber);
     const errors = markers.filter((m) => m.severity === S.Error).length;
     const warnings = markers.filter((m) => m.severity === S.Warning).length;
     this.counts = markers.length ? ` (${markers.length})` : '';
@@ -248,7 +260,7 @@ export class Panel {
       const kind = m.severity === S.Error ? 'error' : m.severity === S.Warning ? 'warning' : 'info';
       return h('div', { class: 'row', tabIndex: 0, title: m.message, onclick: open, onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && open() },
         icon(kind, `m-${kind}`), h('span', {}, m.message.split('\n')[0]), h('small', {}, `${relative(m.resource.fsPath)}:${m.startLineNumber} · ${m.source ?? ''}`));
-    }) : [h('p', { class: 'hint' }, 'Aucun problème dans les fichiers ouverts.')]));
+    }) : [h('p', { class: 'hint' }, 'Aucun problème trouvé.')]));
     this.renderTabs();
   }
 }

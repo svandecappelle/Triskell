@@ -94,6 +94,8 @@ export class LanguageClients {
   private clients: Client[] = [];
   private crashes = new Map<string, number>();
   private epoch = 0;
+  /** Langages sans serveur : la raison, affichée au premier fichier ouvert. */
+  private missing: Partial<Record<string, string>> = {};
 
   constructor(private readonly editors: EditorArea) {
     on('proc-message', ({ id, msg }) => void this.clients.find((c) => c.procId === id)?.rpc.receive(msg));
@@ -120,11 +122,33 @@ export class LanguageClients {
     }
     this.clients = [];
     this.crashes.clear();
+    this.missing = {};
+    this.onMarkers();
     for (const m of monaco.editor.getModels()) for (const id of ['gopls', 'triskell-go', 'basedpyright', 'ruff', 'perlnavigator']) monaco.editor.setModelMarkers(m, id, []);
     this.publishState();
     if (!workspace.trusted) return;
-    const servers = await api.lspServers();
+    const epoch = this.epoch;
+    const [servers, missing] = await Promise.all([api.lspServers(), api.lspMissing()]);
+    if (epoch !== this.epoch) return;
+    this.missing = missing;
+    for (const m of monaco.editor.getModels()) this.explainMissing(m);
     await Promise.all(servers.map((s) => this.start(s)));
+  }
+
+  private explainMissing(model: monaco.editor.ITextModel): void {
+    const reason = model.uri.scheme === 'file' && this.missing[model.getLanguageId()];
+    if (!reason) return;
+    delete this.missing[model.getLanguageId()];
+    toast(reason, 'error');
+  }
+
+  /** Problèmes des fichiers qui ne sont pas ouverts ; ceux des fichiers ouverts sont des marqueurs de Monaco. */
+  closedProblems(): Problem[] {
+    return this.clients.filter((c) => !c.stopped).flatMap((c) => [...c.diagnostics].flatMap(([uri, list]) => {
+      if (!list.length) return [];
+      const resource = monaco.Uri.parse(uri);
+      return monaco.editor.getModel(resource) ? [] : list.map((d) => ({ ...marker(c, d), resource }));
+    }));
   }
 
   /** Connexion au serveur perdue : rien à relancer avant de l'avoir rétablie. */
@@ -194,6 +218,7 @@ export class LanguageClients {
       client.diagnostics.set(uri.toString(), p.diagnostics);
       const model = monaco.editor.getModel(uri);
       if (model) this.setMarkers(client, model);
+      else this.onMarkers();
     });
     rpc.on('workspace/configuration', (p: lsp.ConfigurationParams) =>
       p.items.map(({ section }) => (section ? (server.settings[section] ?? section.split('.').reduce<any>((v, k) => v?.[k], server.settings) ?? null) : server.settings)));
@@ -207,18 +232,7 @@ export class LanguageClients {
 
   private setMarkers(client: Client, model: monaco.editor.ITextModel): void {
     const list = client.diagnostics.get(uriOf(model)) ?? [];
-    monaco.editor.setModelMarkers(model, client.server.id, list.map((d) => ({
-      ...fromRange(d.range),
-      startLineNumber: d.range.start.line + 1,
-      startColumn: d.range.start.character + 1,
-      endLineNumber: d.range.end.line + 1,
-      endColumn: d.range.end.character + 1,
-      message: typeof d.message === 'string' ? d.message : (d.message as lsp.MarkupContent).value,
-      severity: SEVERITIES[d.severity ?? 1],
-      source: d.source ?? client.server.id,
-      code: d.code === undefined ? undefined : String(d.code),
-      tags: d.tags as any,
-    })));
+    monaco.editor.setModelMarkers(model, client.server.id, list.map((d) => marker(client, d)));
     this.onMarkers();
   }
 
@@ -227,7 +241,12 @@ export class LanguageClients {
 
   private modelOpened(model: monaco.editor.ITextModel): void {
     if (model.uri.scheme !== 'file') return;
-    for (const c of this.clients) this.openIn(c, model);
+    this.explainMissing(model);
+    for (const c of this.clients) {
+      this.openIn(c, model);
+      // Déjà signalés pendant que le fichier était fermé : le serveur ne les renvoie pas toujours.
+      if (c.diagnostics.get(uriOf(model))?.length) this.setMarkers(c, model);
+    }
     if (this.tracked.has(model)) return;
     this.tracked.add(model);
     model.onDidChangeContent((e) => this.changed(model, e));
@@ -245,6 +264,8 @@ export class LanguageClients {
     const uri = uriOf(model);
     for (const c of this.clients) {
       if (!c.versions.delete(uri)) continue;
+      // Les marques survivraient au fichier ; ses problèmes sont désormais ceux d'un fichier fermé.
+      monaco.editor.setModelMarkers(model, c.server.id, []);
       c.rpc.notify('textDocument/didClose', { textDocument: { uri } });
     }
   }
@@ -473,6 +494,19 @@ export class LanguageClients {
     if (command) await client.rpc.request('workspace/executeCommand', { command: command.command, arguments: command.arguments });
   }
 }
+
+export type Problem = monaco.editor.IMarkerData & { resource: monaco.Uri };
+const marker = (client: Client, d: lsp.Diagnostic): monaco.editor.IMarkerData => ({
+  startLineNumber: d.range.start.line + 1,
+  startColumn: d.range.start.character + 1,
+  endLineNumber: d.range.end.line + 1,
+  endColumn: d.range.end.character + 1,
+  message: typeof d.message === 'string' ? d.message : (d.message as lsp.MarkupContent).value,
+  severity: SEVERITIES[d.severity ?? 1],
+  source: d.source ?? client.server.id,
+  code: d.code === undefined ? undefined : String(d.code),
+  tags: d.tags as any,
+});
 
 function symbol(s: lsp.DocumentSymbol | lsp.SymbolInformation): monaco.languages.DocumentSymbol {
   const range = fromRange('location' in s ? s.location.range : s.range);

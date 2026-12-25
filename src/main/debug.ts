@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import type { LaunchConfig, Settings } from '../shared/types';
 import type { ProcSpec } from './processes';
 import { exec } from './exec';
-import { nodeProcess } from './servers';
+import { goEnv, nodeProcess } from './servers';
 import { resolveTool } from './tools';
 
 export interface DebugPlan {
@@ -33,10 +33,11 @@ export function debugPlan(root: string, settings: Settings, req: DebugRequest): 
     case 'go': {
       const dlv = resolveTool('dlv', settings, root);
       if (!dlv) throw new Error('Delve n’est pas installé : ouvrez « Outils de langage » pour l’ajouter');
+      const go = resolveTool('go', settings, root);
       const pkg = program.endsWith('.go') ? dirname(program) : program;
       return {
         adapter: 'go',
-        spec: { command: dlv, args: ['dap', '--listen=127.0.0.1:0'], cwd: pkg, tcp: /listening at: ([\d.]+):(\d+)/ },
+        spec: { command: dlv, args: ['dap', '--listen=127.0.0.1:0'], cwd: pkg, env: go ? goEnv(go) : undefined, tcp: /listening at: ([\d.]+):(\d+)/ },
         launch: { ...common, name: req.name, mode: isTest ? 'test' : 'debug', program: pkg, args: isTest ? ['-test.v', ...(req.test ? ['-test.run', req.test] : [])] : common.args },
       };
     }

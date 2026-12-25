@@ -2,9 +2,10 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, connect } from 'node:net';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { DEBUG_PYTHON, PYTEST_PATH, tempDir, until } from './fixture';
-import { toolsDir } from '../src/main/tools';
+import { DEFAULTS } from '../src/main/settings';
+import { resolveTool, toolsDir } from '../src/main/tools';
 
 const SSHD = '/usr/sbin/sshd';
 export const canServe = existsSync(SSHD) && existsSync('/usr/bin/ssh');
@@ -44,11 +45,17 @@ export async function startServer(): Promise<Server> {
   // Le fichier de démarrage affiche du texte : l'agent doit le supporter.
   writeFileSync(join(home, '.zshenv'), 'echo bienvenue\n');
   writeFileSync(join(home, '.bashrc'), 'echo bienvenue\n');
+  // Go n'est connu que du shell où .bash_profile envoie l'utilisateur, comme sur un serveur où l'on ne peut pas changer de shell.
+  const goDir = dirname(resolveTool('go', DEFAULTS, null) ?? '/absent/go');
+  if (existsSync('/bin/zsh')) {
+    writeFileSync(join(home, '.bash_profile'), 'exec /bin/zsh -l\n');
+    writeFileSync(join(home, '.zshrc'), `export PATH='${goDir}':$PATH\n`);
+  } else writeFileSync(join(home, '.bash_profile'), `export PATH='${goDir}':$PATH\n`);
   // Sans le Node.js du développeur : Triskell envoie le sien.
-  const path = (process.env.PATH ?? '').split(delimiter).filter((d) => d.startsWith('/') && !d.includes('/.nvm/') && !d.includes('node_modules') && !/\s/.test(d)).join(delimiter);
+  const path = (process.env.PATH ?? '').split(delimiter).filter((d) => d.startsWith('/') && !d.includes('/.nvm/') && !d.includes('node_modules') && !existsSync(join(d, 'go')) && !/\s/.test(d)).join(delimiter);
   const variables = {
     HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local/share'), XDG_CACHE_HOME: cache, SHELL: '/bin/bash', PATH: path,
-    TMPDIR: dir, TRISKELL_NO_SHELL_ENV: '1', TRISKELL_TOOLS: toolsDir(), PYTHONPATH: PYTEST_PATH, GOFLAGS: '-mod=mod', GOCACHE: process.env.GOCACHE ?? execFileSync('go', ['env', 'GOCACHE'], { encoding: 'utf8' }).trim(),
+    TMPDIR: dir, TRISKELL_TOOLS: toolsDir(), PYTHONPATH: PYTEST_PATH, GOFLAGS: '-mod=mod', GOCACHE: process.env.GOCACHE ?? execFileSync('go', ['env', 'GOCACHE'], { encoding: 'utf8' }).trim(),
   };
   writeFileSync(join(dir, 'sshd_config'), [
     `Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${dir}/hote`, `AuthorizedKeysFile ${dir}/autorisees`, `PidFile ${dir}/pid`,

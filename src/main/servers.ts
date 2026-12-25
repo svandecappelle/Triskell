@@ -1,5 +1,5 @@
-import { join } from 'node:path';
-import type { LspServer, Settings } from '../shared/types';
+import { delimiter, dirname, join } from 'node:path';
+import type { Language, LspServer, Settings } from '../shared/types';
 import type { ProcSpec } from './processes';
 import { merge } from './settings';
 import { resolveTool, which } from './tools';
@@ -13,15 +13,29 @@ export const nodeProcess = (script: string, args: string[] = []) => ({
   env: { ELECTRON_RUN_AS_NODE: '1' },
 });
 
+/** gopls et Delve lancent « go » : celui des réglages doit passer avant celui du PATH. */
+export const goEnv = (go: string) => ({ PATH: [dirname(go), process.env.PATH].filter(Boolean).join(delimiter) });
+
+/** Langages sans aucun serveur, avec la raison à afficher. */
+export function missingServers(root: string, settings: Settings): Partial<Record<Language, string>> {
+  const out: Partial<Record<Language, string>> = {};
+  for (const [id, name] of [['go', 'Go'], ['perl', 'Perl']] as const) {
+    if (resolveTool(id, settings, root)) continue;
+    const set = settings.tools[id];
+    out[id] = `${name} : ni erreurs ni complétion, ${set ? `« ${set} » (réglage tools.${id}) n’existe pas` : `la commande « ${id} » est introuvable dans le PATH. Installez ${name}, ou indiquez son chemin dans les réglages : "tools": { "${id}": "/chemin/vers/${id}" }`}`;
+  }
+  return out;
+}
+
 export function serverSpecs(root: string, settings: Settings): { server: LspServer; spec: ProcSpec }[] {
   const out: { server: LspServer; spec: ProcSpec }[] = [];
   const python = resolveTool('python', settings, root) ?? 'python3';
-  const gopls = resolveTool('gopls', settings, root);
+  const go = resolveTool('go', settings, root);
+  const gopls = go && resolveTool('gopls', settings, root);
   if (gopls) {
-    out.push({ server: { id: 'gopls', language: 'go', settings: { gopls: settings.lsp.gopls } }, spec: { command: gopls, args: ['serve'], cwd: root } });
-  } else {
-    const go = resolveTool('go', settings, root);
-    if (go) out.push({ server: { id: 'triskell-go', language: 'go', settings: {} }, spec: { ...nodeProcess(join(__dirname, 'go-lsp.js'), [go, join(resourcesDir(), 'go')]), cwd: root } });
+    out.push({ server: { id: 'gopls', language: 'go', settings: { gopls: settings.lsp.gopls } }, spec: { command: gopls, args: ['serve'], cwd: root, env: goEnv(go) } });
+  } else if (go) {
+    out.push({ server: { id: 'triskell-go', language: 'go', settings: {} }, spec: { ...nodeProcess(join(__dirname, 'go-lsp.js'), [go, join(resourcesDir(), 'go')]), cwd: root } });
   }
   out.push({
     server: {

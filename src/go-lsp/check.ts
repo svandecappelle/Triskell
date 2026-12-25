@@ -1,9 +1,11 @@
 /** Erreurs Go obtenues du seul outil `go` : syntaxe, références introuvables, types, imports. */
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import type { Diagnostic } from 'vscode-languageserver-protocol';
-import { exec } from '../main/exec';
+import { exec, type ExecResult } from '../main/exec';
+import { walk } from '../main/files';
 
 export interface GoError {
   file: string;
@@ -70,6 +72,57 @@ export function gofmt(go: string): string {
   return existsSync(own) ? own : 'gofmt';
 }
 
+/** Erreurs placées dans un fichier, et celles qui concernent tout le paquet ou le module. */
+function readErrors(results: ExecResult[], original: (text: string) => string, dir: string) {
+  const errors: GoError[] = [];
+  const general = new Set<string>();
+  for (const r of results) {
+    if (r.code !== 0 && !r.stdout.trim()) general.add(original(r.stderr).trim());
+    for (const p of parseStream(r.stdout)) {
+      for (const e of [p.Error, ...(p.DepsErrors ?? [])]) {
+        if (!e) continue;
+        const found = parseErrors(original(e.Pos ? `${e.Pos}: ${e.Err}` : e.Err), dir);
+        if (found.length) errors.push(...found);
+        else general.add(original(e.Err).trim());
+      }
+    }
+  }
+  return { errors, general };
+}
+
+/**
+ * Vérifie tous les paquets des modules du dossier ouvert, tests compris.
+ * Rend les diagnostics par fichier ; ce qui n'a pas de place précise va au go.mod.
+ */
+export async function checkProject(go: string, root: string, open: Map<string, string>, signal?: AbortSignal): Promise<Map<string, Diagnostic[]>> {
+  const modules: string[] = [];
+  for await (const f of walk(root)) if (basename(f) === 'go.mod') modules.push(dirname(f));
+  // Dossier ouvert à l'intérieur d'un module.
+  if (!modules.includes(root) && inModule(root)) modules.unshift(root);
+  const out = new Map<string, Map<string, Diagnostic>>();
+  const add = (file: string, d: Diagnostic) => {
+    if (!out.has(file)) out.set(file, new Map());
+    out.get(file)!.set(`${d.range.start.line}:${d.range.start.character}:${d.message}`, d);
+  };
+  await withOverlay(open, async (overlay, Replace) => {
+    for (const dir of modules) {
+      const original = (text: string) => Object.entries(Replace).reduce((t, [file, copy]) => t.replaceAll(copy, file).replaceAll(relative(dir, copy), relative(dir, file)), text);
+      const r = await exec(go, ['list', '-e', '-test', '-export', '-gcflags=-e', '-overlay', overlay, '-json=Error,DepsErrors', './...'], goOptions(dir, signal));
+      if (signal?.aborted) return;
+      const { errors, general } = readErrors([r], original, dir);
+      const texts = new Map<string, string>();
+      for (const e of errors) {
+        if (!e.file.startsWith(`${root}/`)) continue;
+        if (!texts.has(e.file)) texts.set(e.file, open.get(e.file) ?? (await readFile(e.file, 'utf8').catch(() => '')));
+        add(e.file, toDiagnostic(e, texts.get(e.file)!));
+      }
+      const mod = join(dir, 'go.mod');
+      for (const message of general) if (message && !/matched no packages/.test(message)) add(mod, { ...toDiagnostic({ file: mod, line: 1, column: 1, message }, 'module'), severity: 2 });
+    }
+  });
+  return new Map([...out].map(([f, d]) => [f, [...d.values()]]));
+}
+
 /**
  * Vérifie le paquet d'un dossier, tests compris, avec le texte non enregistré des fichiers ouverts.
  * Rend les diagnostics de chaque fichier ouvert de ce dossier.
@@ -88,19 +141,7 @@ export async function checkPackage(go: string, dir: string, open: Map<string, st
     // Le compilateur cite les copies temporaires, en chemin absolu ou relatif.
     const original = (text: string) => Object.entries(Replace).reduce(
       (t, [file, copy]) => t.replaceAll(copy, file).replaceAll(relative(dir, copy), relative(dir, file)), text);
-    const errors: GoError[] = [];
-    const general = new Set<string>();
-    for (const r of await list) {
-      if (r.code !== 0 && !r.stdout.trim()) general.add(original(r.stderr).trim());
-      for (const p of parseStream(r.stdout)) {
-        for (const e of [p.Error, ...(p.DepsErrors ?? [])]) {
-          if (!e) continue;
-          const found = parseErrors(original(e.Pos ? `${e.Pos}: ${e.Err}` : e.Err), dir);
-          if (found.length) errors.push(...found);
-          else general.add(original(e.Err).trim());
-        }
-      }
-    }
+    const { errors, general } = readErrors(await list, original, dir);
     for (const list of await syntax) {
       for (const e of list) if (!errors.some((x) => x.file === e.file && /^syntax error/.test(x.message))) errors.push({ ...e, message: `syntax error: ${e.message}` });
     }

@@ -8,7 +8,7 @@ import * as git from './git';
 import type { SearchOptions, SearchResult } from '../shared/search';
 import { quote } from '../shared/text';
 import { Processes } from './processes';
-import { resourcesDir, serverSpecs } from './servers';
+import { missingServers, resourcesDir, serverSpecs } from './servers';
 import { ensureSettingsFile, loadSettings, workspaceSettingsPath } from './settings';
 import { SymbolIndex } from './symbols';
 import { locate, projectTasks } from './tasks';
@@ -94,6 +94,7 @@ export function createWorkspace(host: WorkspaceHost) {
 
     // ---- serveurs de langage et débogueurs ----
     lspServers: (): LspServer[] => serverSpecs(trustedRoot(), settings()).map((s) => s.server),
+    lspMissing: () => missingServers(trustedRoot(), settings()),
     async lspStart(id: string): Promise<number> {
       const found = serverSpecs(trustedRoot(), settings()).find((s) => s.server.id === id);
       if (!found) throw new Error(`Serveur indisponible : ${id}`);

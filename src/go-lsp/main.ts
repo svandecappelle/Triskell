@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { encodeMessage, MessageDecoder } from '../shared/framing';
 import { RpcClient } from '../shared/rpc';
-import { checkPackage } from './check';
+import { checkPackage, checkProject } from './check';
 import { Analyzer, type Answer, byteOffset, format, type NavigateAction } from './analyze';
 
 const [, , go, helperSources] = process.argv;
@@ -41,6 +41,37 @@ async function run(dir: string): Promise<void> {
   }
 }
 
+/** Fichiers fermés pour lesquels des problèmes sont affichés. */
+let reported = new Set<string>();
+let projectTimer: NodeJS.Timeout | undefined;
+let projectRun = false;
+let projectAgain = false;
+/** Tout le projet, à l'ouverture puis après chaque changement sur le disque. Les fichiers ouverts ont leur propre vérification, au fil de la frappe. */
+function scheduleProject(delay: number): void {
+  clearTimeout(projectTimer);
+  projectTimer = setTimeout(() => void runProject(), delay);
+}
+async function runProject(): Promise<void> {
+  if (projectRun) return void (projectAgain = true);
+  projectRun = true;
+  try {
+    const found = await checkProject(go, root, texts(), stopping.signal);
+    if (stopping.signal.aborted) return;
+    for (const file of new Set([...reported, ...found.keys()])) {
+      if (!docs.has(file)) rpc.notify('textDocument/publishDiagnostics', { uri: pathToFileURL(file).toString(), diagnostics: found.get(file) ?? [] });
+    }
+    reported = new Set(found.keys());
+  } catch (e) {
+    if (!stopping.signal.aborted) rpc.notify('window/logMessage', { type: 1, message: String(e) });
+  } finally {
+    projectRun = false;
+    if (projectAgain) {
+      projectAgain = false;
+      scheduleProject(500);
+    }
+  }
+}
+
 rpc.on('initialize', ({ rootPath }) => {
   root = rootPath || root;
   return {
@@ -52,6 +83,7 @@ rpc.on('initialize', ({ rootPath }) => {
     serverInfo: { name: 'triskell-go' },
   };
 });
+rpc.on('initialized', () => scheduleProject(0));
 rpc.on('textDocument/didOpen', ({ textDocument: { uri, text } }) => {
   const file = fileURLToPath(uri);
   docs.set(file, { uri, text });
@@ -66,17 +98,22 @@ rpc.on('textDocument/didChange', ({ textDocument: { uri }, contentChanges }) => 
   schedule(dirname(file), 400);
 });
 rpc.on('textDocument/didClose', ({ textDocument: { uri } }) => {
-  docs.delete(fileURLToPath(uri));
-  rpc.notify('textDocument/publishDiagnostics', { uri, diagnostics: [] });
+  const file = fileURLToPath(uri);
+  docs.delete(file);
+  // Affichés jusqu'à la vérification du projet, qui les confirme ou les efface.
+  reported.add(file);
+  scheduleProject(300);
 });
 // Un paquet modifié peut casser ceux qui l'importent.
 const changed = () => {
   analyzer.invalidate();
   scheduleAll();
+  scheduleProject(1000);
 };
 rpc.on('textDocument/didSave', changed);
 rpc.on('workspace/didChangeWatchedFiles', changed);
 /** Répond à une requête sur un fichier ouvert ; un échec est aussi noté dans le journal. */
+const told = new Set<string>();
 function answer<T>(method: string, empty: T, handler: (file: string, text: string, params: any) => Promise<T>): void {
   rpc.on(method, async (params) => {
     const file = fileURLToPath(params.textDocument.uri);
@@ -85,7 +122,15 @@ function answer<T>(method: string, empty: T, handler: (file: string, text: strin
     try {
       return await handler(file, doc.text, params);
     } catch (e) {
-      if (!stopping.signal.aborted) rpc.notify('window/logMessage', { type: 1, message: String(e) });
+      if (!stopping.signal.aborted) {
+        const message = e instanceof Error ? e.message : String(e);
+        rpc.notify('window/logMessage', { type: 1, message });
+        // Sans message, une complétion en panne ressemble à une complétion vide.
+        if (method === 'textDocument/completion' && !told.has(message)) {
+          told.add(message);
+          rpc.notify('window/showMessage', { type: 1, message: `Complétion impossible : ${message.split('\n').slice(0, 4).join('\n')}` });
+        }
+      }
       throw e;
     }
   });

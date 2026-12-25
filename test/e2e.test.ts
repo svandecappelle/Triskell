@@ -120,6 +120,35 @@ describe.concurrent('application', () => {
     expect(errors).toEqual([]);
   });
 
+  test('problèmes de tout le projet Go, fichiers fermés compris ; Go introuvable expliqué', async (ctx) => {
+    const root = project();
+    mkdirSync(join(root, 'outil'));
+    writeFileSync(join(root, 'outil', 'outil.go'), 'package outil\n\nfunc F() { absente() }\n');
+    const { page, errors, shot } = await launch(ctx, root);
+    const row = page.locator('.panel .row:has-text("undefined: absente")');
+    await row.waitFor({ timeout: 20_000 });
+    await shot('problemes-projet');
+    // Le clic ouvre le fichier, dont l'erreur reste affichée une seule fois.
+    await row.click();
+    await page.waitForSelector('.tab.active:has-text("outil.go")');
+    await until(async () => (await markers(page, 'outil.go')).length === 1, 'marque dans le fichier ouvert');
+    await page.waitForTimeout(500);
+    expect(await row.count()).toBe(1);
+    await page.keyboard.press('Control+w');
+    await page.waitForTimeout(1500);
+    expect(await row.count()).toBe(1);
+    writeFileSync(join(root, 'outil', 'outil.go'), 'package outil\n');
+    await row.waitFor({ state: 'detached', timeout: 20_000 });
+
+    mkdirSync(join(root, '.triskell'));
+    writeFileSync(join(root, '.triskell', 'settings.json'), '{"tools": {"go": "/absent/go"}}');
+    await openFile(page, 'main.go');
+    await page.evaluate(() => (window as any).__triskell.runCommand('lsp.restart'));
+    await page.waitForSelector('.toast.error:has-text("/absent/go")');
+    expect(await page.locator('.server:has-text("go")').count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
   test('champs et méthodes proposés en tapant : Go, Python et Perl', async (ctx) => {
     const root = project();
     const { page, errors, shot } = await launch(ctx, root);
@@ -1379,6 +1408,26 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
       await page.keyboard.press('Control+s');
       await until(async () => (await page.locator('.tab.dirty').count()) === 0, 'enregistrement');
     }
+    // Complétion Go sur le serveur.
+    await openFile(page, 'main.go');
+    await cursor(page, 11, 30);
+    await page.evaluate(() => (window as any).__triskell.editors.editor.getModel().setValue('package main\n\nimport "fmt"\n\nfunc main() {\n\t\n}\n'));
+    await cursor(page, 6, 2);
+    await page.keyboard.type('fmt.Prin');
+    await page.waitForSelector('.suggest-widget.visible .monaco-list-row:has-text("Println")', { timeout: 20_000 });
+    await shot('ssh-completion');
+    await page.keyboard.press('Escape');
+    await page.evaluate((t) => (window as any).__triskell.editors.editor.getModel().setValue(t), FILES['main.go']);
+    await page.keyboard.press('Control+s');
+    await until(async () => (await page.locator('.tab.dirty').count()) === 0, 'enregistrement');
+    // Une erreur dans un fichier jamais ouvert, ajouté par un autre programme.
+    mkdirSync(join(root, 'outil'));
+    writeFileSync(join(root, 'outil', 'outil.go'), 'package outil\n\nfunc F() { absente() }\n');
+    await page.click('.status button[title="Problèmes"]');
+    await page.waitForSelector('.panel .row:has-text("undefined: absente")', { timeout: 20_000 });
+    await shot('ssh-problemes');
+    rmSync(join(root, 'outil'), { recursive: true });
+    await page.waitForSelector('.panel .row:has-text("undefined: absente")', { state: 'detached', timeout: 20_000 });
     writeFileSync(join(root, 'venu-d-ailleurs.txt'), '');
     await page.waitForSelector('.tree .row:has-text("venu-d-ailleurs.txt")');
 

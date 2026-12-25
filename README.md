@@ -69,6 +69,13 @@ La liste vient du texte des fichiers, y compris non enregistré : aucun serveur 
 - **Réglages** : ceux du poste s'appliquent, sauf `tools`, lu dans `~/.config/triskell/settings.json` du serveur. Les réglages du projet comptent comme d'habitude.
 - **Git** : les envois utilisent les clés du serveur, ou celles du poste avec `ForwardAgent yes`.
 
+## Problèmes
+
+Le panneau **Problèmes** montre pour Go les erreurs de tout le projet, fichiers fermés compris, à l'ouverture du dossier puis après chaque enregistrement ou changement sur le disque.
+Python et Perl ne sont vérifiés que dans les fichiers ouverts. Pour tout le projet en Python, au prix d'une analyse plus lourde : `"lsp": { "basedpyright": { "analysis": { "diagnosticMode": "workspace" } } }`.
+
+Si `go` est introuvable, Triskell l'indique ; donnez son chemin avec `"tools": { "go": "/chemin/vers/go" }`.
+
 ## Reprise de session
 
 En rouvrant un dossier, vous retrouvez ses onglets, la position du curseur, les points d'arrêt et le texte non enregistré, même après un arrêt brutal.

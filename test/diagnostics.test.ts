@@ -1,8 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, test } from 'vitest';
-import { checkPackage } from '../src/go-lsp/check';
+import { checkPackage, checkProject } from '../src/go-lsp/check';
 import { project, tempDir } from './fixture';
 
 const go = join(execFileSync('go', ['env', 'GOROOT'], { encoding: 'utf8' }).trim(), 'bin', 'go');
@@ -88,4 +88,28 @@ test('Perl : fonctions introuvables, sans fausse alerte sur le code dynamique', 
     const r = spawnSync('perl', ['-I', join(__dirname, '..', 'resources', 'perl'), '-Ilib', '-MTriskellLib', '-c', f], { cwd: root, encoding: 'utf8' });
     expect(r.stderr).not.toContain('introuvable');
   }
+});
+
+test('tout le projet : plusieurs modules, tests, texte non enregistré, go.mod', async () => {
+  const root = tempDir('triskell-projet-');
+  const put = (name: string, text: string) => {
+    mkdirSync(dirname(join(root, name)), { recursive: true });
+    writeFileSync(join(root, name), text);
+  };
+  put('a/go.mod', 'module a\n\ngo 1.24\n');
+  put('a/a.go', 'package a\n\nfunc A() { un() }\n');
+  put('a/b/b_test.go', 'package b\n\nimport "testing"\n\nfunc TestB(t *testing.T) { deux() }\n');
+  put('a/b/juste.go', 'package b\n');
+  put('c/go.mod', 'module c\n\ngo 1.24\n');
+  put('c/c.go', 'package c\n\nfunc C( {\n');
+  const run = async (open = new Map<string, string>()) =>
+    Object.fromEntries([...(await checkProject(go, root, open))].map(([f, d]) => [f.slice(root.length + 1), d.map((x) => `${x.range.start.line + 1}: ${x.message}`)]));
+  const found = await run();
+  expect(Object.keys(found).sort()).toEqual(['a/a.go', 'a/b/b_test.go', 'c/c.go']);
+  expect(found['a/a.go']).toEqual(['3: undefined: un']);
+  expect(found['a/b/b_test.go']).toEqual(['5: undefined: deux']);
+  expect(found['c/c.go'][0]).toContain('syntax error');
+  expect(await run(new Map([[join(root, 'a/a.go'), 'package a\n']]))).not.toHaveProperty('a/a.go');
+  put('c/go.mod', 'module c\n\nn’importe quoi\n');
+  expect(Object.keys(await run())).toContain('c/go.mod');
 });
