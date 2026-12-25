@@ -108,6 +108,7 @@ button.group:hover { background: var(--hover); }
 .coverage meter::-webkit-meter-bar { height: 6px; border: 0; border-radius: 3px; background: color-mix(in srgb, var(--error) 55%, transparent); }
 .coverage meter::-webkit-meter-optimum-value { background: var(--ok); border-radius: 3px 0 0 3px; }
 /* Le trait à droite distingue les états sans la couleur : absent, pointillé, plein. */
+.monaco-editor .codelens-decoration .codicon { margin-right: 3px; }
 .monaco-editor .cov-hit { background: color-mix(in srgb, var(--ok) 20%, transparent); }
 .monaco-editor .cov-partial { background: color-mix(in srgb, var(--warning) 25%, transparent); border-right: 2px dashed var(--warning); }
 .monaco-editor .cov-miss { background: color-mix(in srgb, var(--error) 25%, transparent); border-right: 2px solid var(--error); }

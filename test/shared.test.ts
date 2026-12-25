@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { encodeMessage, MessageDecoder } from '../src/shared/framing';
 import { RpcClient } from '../src/shared/rpc';
 import { fuzzyScore, splitArgs } from '../src/shared/text';
+import { isTestFile, testLines } from '../src/shared/test-lines';
 import { merge } from '../src/main/settings';
 import { parseStatus } from '../src/main/git';
 
@@ -96,4 +97,19 @@ test('remplacement partiel : les autres occurrences sont suivies à leur nouvell
     expect(kept.rest).toEqual(findHits(kept.text, matcher('a', OPTIONS)));
   }
   expect(fingerprint('ab')).not.toBe(fingerprint('ba'));
+});
+
+test('tests repérés dans le texte : Go, Python et Perl', () => {
+  const names = (language: 'go' | 'python' | 'perl', text: string) => testLines(language, text).map((t) => `${t.line} ${t.name}`);
+  expect(names('go', '// é\npackage a\n\nfunc TestA(t *testing.T) {}\nfunc TestMain(m *testing.M) {}\nfunc Testament() {}\nfunc TestÉté(t *testing.T) {}\n\tfunc TestB() {}\nfunc FuzzC(f *testing.F) {}\nfunc Example() {}\n'))
+    .toEqual(['2 ', '4 TestA', '7 TestÉté', '9 FuzzC', '10 Example']);
+  expect(names('go', 'package a\nfunc aide() {}\n')).toEqual([]);
+  expect(names('python', [
+    'import unittest', '"""', 'def test_doc(): pass', '"""', '# def test_non(): """',
+    '@pytest.mark.x', 'async def test_a():', '    def test_interne(): pass', '',
+    'class TestB:', '    """Doc."""', '    def aide(self): pass', '    def test_c(self): pass', '    class TestD:', '        def test_e(self): pass', '    def test_f(self): pass',
+    'class Autre:', '    def test_non(self): pass', 'class Cas(unittest.TestCase):', '    def test_g(self): pass',
+  ].join('\n'))).toEqual(['1 ', '7 test_a', '10 TestB', '13 TestB::test_c', '14 TestB::TestD', '15 TestB::TestD::test_e', '16 TestB::test_f', '19 Cas', '20 Cas::test_g']);
+  expect(names('perl', 'ok(1);')).toEqual(['1 ']);
+  expect([isTestFile('python', 'a/test_x.py'), isTestFile('python', 'a/x.py'), isTestFile('go', 'x_test.go'), isTestFile('perl', 't/a.t')]).toEqual([true, false, true, true]);
 });

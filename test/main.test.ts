@@ -5,7 +5,7 @@ import * as files from '../src/main/files';
 import * as git from '../src/main/git';
 import { TestRunner } from '../src/main/testing';
 import type { TestEvent } from '../src/shared/types';
-import { has, project, settings, sh, sleep, tempDir } from './fixture';
+import { has, project, settings, sh, sleep, tempDir, until } from './fixture';
 
 test('fichiers : conflit sur le disque, binaire, latin-1, renommage sans écrasement', async () => {
   const root = project();
@@ -109,4 +109,21 @@ test.skipIf(!has('debugpy'))('tests Go, pytest et prove : découverte et résult
   writeFileSync(join(root, 'main.go'), 'package main\nfunc {');
   await runner.run(items.filter((i) => i.name === 'TestAdd'));
   expect(state('TestAdd')).toMatchObject({ state: 'failed', output: expect.stringContaining('syntax error') });
+});
+
+test('tests : relance pendant un lancement, exemple Go sans sortie attendue', async () => {
+  const root = project();
+  const events: TestEvent[] = [];
+  const runner = new TestRunner(root, settings, join(__dirname, '..', 'resources'), (e) => events.push(e));
+  writeFileSync(join(root, 't', 'lent.t'), 'use Test::More tests => 1;\nsleep 20 if !-e "pret";\nok(1);\n');
+  const slow = (await runner.discover()).items.filter((i) => i.target.endsWith('lent.t'));
+  const first = runner.run(slow);
+  await until(() => events.some((e) => e.state === 'running'), 'premier lancement');
+  writeFileSync(join(root, 'pret'), '');
+  await Promise.all([first, runner.run(slow), runner.run(slow)]);
+  expect(events.at(-1)).toMatchObject({ id: slow[0].id, state: 'passed' });
+  expect(events.map((e) => e.state).filter((s) => s === 'passed')).toHaveLength(1);
+  writeFileSync(join(root, 'ex_test.go'), 'package main\n\nfunc ExampleAdd() { Add(1, 2) }\n');
+  await runner.run([{ id: 'x', language: 'go', target: root, name: 'ExampleAdd' }]);
+  expect(events.at(-1)!.state).toBe('skipped');
 });

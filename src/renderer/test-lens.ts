@@ -1,0 +1,60 @@
+/** Boutons au-dessus des tests : lancer, déboguer, mesurer, et dernier résultat. */
+import * as monaco from 'monaco-editor';
+import { isTestFile, testLines } from '../shared/test-lines';
+import type { TestItem } from '../shared/types';
+import { dirname, languageOf, relative, workspace } from './context';
+import type { EditorArea } from './editor';
+import { ICONS, NAMES, type TestsView } from './tests';
+import { toast } from './ui';
+
+export class TestLenses {
+  constructor(private readonly editors: EditorArea, private readonly tests: TestsView) {
+    const changed = new monaco.Emitter<monaco.languages.CodeLensProvider>();
+    const actions: Record<string, (item: TestItem) => unknown> = {
+      run: (item) => tests.runFromCode(item),
+      coverage: (item) => tests.runFromCode(item, 'some'),
+      debug: (item) => tests.onDebug(item),
+      output: (item) => tests.showOutput(item),
+    };
+    monaco.editor.registerCommand('triskell.test', (_a, action: string, item: TestItem) => void actions[action](item));
+    const provider: monaco.languages.CodeLensProvider = {
+      onDidChange: changed.event,
+      provideCodeLenses: (model) => {
+        const lenses = this.items(model).flatMap(({ line, item }) => {
+          const range = new monaco.Range(line, 1, line, 1);
+          const button = (id: string, title: string, tooltip: string) => ({ range, command: { id: 'triskell.test', title, tooltip, arguments: [id, item] } });
+          const { state, ms } = tests.result(item);
+          const all = { go: 'le paquet', python: 'le fichier', perl: '' }[item.language];
+          return [
+            button('run', `$(play) Lancer${item.name || !all ? '' : ` ${all}`}`, 'Enregistre puis lance'),
+            button('debug', '$(debug-alt) Déboguer', 'S’arrête aux points d’arrêt'),
+            button('coverage', '$(run-coverage) Couverture', 'Lance et marque les lignes atteintes'),
+            ...(state === 'unknown' ? [] : [button('output', `$(${ICONS[state]}${state === 'running' ? '~spin' : ''}) ${NAMES[state][0].toUpperCase()}${NAMES[state].slice(1)}${ms ? ` en ${ms} ms` : ''}`, 'Voir la sortie du dernier lancement')]),
+          ];
+        });
+        return { lenses, dispose: () => {} };
+      },
+    };
+    for (const language of ['go', 'python', 'perl']) monaco.languages.registerCodeLensProvider({ language, scheme: 'file' }, provider);
+    tests.onResults = () => changed.fire(provider);
+  }
+
+  private items(model: monaco.editor.ITextModel): { line: number; item: TestItem }[] {
+    const path = model.uri.fsPath;
+    const language = languageOf(path);
+    if (!language || !workspace.trusted || !path.startsWith(`${workspace.root}/`) || !isTestFile(language, relative(path))) return [];
+    const target = language === 'go' ? dirname(path) : path;
+    return testLines(language, model.getValue()).map(({ line, name }) => ({ line, item: { id: `${language}\0${target}\0${name}`, language, target, name } }));
+  }
+
+  /** Le test qui contient le curseur, ou à défaut tout le fichier. */
+  async runAtCursor(): Promise<void> {
+    const { editor } = this.editors;
+    const model = editor.getModel();
+    const line = editor.getPosition()?.lineNumber ?? 1;
+    const items = model ? this.items(model) : [];
+    const found = items.findLast((i) => i.line <= line) ?? items[0];
+    if (!found) return toast('Aucun test dans ce fichier');
+    await this.tests.runFromCode(found.item);
+  }
+}

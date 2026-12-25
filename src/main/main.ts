@@ -68,6 +68,7 @@ function menu(window: BrowserWindow): Menu {
         item('Arrêter le débogage', 'debug.stop', 'Shift+F5'),
         item('Point d’arrêt', 'debug.toggle', 'F9'),
         sep,
+        item('Lancer le test sous le curseur', 'test.cursor', 'Ctrl+F10'),
         item('Lancer tous les tests', 'test.all'),
         item('Lancer tous les tests avec la couverture', 'test.coverage'),
         item('Nouveau terminal', 'terminal.new', 'Ctrl+Shift+T'),

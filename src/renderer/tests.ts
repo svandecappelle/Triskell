@@ -2,16 +2,18 @@ import type { CoverageReport, FileCoverage, TestEvent, TestItem, TestState } fro
 import { api, on, relative, workspace } from './context';
 import { attempt, h, icon, iconButton } from './ui';
 
-const ICONS: Record<TestState, string> = { unknown: 'circle-outline', running: 'loading', passed: 'pass', failed: 'error', skipped: 'debug-step-over' };
-const NAMES: Record<TestState, string> = { unknown: 'non lancé', running: 'en cours', passed: 'réussi', failed: 'en échec', skipped: 'ignoré' };
+export const ICONS: Record<TestState, string> = { unknown: 'circle-outline', running: 'loading', passed: 'pass', failed: 'error', skipped: 'debug-step-over' };
+export const NAMES: Record<TestState, string> = { unknown: 'non lancé', running: 'en cours', passed: 'réussi', failed: 'en échec', skipped: 'ignoré' };
 
 export class TestsView {
   readonly element: HTMLElement;
   onOutput: (text: string) => void = () => {};
   onDebug: (item: TestItem) => void = () => {};
   onOpen: (item: TestItem) => void = () => {};
-  /** Avant une mesure : les fichiers doivent être enregistrés, sinon les lignes ne correspondraient pas. */
-  onBeforeCoverage: () => Promise<void> = async () => {};
+  /** Un résultat a changé. */
+  onResults: () => void = () => {};
+  /** Les tests lisent les fichiers du disque : ce qui est à l'écran doit y être. */
+  onBeforeRun: () => Promise<void> = async () => {};
   onCoverage: (report?: CoverageReport) => void = () => {};
   onOpenFile: (path: string, line: number) => void = () => {};
   private readonly coverage = h('div', { class: 'coverage', hidden: true });
@@ -20,7 +22,8 @@ export class TestsView {
   private items: TestItem[] = [];
   private results = new Map<string, TestEvent>();
   private errors: string[] = [];
-  private busy = false;
+  /** Lancements en cours : un nouveau arrête le précédent, qui finit après lui. */
+  private busy = 0;
   private frame = 0;
 
   constructor() {
@@ -61,15 +64,41 @@ export class TestsView {
 
   private async run(items: TestItem[], coverage?: 'some' | 'all'): Promise<void> {
     if (!items.length) return;
-    if (coverage) await this.onBeforeCoverage();
-    this.busy = true;
-    for (const i of items) this.results.delete(i.id);
+    await this.onBeforeRun();
+    this.busy++;
+    for (const id of [...this.results.keys()]) if (items.some((i) => covers(i, id))) this.results.delete(id);
     this.render();
     const report = await attempt(() => api.testRun(items, coverage));
     // Sans rapport (arrêt, échec), la mesure précédente reste affichée.
     if (report) this.showCoverage(report);
-    this.busy = false;
+    this.busy--;
     this.render();
+  }
+
+  /** Lance depuis l'éditeur : un échec montre sa sortie, puisque la vue Tests peut être fermée. */
+  async runFromCode(item: TestItem, coverage?: 'some'): Promise<void> {
+    await this.run([item], coverage);
+    if (this.result(item).state === 'failed') this.showOutput(item);
+    // Un test tout juste écrit rejoint la liste.
+    if (this.items.length && !this.items.some((i) => covers(item, i.id))) await this.discover();
+  }
+
+  /** Dernier résultat ; celui d'une classe ou d'un test paramétré réunit ses cas. */
+  result(item: TestItem): { state: TestState; ms?: number; output: string } {
+    const own = this.results.get(item.id);
+    const cases = item.name ? [...this.results.values()].filter((r) => r.id !== item.id && covers(item, r.id)) : [];
+    if (!cases.length) return { state: own?.state ?? 'unknown', ms: own?.ms, output: own?.output ?? '' };
+    const state = (['running', 'failed', 'passed', 'skipped'] as const).find((s) => cases.some((c) => c.state === s)) ?? 'unknown';
+    return {
+      state,
+      ms: cases.reduce((n, c) => n + (c.ms ?? 0), 0),
+      output: cases.map((c) => `${c.id.split('\0')[2]} : ${NAMES[c.state]}\n${c.output ?? ''}`).join('\n'),
+    };
+  }
+
+  showOutput(item: TestItem): void {
+    const { state, output } = this.result(item);
+    this.onOutput(`${item.name || relative(item.target)} : ${NAMES[state]}\n\n${output}`);
   }
 
   showCoverage(report?: CoverageReport): void {
@@ -105,6 +134,7 @@ export class TestsView {
   }
 
   private render(): void {
+    this.onResults();
     const leaves = this.items.filter((i) => i.name || i.language === 'perl');
     const count = (s: TestState) => leaves.filter((i) => this.results.get(i.id)?.state === s).length;
     this.summary.textContent = !leaves.length ? 'Aucun test trouvé.' : `${count('passed')} réussi(s), ${count('failed')} en échec, ${count('skipped')} ignoré(s) sur ${leaves.length}${this.busy ? ' — en cours' : ''}`;
@@ -113,7 +143,7 @@ export class TestsView {
       const r = this.results.get(i.id);
       const state = r?.state ?? 'unknown';
       const children = i.name ? [i] : this.items.filter((x) => x.language === i.language && x.target === i.target);
-      const show = () => this.onOutput(`${i.name || relative(i.target)} : ${NAMES[state]}\n\n${r?.output ?? ''}`);
+      const show = () => this.showOutput(i);
       return h('div', { class: `row test ${i.name ? 'nested' : ''}`, tabIndex: 0, title: `${relative(i.target)} ${i.name}\n${NAMES[state]}`, onclick: show, ondblclick: () => this.onOpen(i), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && show() },
         icon(ICONS[state], `t-${state} ${state === 'running' ? 'codicon-modifier-spin' : ''}`),
         h('span', {}, i.name || relative(i.target) || '.'),
@@ -126,6 +156,9 @@ export class TestsView {
     }));
   }
 }
+
+/** `id` désigne ce test, un de ses cas, ou un test de ce fichier, de ce paquet ou de cette classe. */
+const covers = (item: TestItem, id: string) => id === item.id || (item.name ? id.startsWith(`${item.id}[`) || id.startsWith(`${item.id}::`) : id.startsWith(item.id));
 
 /** Arrondi vers le bas : 100 % veut dire que tout a été lancé. */
 const percent = (covered: number, total: number) => `${Math.floor((covered / total) * 100)} %`;

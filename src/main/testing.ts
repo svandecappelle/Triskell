@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import type { CoverageReport, Settings, TestEvent, TestItem, TestState } from '../shared/types';
+import { testLines } from '../shared/test-lines';
 import { Coverage } from './coverage';
 import { perlIncludes } from './debug';
 import { exec, lines } from './exec';
@@ -14,6 +15,7 @@ type Emit = (event: TestEvent) => void;
 
 export class TestRunner {
   private abort?: AbortController;
+  private last: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly root: string,
@@ -47,8 +49,8 @@ export class TestRunner {
     for (const file of files.filter((f) => f.endsWith('_test.go'))) {
       const dir = dirname(file);
       if (!packages.has(dir)) packages.set(dir, []);
-      for (const m of (await readFile(file, 'utf8')).matchAll(/^func ((?:Test|Example|Fuzz)(?![a-z])\w*)\s*\(/gm)) {
-        if (m[1] !== 'TestMain') packages.get(dir)!.push({ id: testId('go', dir, m[1]), language: 'go', target: dir, name: m[1] });
+      for (const { name } of testLines('go', await readFile(file, 'utf8'))) {
+        if (name) packages.get(dir)!.push({ id: testId('go', dir, name), language: 'go', target: dir, name });
       }
     }
     return [...packages].flatMap(([dir, tests]) => [{ id: testId('go', dir), language: 'go' as const, target: dir, name: '' }, ...tests]);
@@ -99,10 +101,17 @@ export class TestRunner {
   }
 
   /** `coverage` : mesurer les lignes atteintes ; « all » quand `items` contient tous les tests du projet. */
-  async run(items: TestItem[], coverage?: 'some' | 'all'): Promise<CoverageReport | undefined> {
-    const cover = coverage && new Coverage(this.root);
+  run(items: TestItem[], coverage?: 'some' | 'all'): Promise<CoverageReport | undefined> {
     this.stop();
     const { signal } = (this.abort = new AbortController());
+    // Le lancement arrêté finit d'abord : ses derniers résultats ne doivent pas recouvrir les nouveaux.
+    const run = this.last.then(() => this.execute(items, coverage, signal));
+    this.last = run.catch(() => {});
+    return run;
+  }
+
+  private async execute(items: TestItem[], coverage: 'some' | 'all' | undefined, signal: AbortSignal): Promise<CoverageReport | undefined> {
+    const cover = coverage && new Coverage(this.root);
     const groups = Map.groupBy(items, (i) => testId(i.language, i.target));
     for (const group of groups.values()) {
       if (signal.aborted) break;
@@ -163,8 +172,8 @@ export class TestRunner {
         this.emit({ id: testId('go', dir, e.Test), state, ms: Math.round((e.Elapsed ?? 0) * 1000), output: output.get(e.Test) });
       }),
     });
-    // Erreur de compilation : aucun test n'a tourné.
-    if (r.code !== 0) for (const n of names) if (!seen.has(n)) this.emit({ id: testId('go', dir, n), state: 'failed', output: all + r.stderr });
+    // Pas lancé : le paquet ne compile pas, ou Go a écarté ce test (exemple sans « // Output: », autre plateforme).
+    for (const n of names) if (!seen.has(n)) this.emit({ id: testId('go', dir, n), state: r.code !== 0 ? 'failed' : 'skipped', output: all + r.stderr });
     return { state: r.code === 0 ? 'passed' : 'failed', output: all + r.stderr };
   }
 

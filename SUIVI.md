@@ -1,0 +1,40 @@
+# Suivi de Triskell
+
+Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les nouvelles idées à la fin de leur partie.
+
+## Au quotidien
+
+- [x] **1. Lancer et déboguer un test depuis le code** : boutons au-dessus de chaque test, avec son dernier résultat.
+- [ ] **2. Chercher un symbole dans tout le projet** : aller à une fonction ou à un type sans connaître son fichier.
+- [ ] **3. Relancer les tests à l'enregistrement** : seulement ceux du fichier ou du paquet modifié.
+- [ ] **4. Tâches du projet** : lancer `make`, un linter ou un script depuis la palette, avec les erreurs cliquables.
+
+## Par langage
+
+- [ ] **5. Perl** : trouver les références et renommer (PerlNavigator ne le propose pas).
+- [ ] **6. Go sans gopls** : aide sur les paramètres pendant la frappe, ajout automatique des imports.
+
+## Git et équipe
+
+- [ ] **7. Conflits en trois volets** : votre version, l'autre et le résultat côte à côte.
+- [ ] **8. Pull requests Stash** : lister, relire et commenter. *Il faut l'adresse du serveur et un accès pour tester.*
+
+## Avant de diffuser à l'équipe
+
+- [ ] **9. CI et avis de mise à jour**. *Il faut d'abord un dépôt distant.*
+- [ ] **10. Essais en conditions réelles**, jamais faits jusqu'ici :
+  - [ ] installation du `.deb`
+  - [ ] gopls
+  - [ ] Delve (tout le débogage Go en dépend)
+  - [ ] raccourcis sur un clavier AZERTY : Ctrl+`*`, Ctrl+1, Ctrl+2
+
+## Déjà fait
+
+- Éditeur Go, Python et Perl : erreurs, complétion, navigation, mise en forme, débogage, tests, terminal.
+- Thèmes, icônes de fichiers et zoom par zone.
+- Go sans gopls : définition, références, renommage.
+- Git : blocs, historique, branches, conflits, remises, marques dans la marge et auteur des lignes.
+- Reprise de session.
+- Remplacement dans le projet.
+- Éditeur partagé en deux.
+- Couverture des tests.

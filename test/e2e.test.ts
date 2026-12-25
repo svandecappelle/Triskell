@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { join } from 'node:path';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { describe, expect, test, type TestContext } from 'vitest';
-import { DEBUG_PYTHON, FILES, has, project, sh, tempDir, until } from './fixture';
+import { DEBUG_PYTHON, FILES, has, PYTEST_PATH, project, sh, tempDir, until } from './fixture';
 
 const repo = join(__dirname, '..');
 const packaged = process.env.TRISKELL_BINARY;
 
-async function launch(ctx: TestContext, root: string, options: { trusted?: boolean; theme?: string; home?: string; folder?: boolean } = {}) {
+async function launch(ctx: TestContext, root: string, options: { trusted?: boolean; theme?: string; home?: string; folder?: boolean; env?: Record<string, string> } = {}) {
   const home = options.home ?? tempDir('triskell-home-');
   mkdirSync(join(home, 'config', 'triskell'), { recursive: true });
   writeFileSync(join(home, 'config', 'triskell', 'settings.json'), JSON.stringify({ theme: options.theme ?? 'dark', tools: { python: DEBUG_PYTHON } }));
@@ -17,7 +17,7 @@ async function launch(ctx: TestContext, root: string, options: { trusted?: boole
     executablePath: packaged ?? join(repo, 'node_modules', 'electron', 'dist', 'electron'),
     // --no-sandbox : uniquement ici, sur un projet créé par le test.
     args: ['--no-sandbox', '--ozone-platform=headless', ...(packaged ? [] : [repo]), ...(options.folder === false ? [] : [root])],
-    env: { ...process.env, TRISKELL_USER_DATA: home, XDG_CONFIG_HOME: join(home, 'config'), TRISKELL_NO_SHELL_ENV: '1', SHELL: '/bin/bash' } as Record<string, string>,
+    env: { ...process.env, TRISKELL_USER_DATA: home, XDG_CONFIG_HOME: join(home, 'config'), TRISKELL_NO_SHELL_ENV: '1', SHELL: '/bin/bash', ...options.env } as Record<string, string>,
   });
   // Répond aux boîtes de dialogue natives par le premier bouton, ou « Édition seule ».
   await app.evaluate(({ dialog }, response) => {
@@ -960,6 +960,80 @@ describe.concurrent('application', () => {
     await page.click('.activity [title="Outils de langage"]');
     await page.waitForSelector('.tool:has-text("Delve")');
     await shot('outils-clair');
+    expect(errors).toEqual([]);
+  });
+
+  test('boutons au-dessus des tests : lancer, échec, test récent, débogage, couverture', async (ctx) => {
+    const root = project();
+    const { page, errors, shot } = await launch(ctx, root);
+    const lens = (text: string) => page.locator('.codelens-decoration a').filter({ hasText: text });
+    await openFile(page, 'main.go');
+    expect(await lens('Lancer').count()).toBe(0);
+    await openFile(page, 'main_test.go');
+    await page.waitForSelector('.codelens-decoration a:has-text("Lancer le paquet")');
+    await until(async () => (await lens('Déboguer').count()) === 4, 'boutons');
+    const reveal = (line: number) => page.evaluate((l) => (window as any).__triskell.editors.editor.revealLineInCenter(l, 1), line);
+    // Du haut en bas : paquet, TestAdd, TestBad, TestSkip.
+    await lens('Lancer').nth(1).click();
+    await lens('Réussi').waitFor();
+    expect(await page.locator('.output').isVisible()).toBe(false);
+    await reveal(11);
+    await lens('Lancer').nth(2).click();
+    await lens('En échec').waitFor();
+    await page.waitForSelector('.output:has-text("échec voulu")');
+    await shot('boutons-tests');
+    // Un test pas encore enregistré, lancé au clavier.
+    await page.evaluate(() => {
+      const m = (window as any).__triskell.editors.editor.getModel();
+      m.pushEditOperations([], [{ range: { startLineNumber: 4, startColumn: 1, endLineNumber: 4, endColumn: 1 }, text: 'func TestNeuf(t *testing.T) {\n\tt.Log("tout neuf")\n}\n\n' }], () => null);
+    });
+    await cursor(page, 5);
+    await reveal(6);
+    await page.keyboard.press('Control+F10');
+    await until(async () => (await lens('Réussi').count()) === 2, 'test récent');
+    expect(readFileSync(join(root, 'main_test.go'), 'utf8')).toContain('TestNeuf');
+    // L'ordre des boutons dans la page n'est pas celui du texte : le plus haut est celui du nouveau test.
+    const boxes = await Promise.all((await lens('Réussi').all()).map(async (l) => ({ l, y: (await l.boundingBox())?.y ?? Infinity })));
+    await boxes.sort((a, b) => a.y - b.y)[0].l.click();
+    await page.waitForSelector('.output:has-text("tout neuf")');
+    // Débogage d'un fichier Perl jusqu'à un point d'arrêt, puis couverture.
+    await openFile(page, 'calc.t');
+    await cursor(page, 5);
+    await page.keyboard.press('F9');
+    await lens('Déboguer').click();
+    await page.waitForSelector('.debug-line');
+    await page.keyboard.press('F5');
+    await page.waitForFunction(() => !document.body.classList.contains('debugging'));
+    await lens('Couverture').click();
+    await page.waitForSelector('.codelens-decoration a:has-text("Réussi")');
+    await page.click('.activity [title="Tests"]');
+    await page.waitForSelector('.coverage .row:has-text("Calc.pm")');
+    await page.waitForSelector('.test:has-text("TestNeuf")');
+    expect(errors).toEqual([]);
+  });
+
+  test.skipIf(!PYTEST_PATH)('boutons au-dessus des tests Python : classe, test paramétré, fichier entier', async (ctx) => {
+    const root = project();
+    writeFileSync(join(root, 'test_app.py'), 'import pytest\n\n\nclass TestCas:\n    def test_a(self):\n        assert True\n\n\n@pytest.mark.parametrize("n", [1, 2])\ndef test_param(n):\n    assert n == 1\n');
+    const { page, errors } = await launch(ctx, root, { env: { PYTHONPATH: PYTEST_PATH } });
+    await openFile(page, 'test_app.py');
+    await page.keyboard.press('Control+j');
+    const lens = (text: string) => page.locator('.codelens-decoration a').filter({ hasText: text });
+    await until(async () => (await lens('Déboguer').count()) === 4, 'boutons');
+    await cursor(page, 4);
+    await page.keyboard.press('Control+F10');
+    // La classe et sa méthode.
+    await until(async () => (await lens('Réussi').count()) === 2, 'classe');
+    await cursor(page, 11);
+    await page.keyboard.press('Control+F10');
+    await page.waitForSelector('.output:has-text("test_param[2]")');
+    const output = await page.locator('.output').textContent();
+    expect(output).toContain('test_param[1] : réussi');
+    expect(output).toContain('test_param[2] : en échec');
+    await page.keyboard.press('Control+j');
+    await cursor(page, 1);
+    await page.keyboard.press('Control+F10');
+    await until(async () => (await lens('En échec').count()) === 2 && (await lens('Réussi').count()) === 2, 'fichier entier');
     expect(errors).toEqual([]);
   });
 
