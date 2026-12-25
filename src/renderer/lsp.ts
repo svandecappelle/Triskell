@@ -190,7 +190,7 @@ export class LanguageClients {
     rpc.on('workspace/workspaceFolders', () => [{ uri: monaco.Uri.file(workspace.root).toString(), name: workspace.name }]);
     rpc.on('workspace/applyEdit', async (p: lsp.ApplyWorkspaceEditParams) => ({ applied: await this.applyEdit(p.edit) }));
     for (const m of ['client/registerCapability', 'client/unregisterCapability', 'window/workDoneProgress/create', 'workspace/diagnostic/refresh', 'workspace/semanticTokens/refresh', 'workspace/inlayHint/refresh', 'workspace/codeLens/refresh']) rpc.on(m, () => null);
-    rpc.on('window/showMessage', (p: lsp.ShowMessageParams) => p.type <= (server.id === 'triskell-go' ? 2 : 1) && toast(`${server.id} : ${p.message}`, 'error'));
+    rpc.on('window/showMessage', (p: lsp.ShowMessageParams) => p.type <= (server.id.startsWith('triskell-') ? 2 : 1) && toast(`${server.id} : ${p.message}`, 'error'));
     rpc.on('window/showMessageRequest', () => null);
     rpc.on('window/logMessage', (p: lsp.LogMessageParams) => (this.log = `${this.log}[${server.id}] ${p.message}\n`.slice(-100_000)));
   }
@@ -447,7 +447,8 @@ export class LanguageClients {
           }));
           return { actions: results.flat(), dispose() {} };
         },
-      }),
+        // Sans cette liste, Monaco n'active pas « Organiser les imports ».
+      }, { providedCodeActionKinds: ['quickfix', 'refactor', 'source', 'source.organizeImports', 'source.fixAll'] }),
     ];
   }
 

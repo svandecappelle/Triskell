@@ -46,6 +46,7 @@ rpc.on('initialize', ({ rootPath }) => {
   return {
     capabilities: {
       textDocumentSync: { openClose: true, change: 1, save: true }, completionProvider: { triggerCharacters: ['.'] },
+      signatureHelpProvider: { triggerCharacters: ['(', ','] }, codeActionProvider: { codeActionKinds: ['quickfix', 'source.organizeImports'] },
       definitionProvider: true, referencesProvider: true, renameProvider: true, hoverProvider: true, documentSymbolProvider: true, documentFormattingProvider: true,
     },
     serverInfo: { name: 'triskell-go' },
@@ -57,6 +58,7 @@ rpc.on('textDocument/didOpen', ({ textDocument: { uri, text } }) => {
   schedule(dirname(file), 50);
   // Prépare la première complétion ; un échec sera signalé quand elle sera demandée.
   analyzer.helper(dirname(file)).catch(() => {});
+  void analyzer.importable(file, texts());
 });
 rpc.on('textDocument/didChange', ({ textDocument: { uri }, contentChanges }) => {
   const file = fileURLToPath(uri);
@@ -98,6 +100,40 @@ const uriOf = (file: string) => docs.get(file)?.uri ?? pathToFileURL(file).toStr
 const locations = (r: Answer) => (r.locations ?? []).map((l) => ({ uri: uriOf(l.file), range: l.range }));
 
 answer('textDocument/completion', [], (file, text, { position }) => analyzer.complete(file, byteOffset(text, position), texts()));
+answer('textDocument/signatureHelp', null, (file, text, { position }) => analyzer.signature(file, byteOffset(text, position), texts()) as Promise<any>);
+answer('textDocument/codeAction', [], async (file, text, { textDocument: { uri }, context }) => {
+  const only: string[] | undefined = context.only;
+  const wants = (kind: string) => !only || only.some((o) => kind === o || kind.startsWith(`${o}.`));
+  const edit = (e: object) => ({ changes: { [uri]: [e] } });
+  const actions: object[] = [];
+  if (wants('quickfix')) {
+    for (const d of context.diagnostics) {
+      const unknown = /^undefined: ([\p{L}_][\p{L}\p{N}_]*)$/u.exec(d.message)?.[1];
+      if (unknown) {
+        const { start } = d.range;
+        const member = new RegExp(`^${unknown}\\.([\\p{L}_][\\p{L}\\p{N}_]*)`, 'u').exec(text.split('\n')[start.line].slice(start.character))?.[1];
+        const fixes = member ? await analyzer.importFixes(file, texts(), unknown, member) : [];
+        for (const f of fixes) actions.push({ title: `Importer "${f.path}"`, kind: 'quickfix', diagnostics: [d], isPreferred: fixes.length === 1, edit: edit(f.edit) });
+      }
+      const unused = /^("[^"]+") imported(?: as ([^\s]+))? and not used/.exec(d.message);
+      if (unused) {
+        // « imported as » cite aussi le nom d'un paquet importé sans alias.
+        const e = (unused[2] && (await analyzer.removeImport(file, texts(), `${unused[2]} ${unused[1]}`))) || (await analyzer.removeImport(file, texts(), unused[1]));
+        if (e) actions.push({ title: `Retirer l’import ${unused[1]}`, kind: 'quickfix', diagnostics: [d], isPreferred: true, edit: edit(e) });
+      }
+    }
+  }
+  // Analyse complète : seulement sur demande.
+  if (only && wants('source.organizeImports')) {
+    const { edit: e, doubts } = await analyzer.organize(file, texts()).catch((error: Error) => {
+      rpc.notify('window/showMessage', { type: 2, message: error.message });
+      return { edit: undefined, doubts: [] };
+    });
+    if (doubts.length) rpc.notify('window/showMessage', { type: 2, message: `Plusieurs paquets possibles, à choisir avec Ctrl+. sur le nom : ${doubts.join(' ; ')}` });
+    if (e) actions.push({ title: 'Organiser les imports', kind: 'source.organizeImports', edit: edit(e) });
+  }
+  return actions;
+});
 answer('textDocument/definition', [], async (file, text, p) => locations(await navigate('definition', file, text, p)));
 answer('textDocument/references', [], async (file, text, p) => {
   const r = await navigate('references', file, text, p);

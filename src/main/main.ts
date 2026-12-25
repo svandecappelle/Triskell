@@ -46,6 +46,7 @@ function menu(window: BrowserWindow): Menu {
         { label: 'Coller', role: 'paste' },
         sep,
         item('Mettre en forme', 'editor.format', 'Ctrl+Shift+I'),
+        item('Organiser les imports', 'editor.imports', 'Shift+Alt+O'),
         item('Renommer le symbole', 'editor.rename', 'F2'),
       ],
     },

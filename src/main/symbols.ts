@@ -12,7 +12,7 @@ export interface FileSymbols {
 const BATCH = 64;
 const MAX_SIZE = 2 << 20;
 /** Code des dépendances recopié dans le projet. */
-const DEPENDENCY = /(^|\/)(vendor|site-packages|dist-packages)\/|^local\/lib\/perl5\//;
+export const DEPENDENCY = /(^|\/)(vendor|site-packages|dist-packages)\/|^local\/lib\/perl5\//;
 
 export class SymbolIndex {
   private known = new Map<string, { version: string; symbols: CodeSymbol[] }>();

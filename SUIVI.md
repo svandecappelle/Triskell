@@ -11,8 +11,8 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 
 ## Par langage
 
-- [ ] **5. Perl** : trouver les références et renommer (PerlNavigator ne le propose pas).
-- [ ] **6. Go sans gopls** : aide sur les paramètres pendant la frappe, ajout automatique des imports.
+- [x] **5. Perl** : trouver les références et renommer (PerlNavigator ne le propose pas).
+- [x] **6. Go sans gopls** : aide sur les paramètres pendant la frappe, ajout automatique des imports.
 
 ## Git et équipe
 
@@ -40,4 +40,6 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - Couverture des tests.
 - Boutons au-dessus des tests.
 - Recherche de symboles dans le projet.
+- Perl : références et renommage.
+- Go sans gopls : aide sur les paramètres, imports.
 - Tâches du projet, et emplacements cliquables dans les terminaux.

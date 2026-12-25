@@ -21,7 +21,7 @@ export class ToolsView {
     this.list.replaceChildren(
       ...(missing.length > 1 ? [h('div', { class: 'form' }, h('button', { class: 'primary', disabled: !!this.busy, onclick: () => void this.install(missing) }, `Installer les ${missing.length} outils manquants`))] : []),
       ...[...Map.groupBy(tools, (t) => t.language)].flatMap(([language, list]) => [h('div', { class: 'group' }, LANGUAGES[language]), ...list.map((t) => this.row(t))]),
-      h('p', { class: 'hint' }, 'Vérification, complétion et navigation sont intégrées pour les trois langages, sans rien installer. En Go, gopls ajoute les corrections rapides et l’aide sur les paramètres. Les autres outils sont installés dans un dossier propre à Triskell, sans modifier votre système.'),
+      h('p', { class: 'hint' }, 'Vérification, complétion et navigation sont intégrées pour les trois langages, sans rien installer. En Go, gopls ajoute d’autres corrections rapides et le renommage des paquets. Les autres outils sont installés dans un dossier propre à Triskell, sans modifier votre système.'),
     );
   }
 

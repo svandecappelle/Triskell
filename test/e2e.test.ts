@@ -1145,6 +1145,72 @@ describe.concurrent('application', () => {
     expect(errors).toEqual([]);
   });
 
+  test.skipIf(has('gopls'))('Go sans gopls : aide sur les paramètres, imports ajoutés et organisés', async (ctx) => {
+    const root = project();
+    const { page, errors, shot } = await launch(ctx, root);
+    await openFile(page, 'main.go');
+    await ready(page, 'triskell-go');
+    const set = (text: string) => page.evaluate((t) => (window as any).__triskell.editors.editor.getModel().setValue(t), text);
+    await set('package main\n\nimport "fmt"\n\nfunc main() {\n\t\n}\n');
+    await cursor(page, 6, 2);
+    await page.keyboard.type('fmt.Fprintf(');
+    await page.waitForSelector('.parameter-hints-widget.visible .parameter.active:has-text("w io.Writer")');
+    await page.keyboard.type('nil, ');
+    await page.waitForSelector('.parameter-hints-widget.visible .parameter.active:has-text("format string")');
+    await shot('go-parametres');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    // Choisir un membre d'un paquet absent l'importe.
+    await page.keyboard.type('strings.ToUpp');
+    await page.waitForSelector('.suggest-widget.visible .monaco-list-row.focused:has-text("ToUpper")');
+    await shot('go-import');
+    await page.keyboard.press('Enter');
+    await until(async () => /import \(\n\t"fmt"\n\t"strings"\n\)/.test(await value(page)) && (await value(page)).includes('strings.ToUpper('), 'import ajouté');
+    // Correction rapide, puis organisation complète.
+    await set('package main\n\nimport "bytes"\n\nfunc main() {\n\tfmt.Println(os.Args)\n}\n');
+    await until(async () => (await markers(page, 'main.go')).some((x) => x.includes('undefined: os')), 'erreur sur os');
+    await cursor(page, 6, 15);
+    await page.keyboard.press('Control+.');
+    await page.waitForSelector('.action-widget :text("Importer \\"os\\"")');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Shift+Alt+O');
+    await until(async () => (await value(page)) === 'package main\n\nimport (\n\t"fmt"\n\t"os"\n)\n\nfunc main() {\n\tfmt.Println(os.Args)\n}\n', 'imports organisés');
+    expect(errors).toEqual([]);
+  });
+
+  test('Perl : références et renommage dans le projet', async (ctx) => {
+    const root = project();
+    const { page, errors, shot } = await launch(ctx, root);
+    await openFile(page, 'main.pl');
+    await ready(page, 'triskell-perl');
+    const at = (line: number) => cursor(page, line, 20);
+    await at(9); // Calc::add
+    await page.keyboard.press('Shift+F12');
+    await page.waitForSelector('.reference-zone-widget .monaco-list-row:has-text("calc.t")');
+    await shot('perl-references');
+    await page.keyboard.press('Escape');
+    await at(9);
+    await page.keyboard.press('F2');
+    await page.waitForSelector('.rename-box input');
+    expect(await page.inputValue('.rename-box input')).toBe('add');
+    await page.fill('.rename-box input', 'plus');
+    await page.keyboard.press('Enter');
+    await until(async () => (await value(page)).includes('Calc::plus($i, 10)'), 'renommage');
+    await page.keyboard.press('Control+Shift+S');
+    await until(() => readFileSync(join(root, 'lib', 'Calc.pm'), 'utf8').includes('sub plus {') && readFileSync(join(root, 't', 'calc.t'), 'utf8').includes('Calc::plus(1, 2)'), 'fichiers enregistrés');
+    expect(sh(root, 'perl', 'main.pl')).toContain('perl 15');
+    // Un refus s'explique, et ne change rien.
+    await openFile(page, 'main.pl');
+    const before = await value(page);
+    await cursor(page, 9, 9); // $r
+    await page.keyboard.press('F2');
+    await page.fill('.rename-box input', 'label');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.toast.error:has-text("changerait le sens")');
+    expect(await value(page)).toBe(before);
+    expect(errors).toEqual([]);
+  });
+
   test('tâches : lancer, cliquer sur une erreur, relancer, arrêter', async (ctx) => {
     const root = project();
     mkdirSync(join(root, '.triskell'));

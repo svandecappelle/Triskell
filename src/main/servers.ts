@@ -53,5 +53,6 @@ export function serverSpecs(root: string, settings: Settings): { server: LspServ
       spec: { ...nodeProcess(modulePath('perlnavigator-server', 'out', 'server.js'), ['--stdio']), cwd: root },
     });
   }
+  out.push({ server: { id: 'triskell-perl', language: 'perl', settings: {} }, spec: { ...nodeProcess(join(__dirname, 'perl-lsp.js')), cwd: root } });
   return out;
 }

@@ -3,10 +3,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, globSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { CompletionItem, DocumentSymbol, Range, TextEdit } from 'vscode-languageserver-protocol';
+import type { CompletionItem, DocumentSymbol, Range, SignatureHelp, TextEdit } from 'vscode-languageserver-protocol';
 import { exec } from '../main/exec';
 import { diffLines } from '../shared/line-diff';
 import { gofmt, goOptions, parseStream, targets, withOverlay } from './check';
+import { type Importable, ImportIndex } from './imports';
 
 interface Listed {
   Dir: string;
@@ -36,8 +37,11 @@ export class Analyzer {
   private helpers = new Map<string, Promise<string>>();
   private builds = new Map<string, Promise<string>>();
   private packages = new Map<string, Promise<Listed[]>>();
+  private readonly index: ImportIndex;
 
-  constructor(private readonly go: string, private readonly sources: string, private readonly signal?: AbortSignal) {}
+  constructor(private readonly go: string, private readonly sources: string, private readonly signal?: AbortSignal) {
+    this.index = new ImportIndex(go, signal);
+  }
 
   /** Compile l'assistant une fois par version de Go : le format des paquets compilés en dépend. */
   helper(dir: string): Promise<string> {
@@ -80,6 +84,7 @@ export class Analyzer {
   /** Un fichier du projet a changé sur le disque. */
   invalidate(): void {
     this.packages.clear();
+    this.index.invalidate();
   }
 
   private list(dir: string, patterns: string[], open: Map<string, string>): Promise<Listed[]> {
@@ -88,8 +93,8 @@ export class Analyzer {
     const key = JSON.stringify([dir, patterns, imports]);
     let found = this.packages.get(key);
     if (!found) {
-      // Une liste par paquet et une pour tout le projet suffisent.
-      if (this.packages.size > 3) this.packages.clear();
+      // Une liste par paquet, une pour tout le projet, et quelques-unes pour les imports proposés.
+      if (this.packages.size > 10) this.packages.clear();
       found = withOverlay(open, async (overlay) => {
         const r = await exec(this.go, ['list', '-e', '-deps', '-test', '-export', '-overlay', overlay,
           '-json=Dir,ImportPath,ForTest,Export,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles,ImportMap,IgnoredGoFiles,Module', ...patterns], goOptions(dir, this.signal));
@@ -101,7 +106,8 @@ export class Analyzer {
     return found;
   }
 
-  async complete(file: string, offset: number, open: Map<string, string>): Promise<CompletionItem[]> {
+  /** Question sur le paquet d'un fichier ouvert, vu tel qu'il est en cours d'écriture. */
+  private async ask<T>(file: string, open: Map<string, string>, question: object): Promise<T> {
     const dir = dirname(file);
     const [helper, listed] = await Promise.all([this.helper(dir), this.list(dir, targets(dir, [file]), open)]);
     const self = listed.findLast((p) => p.Dir === dir && !p.ForTest && !p.ImportPath.endsWith('.test'));
@@ -114,10 +120,90 @@ export class Analyzer {
       Files: abs(p, [p.GoFiles, p.CgoFiles, external && p === self ? p.TestGoFiles : []]),
       ImportMap: p.ImportMap,
     }]));
-    const input = JSON.stringify({ File: file, Offset: offset, Path: external ? `${self!.ImportPath}_test` : (self?.ImportPath ?? 'main'), Files, Imports: self?.ImportMap ?? {}, Packages, Overlay: Object.fromEntries(open) });
+    const input = JSON.stringify({ File: file, Path: external ? `${self!.ImportPath}_test` : (self?.ImportPath ?? 'main'), Files, Imports: self?.ImportMap ?? {}, Packages, Overlay: Object.fromEntries(open), ...question });
     const r = await exec(helper, [], { input, signal: this.signal });
-    if (r.code !== 0) throw new Error(`Complétion Go : ${r.stderr.trim().split('\n')[0]}`);
+    if (r.code !== 0) throw new Error(`Assistant Go : ${r.stderr.trim().split('\n')[0]}`);
     return JSON.parse(r.stdout);
+  }
+
+  async complete(file: string, offset: number, open: Map<string, string>): Promise<CompletionItem[]> {
+    const text = open.get(file)!;
+    const importable = this.importable(file, open);
+    // Après un point, la liste des paquets ne sert que si le nom est inconnu. Ailleurs, elle ne doit pas retarder les autres propositions.
+    const ready = () => Promise.race([importable, new Promise<Importable[]>((r) => setTimeout(r, 300, []))]);
+    const member = /\.[\p{L}\p{N}_]*$/u.test(Buffer.from(text).subarray(Math.max(0, offset - 200), offset).toString());
+    type Found = { items: CompletionItem[]; unresolved?: string };
+    const found = await this.ask<Found>(file, open, { Offset: offset, Importable: member ? [] : (await ready()).map(brief) });
+    if (!found.unresolved) return found.items;
+    const packages = (await this.index.named(await importable, found.unresolved, [])).slice(0, 4);
+    if (!packages.length) return found.items;
+    const { edits } = await this.edits(file, open, { Add: packages.map((p) => p.Path), Importable: packages.map(brief) });
+    // Le fichier est complété comme si l'import y était déjà.
+    const lists = await Promise.all(packages.map(async (p, i) => {
+      const edit = edits?.[p.Path];
+      if (!edit) return [];
+      const at = byteOffset(text, edit.range.start);
+      const next = apply(text, edit);
+      const moved = offset + (at <= offset ? Buffer.byteLength(next) - Buffer.byteLength(text) : 0);
+      const { items } = await this.ask<Found>(file, new Map([...open, [file, next]]), { Offset: moved });
+      return items.map((it): CompletionItem => ({ ...it, sortText: `${i}${it.sortText}`, labelDetails: { description: p.Path }, additionalTextEdits: [edit] }));
+    }));
+    return lists.flat();
+  }
+
+  async signature(file: string, offset: number, open: Map<string, string>): Promise<SignatureHelp | null> {
+    const { signature: s } = await this.ask<{ signature?: { label: string; doc?: string; params: [number, number][]; active: number } }>(file, open, { Action: 'signature', Offset: offset });
+    if (!s) return null;
+    return {
+      activeSignature: 0,
+      activeParameter: s.active,
+      signatures: [{ label: s.label, documentation: s.doc && { kind: 'markdown', value: s.doc }, parameters: s.params.map((label) => ({ label })) }],
+    };
+  }
+
+  // ---- imports ----
+  /** Prépare la liste des paquets, longue à établir la première fois. */
+  async importable(file: string, open: Map<string, string>): Promise<Importable[]> {
+    const dir = dirname(file);
+    const listed = await this.list(dir, targets(dir, [file]), open).catch(() => []);
+    const self = listed.findLast((p) => p.Dir === dir && !p.ForTest && !p.ImportPath.endsWith('.test'));
+    return this.index.all(dir, self?.ImportPath ?? '', () => this.everything(dir)).catch(() => []);
+  }
+
+  private edits(file: string, open: Map<string, string>, question: { Add?: string[]; Remove?: string[]; Importable?: object[] }) {
+    return this.ask<{ edits?: Record<string, TextEdit>; edit?: TextEdit }>(file, open, { Action: 'imports', ...question });
+  }
+
+  /** Corrections pour « undefined: nom » suivi de « .membre ». */
+  async importFixes(file: string, open: Map<string, string>, name: string, member: string): Promise<{ path: string; edit: TextEdit }[]> {
+    const packages = (await this.index.named(await this.importable(file, open), name, member ? [member] : [])).slice(0, 8);
+    if (!packages.length) return [];
+    const { edits } = await this.edits(file, open, { Add: packages.map((p) => p.Path), Importable: packages.map(brief) });
+    return packages.flatMap((p) => (edits?.[p.Path] ? [{ path: p.Path, edit: edits[p.Path] }] : []));
+  }
+
+  /** `key` : l'import tel qu'il est écrit, « "os" » ou « nom "chemin" ». */
+  async removeImport(file: string, open: Map<string, string>, key: string): Promise<TextEdit | undefined> {
+    return (await this.edits(file, open, { Remove: [key] })).edit;
+  }
+
+  /** Ajoute les imports manquants et retire les inutiles ; `doubts` : noms que plusieurs paquets portent. */
+  async organize(file: string, open: Map<string, string>): Promise<{ edit?: TextEdit; doubts: string[] }> {
+    const [need, list] = await Promise.all([
+      this.ask<{ unresolved?: { name: string; members: string[] }[]; unused?: string[]; error?: string }>(file, open, { Action: 'organize' }),
+      this.importable(file, open),
+    ]);
+    if (need.error) throw new Error(need.error);
+    const add: Importable[] = [];
+    const doubts: string[] = [];
+    for (const { name, members } of need.unresolved ?? []) {
+      const found = await this.index.named(list, name, members);
+      const best = found.filter((p) => p.Rank === found[0].Rank);
+      if (best.length === 1) add.push(best[0]);
+      else if (best.length) doubts.push(`${name} (${best.map((p) => p.Path).join(', ')})`);
+    }
+    if (!add.length && !need.unused?.length) return { doubts };
+    return { edit: (await this.edits(file, open, { Add: add.map((p) => p.Path), Remove: need.unused, Importable: list.map(brief) })).edit, doubts };
   }
 
   /** `root` : dossier ouvert. Références et renommage portent sur tous ses modules, tests compris. */
@@ -172,6 +258,14 @@ export async function format(go: string, file: string, text: string, signal?: Ab
     if (c.oldCount === before.length) return { range: { start: { line: 0, character: 0 }, end: { line: before.length - 1, character: before.at(-1)!.length } }, newText: lines.join('\n') };
     return { range: { start: { line: c.oldStart, character: 0 }, end: { line: c.oldStart + c.oldCount, character: 0 } }, newText: lines.map((l) => `${l}\n`).join('') };
   });
+}
+
+const brief = ({ Name, Path, Std }: Importable) => ({ Name, Path, Std });
+
+/** Applique une modification à un texte. */
+export function apply(text: string, edit: TextEdit): string {
+  const bytes = Buffer.from(text);
+  return bytes.subarray(0, byteOffset(text, edit.range.start)).toString() + edit.newText + bytes.subarray(byteOffset(text, edit.range.end)).toString();
 }
 
 /** Position LSP (UTF-16) vers décalage en octets. */

@@ -20,8 +20,10 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 |---|---|---|---|
 | Erreurs de syntaxe, références introuvables | intégré (`go list`), ou gopls* | basedpyright (intégré), ruff* | PerlNavigator (intégré), `perl -c` |
 | Complétion | intégrée (`go/types`), ou gopls* | basedpyright (intégré) | PerlNavigator (intégré) |
-| Définition, références, survol | intégrés (`go/types`), ou gopls* | basedpyright (intégré) | PerlNavigator (intégré) |
-| Renommage | intégré, vérifié avant d'être appliqué, ou gopls* | basedpyright (intégré) | |
+| Définition, références, survol | intégrés (`go/types`), ou gopls* | basedpyright (intégré) | PerlNavigator (intégré), références intégrées |
+| Renommage | intégré, vérifié avant d'être appliqué, ou gopls* | basedpyright (intégré) | intégré, vérifié avant d'être appliqué |
+| Aide sur les paramètres | intégrée, ou gopls* | basedpyright (intégré) | PerlNavigator (intégré) |
+| Imports ajoutés et triés | intégré, ou gopls* | basedpyright (intégré), ruff* | |
 | Mise en forme | `gofmt`, ou gopls* | ruff* | perltidy (paquet système) |
 | Débogage | Delve* | debugpy* | intégré, au-dessus de `perl -d` |
 | Tests | `go test` | pytest (dans le projet) | `prove` |
@@ -36,6 +38,7 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 | Ctrl+T / Ctrl+Maj+O | aller à un symbole du projet / du fichier |
 | Ctrl+Maj+F / Ctrl+Maj+H | rechercher / remplacer dans le projet |
 | F12, Maj+F12, F2 | définition, références, renommer |
+| Maj+Alt+O / Ctrl+. | organiser les imports / corrections rapides |
 | Ctrl+F5 / F5 | exécuter / déboguer le fichier actif |
 | Ctrl+Maj+B | lancer une tâche du projet |
 | Ctrl+F10 | lancer le test sous le curseur |
@@ -164,6 +167,8 @@ npm run dist      # .deb et AppImage dans release/
 - `src/main` : fichiers, Git, tests, outils, processus
 - `src/renderer` : interface ; `lsp.ts` relie les serveurs à Monaco
 - `src/shared` : protocoles LSP et DAP
+- `src/go-lsp` et `resources/go` : analyse Go sans gopls
+- `src/perl-lsp` : références et renommage Perl
 - `src/perl-dap` : débogueur Perl
 
 ## Limites connues
@@ -171,5 +176,5 @@ npm run dist      # .deb et AppImage dans release/
 - Tâches : les fichiers inclus par un `Makefile` (`include`) ne sont pas lus ; un chemin avec des espaces n'est cliquable que dans une trace Python.
 - Fichiers UTF-8 uniquement.
 - Perl : les expressions s'évaluent dans la fonction en haut de la pile ; un point d'arrêt ajouté pendant l'exécution prend effet à l'arrêt suivant ; pas de lecture de l'entrée standard en débogage.
-- Go sans gopls : pas d'aide sur les paramètres ni de corrections rapides ; un paquet ne se renomme pas ; les fichiers réservés à une autre plateforme sont signalés, pas modifiés.
-- PerlNavigator ne propose ni références ni renommage.
+- Go sans gopls : corrections rapides limitées aux imports ; les paquets d'une dépendance absente du poste ne sont pas proposés ; un paquet ne se renomme pas ; les fichiers réservés à une autre plateforme sont signalés, pas modifiés.
+- Perl, références et renommage : le code est lu, pas exécuté. Un appel sur un objet de classe inconnue ou un nom fabriqué à l'exécution est signalé, à vérifier. Un paquet ou un attribut `has` ne se renomme pas ; un fichier qui n'est pas en UTF-8 non plus.

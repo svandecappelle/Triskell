@@ -269,6 +269,7 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'zoom.out': { label: 'Réduire le texte de la zone active', keys: 'ctrl+-', run: () => zoom.change(-1) },
   'zoom.reset': { label: 'Rétablir la taille du texte de la zone active', keys: 'ctrl+0', run: () => zoom.change(0) },
   'editor.format': { label: 'Mettre en forme', keys: 'ctrl+shift+i', run: () => editors.action('editor.action.formatDocument') },
+  'editor.imports': { label: 'Organiser les imports', keys: 'shift+alt+o', run: () => editors.action('editor.action.organizeImports') },
   'editor.rename': { label: 'Renommer le symbole', run: () => editors.action('editor.action.rename') },
   'editor.definition': { label: 'Aller à la définition', run: () => editors.action('editor.action.revealDefinition') },
   'editor.references': { label: 'Trouver les références', run: () => editors.action('editor.action.goToReferences') },

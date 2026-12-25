@@ -35,6 +35,11 @@ type request struct {
 	Packages map[string]pkgInfo
 	Overlay  map[string]string
 
+	// Aide sur les paramètres et imports (assist.go).
+	Importable []importable
+	Add        []string // chemins à importer
+	Remove     []string // imports à retirer, voir importKey
+
 	// Navigation (navigate.go) ; Action est vide pour la complétion.
 	Action  string
 	NewName string
@@ -50,6 +55,18 @@ type item struct {
 	Insert string `json:"insertText,omitempty"`
 	Format int    `json:"insertTextFormat,omitempty"`
 	Sort   string `json:"sortText"`
+
+	Details *labelDetails `json:"labelDetails,omitempty"`
+	Edits   []textEdit    `json:"additionalTextEdits,omitempty"`
+}
+
+type labelDetails struct {
+	Description string `json:"description"`
+}
+
+type completion struct {
+	Items      []item `json:"items"`
+	Unresolved string `json:"unresolved,omitempty"` // « x » de « x.| », inconnu : peut-être un paquet à importer
 }
 
 const (
@@ -76,6 +93,10 @@ type session struct {
 	texts  map[*token.File]string // contenu des fichiers analysés
 	units  []*unit
 	errors []types.Error
+
+	unresolved string
+	original   string // texte sans le repère
+	prefix     string // début du mot en cours
 }
 
 func newSession(req request) *session {
@@ -191,10 +212,10 @@ func (s *session) load(path string) (*types.Package, error) {
 
 func isWord(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-func complete(req request) []item {
+func complete(req request) (out completion) {
 	text := req.Overlay[req.File]
 	if req.Offset < 0 || req.Offset > len(text) {
-		return nil
+		return
 	}
 	start := req.Offset
 	for start > 0 {
@@ -213,10 +234,11 @@ func complete(req request) []item {
 		end += n
 	}
 	if start < req.Offset && unicode.IsDigit(rune(text[start])) {
-		return nil
+		return
 	}
 	next := strings.TrimLeft(text[end:], " \t")
 	s := newSession(req)
+	s.original, s.prefix = text, text[start:req.Offset]
 	// Un nom connu à la place du mot en cours rend « p. » analysable. Un en-tête inachevé
 	// (« if p. », « for range p. ») ne l'est qu'une fois son bloc ajouté.
 	for _, tail := range []string{"", " {}", ")", " {})"} {
@@ -227,32 +249,36 @@ func complete(req request) []item {
 		s.req.Overlay[req.File] = text[:start] + marker + tail + text[end:]
 		items, found := s.propose(next)
 		if len(items) > 0 {
-			return items
+			return completion{Items: items}
 		}
 		if found {
 			break
 		}
 	}
-	return nil
+	return completion{Unresolved: s.unresolved}
+}
+
+// analyze vérifie le paquet du fichier ouvert, corps des fonctions compris.
+func (s *session) analyze() (*types.Package, *ast.File, *types.Info) {
+	files := s.parse(s.req.Files)
+	info := &types.Info{
+		Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{},
+		Implicits: map[ast.Node]types.Object{}, Scopes: map[ast.Node]*types.Scope{}, Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+	conf := types.Config{Importer: s.importer(s.req.Imports), Error: func(error) {}, FakeImportC: true}
+	pkg, _ := conf.Check(s.req.Path, s.fset, files, info)
+	for _, f := range files {
+		if pkg != nil && s.fset.File(f.FileStart).Name() == s.req.File {
+			return pkg, f, info
+		}
+	}
+	return nil, nil, info
 }
 
 // propose cherche le repère dans le paquet et rend les propositions ; found dit si le repère a un sens là où il est.
 func (s *session) propose(next string) (items []item, found bool) {
-	files := s.parse(s.req.Files)
-	info := &types.Info{
-		Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{},
-		Scopes: map[ast.Node]*types.Scope{}, Selections: map[*ast.SelectorExpr]*types.Selection{},
-	}
-	conf := types.Config{Importer: s.importer(s.req.Imports), Error: func(error) {}, FakeImportC: true}
-	pkg, _ := conf.Check(s.req.Path, s.fset, files, info)
-
-	var file *ast.File
-	for _, f := range files {
-		if s.fset.File(f.FileStart).Name() == s.req.File {
-			file = f
-		}
-	}
-	if file == nil || pkg == nil {
+	pkg, file, info := s.analyze()
+	if file == nil {
 		return nil, false
 	}
 	var path []ast.Node // du fichier jusqu'au repère
@@ -279,6 +305,9 @@ func (s *session) propose(next string) (items []item, found bool) {
 				b.scope(name.Imported().Scope(), true, token.NoPos, 0)
 				return b.items, true
 			}
+			if info.Uses[x] == nil && info.Defs[x] == nil {
+				s.unresolved = x.Name
+			}
 		}
 		tv := info.Types[sel.X]
 		if tv.Type == nil {
@@ -299,6 +328,7 @@ func (s *session) propose(next string) (items []item, found bool) {
 		return b.items, true
 	}
 	b.scopes(file, info, path, id.Pos())
+	b.packages(s.req, s.original, s.prefix, file)
 	return b.items, true
 }
 
@@ -509,13 +539,17 @@ func main() {
 		os.Exit(1)
 	}
 	req.File = filepath.Clean(req.File)
+	if slices.Contains([]string{"signature", "organize", "imports"}, req.Action) {
+		json.NewEncoder(os.Stdout).Encode(assist(req))
+		return
+	}
 	if req.Action != "" {
 		json.NewEncoder(os.Stdout).Encode(navigate(req))
 		return
 	}
-	items := complete(req)
-	if items == nil {
-		items = []item{}
+	out := complete(req)
+	if out.Items == nil {
+		out.Items = []item{}
 	}
-	json.NewEncoder(os.Stdout).Encode(items)
+	json.NewEncoder(os.Stdout).Encode(out)
 }
