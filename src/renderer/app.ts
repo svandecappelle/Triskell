@@ -7,6 +7,7 @@ import { DebugView } from './debug';
 import { EditorArea } from './editor';
 import { Explorer } from './explorer';
 import { Annotations } from './annotations';
+import { CoverageMarks } from './coverage';
 import { GitView } from './git';
 import { LanguageClients } from './lsp';
 import { Panel } from './panel';
@@ -25,6 +26,7 @@ const explorer = new Explorer();
 const search = new SearchView(editors);
 const git = new GitView(editors);
 const annotations = new Annotations(editors);
+const coverage = new CoverageMarks(editors);
 const debug = new DebugView(editors);
 const tests = new TestsView();
 const tools = new ToolsView();
@@ -148,6 +150,9 @@ git.onStatus = (s) => {
   status.branch.replaceChildren(...(s.repo ? [icon('git-branch'), `${s.branch}${s.files.length ? '*' : ''}${s.ahead ? ` ↑${s.ahead}` : ''}${s.behind ? ` ↓${s.behind}` : ''}`] : []));
 };
 tests.onOutput = (text) => (panel.setOutput(text), panel.show('output'));
+tests.onBeforeCoverage = () => editors.saveAll();
+tests.onCoverage = (report) => coverage.set(report);
+tests.onOpenFile = (path, line) => void attempt(() => editors.open(path, { line }));
 tests.onDebug = (item) => void debug.debugTest(item);
 tests.onOpen = (item) => void attempt(async () => {
   if (item.language !== 'go') return openTest(item.target, item.name.split('::').pop()!.replace(/\[.*/, ''), 'def ');
@@ -265,6 +270,8 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'debug.stepIn': { label: 'Entrer dans la fonction', keys: 'f11', run: () => debug.step('stepIn') },
   'debug.stepOut': { label: 'Sortir de la fonction', keys: 'shift+f11', run: () => debug.step('stepOut') },
   'test.all': { label: 'Lancer tous les tests', run: () => (showView('tests'), tests.runAll()) },
+  'test.coverage': { label: 'Lancer tous les tests avec la couverture', run: () => (showView('tests'), tests.runAll(true)) },
+  'test.hideCoverage': { label: 'Masquer la couverture', run: () => tests.showCoverage() },
   'terminal.new': { label: 'Nouveau terminal', keys: 'ctrl+shift+t', run: () => panel.newTerminal() },
   'lsp.restart': { label: 'Redémarrer les serveurs de langage', run: () => lsp.restart() },
   'settings.user': { label: 'Réglages utilisateur', keys: 'ctrl+,', run: async () => editors.open(await api.settingsFile('user')) },

@@ -59,6 +59,16 @@ Les sessions sont dans `~/.config/Triskell/sessions`, lisibles par vous seul.
 - Un fichier avec du texte non enregistré est modifié dans l'éditeur seulement. Un fichier changé depuis la recherche n'est pas touché.
 - **Annuler le dernier** rétablit les fichiers, tant que le dossier reste ouvert.
 
+## Couverture des tests
+
+Vue **Tests**, bouton « avec la couverture » : pour tout le projet, un fichier ou un seul test. Rien à installer dans le projet.
+
+- **Dans l'éditeur**, le numéro de ligne est vert si la ligne a été lancée, rouge si elle ne l'a jamais été, orange si elle l'a été en partie (Go). Une ligne modifiée perd sa marque.
+- **Go** : profil de `go test`. Chaque paquet est mesuré par ses propres tests, comme `go test -cover`.
+- **Python** : compte comme coverage.py (lignes, `# pragma: no cover`), mais sans lire `.coveragerc`. Pendant une mesure, pytest-cov est mis en pause.
+- **Perl** : lignes lancées dans les tests et leurs `fork` ; la mesure ralentit les tests.
+- Les programmes lancés par un test dans un autre processus ne sont pas mesurés. Les fichiers de test sont écartés du calcul.
+
 ## Git
 
 - **Valider** : fichier par fichier, bloc par bloc (barre au-dessus d'une comparaison), corriger ou annuler le dernier commit.

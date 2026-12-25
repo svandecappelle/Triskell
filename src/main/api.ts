@@ -197,7 +197,7 @@ export function createApi(window: BrowserWindow, userData: string) {
 
     // ---- tests ----
     testDiscover: () => (trustedRoot(), runner!.discover()),
-    testRun: (items: TestItem[]) => (trustedRoot(), runner!.run(items)),
+    testRun: (items: TestItem[], coverage?: 'some' | 'all') => (trustedRoot(), runner!.run(items, coverage)),
     testStop: () => runner?.stop(),
 
     // ---- git ----

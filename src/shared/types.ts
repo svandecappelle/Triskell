@@ -122,6 +122,25 @@ export interface TestEvent {
   ms?: number;
   output?: string;
 }
+/** Lignes numérotées à partir de 1. */
+export interface FileCoverage {
+  path: string;
+  /** Date du fichier testé ; 0 s'il a changé pendant les tests. */
+  mtime: number;
+  hit: number[];
+  /** Ligne dont une partie seulement a été lancée. */
+  partial: number[];
+  miss: number[];
+  /** Instructions, base du pourcentage. */
+  covered: number;
+  total: number;
+}
+export interface CoverageReport {
+  files: FileCoverage[];
+  /** Fichiers qu'aucun test ne charge ; seulement si tous les tests ont été lancés. */
+  unloaded: string[];
+  errors: string[];
+}
 export interface LspServer {
   id: string;
   language: Language;

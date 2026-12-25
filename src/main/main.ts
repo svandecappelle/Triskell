@@ -69,6 +69,7 @@ function menu(window: BrowserWindow): Menu {
         item('Point d’arrêt', 'debug.toggle', 'F9'),
         sep,
         item('Lancer tous les tests', 'test.all'),
+        item('Lancer tous les tests avec la couverture', 'test.coverage'),
         item('Nouveau terminal', 'terminal.new', 'Ctrl+Shift+T'),
       ],
     },

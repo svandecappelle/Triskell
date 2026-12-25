@@ -2,7 +2,15 @@
 import json
 import os
 
+import pytest
+
 _fd = int(os.environ["TRISKELL_FD"])
+_cover = None
+if os.environ.get("TRISKELL_COVER"):
+    # Dès maintenant : les modules du projet s'exécutent en partie à leur import.
+    from triskell_cover import Cover
+
+    _cover = Cover(os.environ["TRISKELL_COVER"])
 
 
 def _emit(**event):
@@ -34,3 +42,16 @@ def pytest_runtest_logreport(report):
 def pytest_collectreport(report):
     if report.outcome == "failed":
         _emit(node=report.nodeid, state="failed", output=report.longreprtext)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_load_initial_conftests(early_config):
+    # Deux mesures à la fois se gêneraient : celle de pytest-cov attend le prochain lancement ordinaire.
+    if _cover and hasattr(early_config.known_args_namespace, "no_cov"):
+        early_config.known_args_namespace.no_cov = True
+    yield
+
+
+def pytest_unconfigure():
+    if _cover:
+        _emit(coverage=_cover.stop())

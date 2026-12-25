@@ -963,6 +963,71 @@ describe.concurrent('application', () => {
     expect(errors).toEqual([]);
   });
 
+  test('couverture : mesure, lignes marquées, frappe, éditeur partagé, masquage', async (ctx) => {
+    const root = project();
+    writeFileSync(join(root, 'lib', 'Seul.pm'), 'package Seul;\nsub x { 1 }\n1;\n');
+    const { page, errors, shot } = await launch(ctx, root);
+    /** Marques par numéro de ligne, lues dans la marge de l'éditeur actif. */
+    const marks = () => page.evaluate(() => {
+      const out: Record<string, string> = {};
+      const editor = (window as any).__triskell.editors.editor.getDomNode() as HTMLElement;
+      for (const e of editor.querySelectorAll('.line-numbers')) {
+        const kind = /cov-(\w+)/.exec(e.className)?.[1];
+        if (kind) out[e.textContent!.trim()] = kind;
+      }
+      return JSON.stringify(out);
+    });
+    const shown = (expected: Record<string, string>, what: string) => {
+      let seen = '';
+      return until(async () => (seen = await marks()) === JSON.stringify(expected), what).catch((e) => {
+        throw new Error(`${e.message} ; marques : ${seen}`);
+      });
+    };
+    await openFile(page, 'main.go');
+    await page.click('.activity [title="Tests"]');
+    await page.waitForSelector('.test:has-text("TestAdd")');
+    // Le texte non enregistré l'est avant la mesure.
+    await cursor(page, 13);
+    await page.keyboard.type('// fin');
+    await page.click('.view:not([hidden]) [title="Lancer tous les tests avec la couverture"]');
+    await page.waitForSelector('.coverage h2:has-text("Couverture : ")');
+    expect(readFileSync(join(root, 'main.go'), 'utf8')).toContain('// fin');
+    const go = { 6: 'hit', 7: 'hit', 11: 'miss' };
+    await shown(go, 'marques Go');
+    expect(await page.locator('.coverage .row:has-text("main.go") .percent').textContent()).toBe('66 %');
+    expect(await page.locator('.coverage .row:has-text("Calc.pm") .percent').textContent()).toBe('100 %');
+    await page.waitForSelector('.coverage .group:has-text("aucun test")');
+    await page.waitForSelector('.coverage .row:has-text("Seul.pm")');
+    await shot('couverture');
+    // Insérer une ligne décale les marques ; modifier une ligne retire la sienne ; annuler ne la rend pas à tort.
+    await cursor(page, 5);
+    await page.evaluate(() => {
+      const m = (window as any).__triskell.editors.editor.getModel();
+      m.pushEditOperations([], [{ range: { startLineNumber: 3, startColumn: 1, endLineNumber: 3, endColumn: 1 }, text: '\n\n' }, { range: { startLineNumber: 7, startColumn: 2, endLineNumber: 7, endColumn: 2 }, text: 'x' }], () => null);
+    });
+    await shown({ 8: 'hit', 13: 'miss' }, 'marques décalées');
+    await page.evaluate(() => (window as any).__triskell.editors.editor.trigger('test', 'undo'));
+    await shown({ 6: 'hit', 11: 'miss' }, 'marques après annulation');
+    // Les marques suivent le fichier de l'autre côté, et se posent sur un fichier ouvert ensuite.
+    await page.keyboard.press('Control+\\');
+    await page.waitForSelector('.split');
+    await shown({ 6: 'hit', 11: 'miss' }, 'marques de l’autre côté');
+    await page.click('.coverage .row:has-text("Calc.pm")');
+    await page.waitForSelector('.tab.active:has-text("Calc.pm")');
+    await shown({ 6: 'hit', 7: 'hit', 8: 'hit', 9: 'hit' }, 'marques Perl');
+    await page.click('.coverage [title="Masquer la couverture"]');
+    await shown({}, 'marques retirées');
+    expect(await page.locator('.coverage').isVisible()).toBe(false);
+    // Un seul test : le rapport ne parle pas des fichiers jamais chargés.
+    await page.hover('.test:has-text("TestSkip")');
+    await page.click('.test:has-text("TestSkip") [title="Lancer avec la couverture"]');
+    await page.waitForSelector('.coverage .row:has-text("main.go") .percent:text("0 %")');
+    expect(await page.locator('.coverage .group').count()).toBe(0);
+    await openFile(page, 'main.go');
+    await shown({ 6: 'miss', 7: 'miss', 11: 'miss' }, 'nouvelle mesure');
+    expect(errors).toEqual([]);
+  });
+
   test.for(['dark', 'light'])('menus contextuels opaques et lisibles (%s)', async (theme, ctx) => {
     const { page, shot } = await launch(ctx, project(), { theme });
     // Le fond peut être peint par un parent, mais sans sortir du menu (parentElement s'arrête au shadow DOM).

@@ -1,4 +1,4 @@
-import type { TestEvent, TestItem, TestState } from '../shared/types';
+import type { CoverageReport, FileCoverage, TestEvent, TestItem, TestState } from '../shared/types';
 import { api, on, relative, workspace } from './context';
 import { attempt, h, icon, iconButton } from './ui';
 
@@ -10,6 +10,11 @@ export class TestsView {
   onOutput: (text: string) => void = () => {};
   onDebug: (item: TestItem) => void = () => {};
   onOpen: (item: TestItem) => void = () => {};
+  /** Avant une mesure : les fichiers doivent être enregistrés, sinon les lignes ne correspondraient pas. */
+  onBeforeCoverage: () => Promise<void> = async () => {};
+  onCoverage: (report?: CoverageReport) => void = () => {};
+  onOpenFile: (path: string, line: number) => void = () => {};
+  private readonly coverage = h('div', { class: 'coverage', hidden: true });
   private readonly list = h('div', { class: 'tree' });
   private readonly summary = h('p', { class: 'hint' });
   private items: TestItem[] = [];
@@ -22,9 +27,10 @@ export class TestsView {
     this.element = h('section', { class: 'view' },
       h('header', {}, h('h2', {}, 'Tests'),
         iconButton('run-all', 'Lancer tous les tests', () => void this.runAll()),
+        iconButton('run-all-coverage', 'Lancer tous les tests avec la couverture', () => void this.runAll(true)),
         iconButton('debug-stop', 'Arrêter', () => void api.testStop()),
         iconButton('refresh', 'Rechercher les tests', () => void this.discover())),
-      this.summary, this.list);
+      this.summary, this.list, this.coverage);
     on('test-event', (e) => {
       this.results.set(e.id, { ...this.results.get(e.id), ...e });
       this.schedule();
@@ -35,6 +41,7 @@ export class TestsView {
     this.items = [];
     this.errors = [];
     this.results.clear();
+    this.showCoverage();
     this.render();
   }
 
@@ -47,19 +54,47 @@ export class TestsView {
     this.render();
   }
 
-  async runAll(): Promise<void> {
+  async runAll(coverage = false): Promise<void> {
     if (!this.items.length) await this.discover();
-    await this.run(this.items);
+    await this.run(this.items, coverage ? 'all' : undefined);
   }
 
-  private async run(items: TestItem[]): Promise<void> {
+  private async run(items: TestItem[], coverage?: 'some' | 'all'): Promise<void> {
     if (!items.length) return;
+    if (coverage) await this.onBeforeCoverage();
     this.busy = true;
     for (const i of items) this.results.delete(i.id);
     this.render();
-    await attempt(() => api.testRun(items));
+    const report = await attempt(() => api.testRun(items, coverage));
+    // Sans rapport (arrêt, échec), la mesure précédente reste affichée.
+    if (report) this.showCoverage(report);
     this.busy = false;
     this.render();
+  }
+
+  showCoverage(report?: CoverageReport): void {
+    this.onCoverage(report);
+    this.coverage.hidden = !report;
+    if (!report) return this.coverage.replaceChildren();
+    const sum = (key: 'covered' | 'total') => report.files.reduce((n, f) => n + f[key], 0);
+    const total = sum('total');
+    this.coverage.replaceChildren(
+      h('header', {}, h('h2', {}, total ? `Couverture : ${percent(sum('covered'), total)}` : 'Couverture : rien à mesurer'),
+        iconButton('close', 'Masquer la couverture', () => this.showCoverage())),
+      ...report.errors.map((e) => h('p', { class: 'hint error-text' }, e)),
+      h('div', { class: 'scroll' },
+        ...report.files.map((f) => this.coverageRow(f)),
+        report.unloaded.length > 0 && h('div', { class: 'group', title: 'Absents du pourcentage' }, `Chargés par aucun test (${report.unloaded.length})`),
+        ...report.unloaded.slice(0, 500).map((path) => h('div', { class: 'row', tabIndex: 0, title: relative(path), onclick: () => this.onOpenFile(path, 1), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && this.onOpenFile(path, 1) }, h('span', {}, relative(path))))),
+    );
+  }
+
+  private coverageRow(f: FileCoverage): HTMLElement {
+    const open = () => this.onOpenFile(f.path, f.miss[0] ?? f.partial[0] ?? 1);
+    return h('div', { class: 'row', tabIndex: 0, title: `${relative(f.path)}\n${f.covered} instruction(s) sur ${f.total}${f.mtime ? '' : '\nModifié pendant les tests : lignes non affichées'}`, onclick: open, onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && open() },
+      h('span', { class: 'path-end' }, relative(f.path)),
+      h('meter', { min: 0, max: f.total, value: f.covered, ariaLabel: 'Couverture' }),
+      h('small', { class: 'percent' }, percent(f.covered, f.total)));
   }
 
   private schedule(): void {
@@ -86,7 +121,11 @@ export class TestsView {
         h('span', { class: 'row-actions' },
           iconButton('go-to-file', 'Ouvrir', () => this.onOpen(i)),
           iconButton('debug-alt', 'Déboguer', () => this.onDebug(i)),
+          iconButton('run-coverage', 'Lancer avec la couverture', () => void this.run(children, 'some')),
           iconButton('play', 'Lancer', () => void this.run(children))));
     }));
   }
 }
+
+/** Arrondi vers le bas : 100 % veut dire que tout a été lancé. */
+const percent = (covered: number, total: number) => `${Math.floor((covered / total) * 100)} %`;

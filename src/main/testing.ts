@@ -1,6 +1,9 @@
 import { existsSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import type { Settings, TestEvent, TestItem, TestState } from '../shared/types';
+import type { CoverageReport, Settings, TestEvent, TestItem, TestState } from '../shared/types';
+import { Coverage } from './coverage';
 import { perlIncludes } from './debug';
 import { exec, lines } from './exec';
 import { allFiles } from './files';
@@ -69,13 +72,13 @@ export class TestRunner {
     return files.filter((f) => f.endsWith('.t')).sort().map((f) => ({ id: testId('perl', f), language: 'perl', target: f, name: '' }));
   }
 
-  private async pytest(args: string[], onEvent: (e: any) => void, signal?: AbortSignal) {
+  private async pytest(args: string[], onEvent: (e: any) => void, signal?: AbortSignal, cover?: Coverage) {
     // Les événements passent par un descripteur dédié, à l'abri de ce que les tests affichent.
     const { spawn } = await import('node:child_process');
     return new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
       const child = spawn(this.tool('python'), ['-m', 'pytest', '-p', 'triskell_pytest', '--rootdir', this.root, ...args], {
         cwd: this.root,
-        env: { ...process.env, TRISKELL_FD: '3', PYTHONPATH: [this.resources, process.env.PYTHONPATH].filter(Boolean).join(':') },
+        env: { ...process.env, TRISKELL_FD: '3', TRISKELL_COVER: cover ? this.root : '', PYTHONPATH: [this.resources, process.env.PYTHONPATH].filter(Boolean).join(':') },
         stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
         signal,
       });
@@ -83,14 +86,21 @@ export class TestRunner {
       let stderr = '';
       child.stdout!.setEncoding('utf8').on('data', (d) => (stdout += d));
       child.stderr!.setEncoding('utf8').on('data', (d) => (stderr += d));
-      const feed = lines((l) => l && onEvent(JSON.parse(l)));
+      const feed = lines((l) => {
+        if (!l) return;
+        const event = JSON.parse(l);
+        if ('coverage' in event) cover?.python(event.coverage);
+        else onEvent(event);
+      });
       (child.stdio[3] as NodeJS.ReadableStream).setEncoding('utf8').on('data', feed);
       child.on('error', (e) => (e.name === 'AbortError' ? undefined : reject(e)));
       child.on('close', (code) => resolve({ code: code ?? -1, stdout, stderr }));
     });
   }
 
-  async run(items: TestItem[]): Promise<void> {
+  /** `coverage` : mesurer les lignes atteintes ; « all » quand `items` contient tous les tests du projet. */
+  async run(items: TestItem[], coverage?: 'some' | 'all'): Promise<CoverageReport | undefined> {
+    const cover = coverage && new Coverage(this.root);
     this.stop();
     const { signal } = (this.abort = new AbortController());
     const groups = Map.groupBy(items, (i) => testId(i.language, i.target));
@@ -101,24 +111,35 @@ export class TestRunner {
       const whole = testId(language, target);
       for (const i of group) this.emit({ id: i.id, state: 'running' });
       try {
-        const state = await this[language](target, names, signal);
+        const state = await this[language](target, names, signal, cover);
         if (!names.length) this.emit({ id: whole, ...state });
       } catch (e) {
         for (const i of group) this.emit({ id: i.id, state: 'failed', output: (e as Error).message });
       }
       if (signal.aborted) for (const i of group) this.emit({ id: i.id, state: 'unknown' });
     }
+    // Interrompue, la mesure serait trompeuse.
+    if (cover && !signal.aborted) return cover.report(items, coverage === 'all' ? await allFiles(this.root) : undefined);
   }
 
   stop(): void {
     this.abort?.abort();
   }
 
-  private async go(dir: string, names: string[], signal: AbortSignal): Promise<Omit<TestEvent, 'id'>> {
+  private async go(dir: string, names: string[], signal: AbortSignal, cover?: Coverage): Promise<Omit<TestEvent, 'id'>> {
+    return withTemp(cover, async (temp) => {
+      const profile = temp && join(temp, 'profil');
+      const result = await this.goTest(dir, names, signal, profile ? [`-coverprofile=${profile}`] : []);
+      if (profile) await cover!.go(dir, profile);
+      return result;
+    });
+  }
+
+  private async goTest(dir: string, names: string[], signal: AbortSignal, more: string[]): Promise<Omit<TestEvent, 'id'>> {
     const output = new Map<string, string>();
     let all = '';
     const seen = new Set<string>();
-    const args = ['test', '-json', ...(names.length ? ['-run', `^(${names.join('|')})$`] : []), '.'];
+    const args = ['test', '-json', ...more, ...(names.length ? ['-run', `^(${names.join('|')})$`] : []), '.'];
     const r = await exec(this.tool('go'), args, {
       cwd: dir,
       signal,
@@ -147,7 +168,7 @@ export class TestRunner {
     return { state: r.code === 0 ? 'passed' : 'failed', output: all + r.stderr };
   }
 
-  private async python(file: string, names: string[], signal: AbortSignal): Promise<Omit<TestEvent, 'id'>> {
+  private async python(file: string, names: string[], signal: AbortSignal, cover?: Coverage): Promise<Omit<TestEvent, 'id'>> {
     const rel = relative(this.root, file);
     let reported = 0;
     const r = await this.pytest(
@@ -159,18 +180,39 @@ export class TestRunner {
         this.emit({ id: testId('python', file, e.node.slice(at + 2)), state: e.state, ms: e.ms, output: e.output });
       },
       signal,
+      cover,
     );
     if (!reported && r.code !== 0) for (const n of names) this.emit({ id: testId('python', file, n), state: 'failed', output: r.stdout + r.stderr });
     return { state: r.code === 0 ? 'passed' : r.code === 5 ? 'skipped' : 'failed', output: r.stdout + r.stderr };
   }
 
-  private async perl(file: string, _names: string[], signal: AbortSignal): Promise<Omit<TestEvent, 'id'>> {
+  private async perl(file: string, _names: string[], signal: AbortSignal, cover?: Coverage): Promise<Omit<TestEvent, 'id'>> {
     const started = Date.now();
     const includes = perlIncludes(this.root, this.settings()).flatMap((p) => ['-I', p]);
     const blib = existsSync(join(this.root, 'blib')) ? ['-b'] : [];
-    const r = await exec(this.tool('prove'), ['-v', '--nocolor', ...blib, ...includes, relative(this.root, file)], { cwd: this.root, signal });
+    const r = await withTemp(cover, async (temp) => {
+      const env = temp && {
+        TRISKELL_COVER: temp,
+        PERL5LIB: [join(this.resources, 'perl'), process.env.PERL5LIB].filter(Boolean).join(':'),
+        HARNESS_PERL_SWITCHES: [process.env.HARNESS_PERL_SWITCHES, '-d:TriskellCover'].filter(Boolean).join(' '),
+      };
+      const result = await exec(this.tool('prove'), ['-v', '--nocolor', ...blib, ...includes, relative(this.root, file)], { cwd: this.root, signal, env: env || {} });
+      if (temp) await cover!.perl(temp);
+      return result;
+    });
     const skipped = /\.\. skipped/.test(r.stdout);
     return { state: r.code !== 0 ? 'failed' : skipped ? 'skipped' : 'passed', ms: Date.now() - started, output: r.stdout + r.stderr };
+  }
+}
+
+/** Dossier temporaire, seulement pour une mesure de couverture. */
+async function withTemp<T>(cover: Coverage | undefined, run: (dir?: string) => Promise<T>): Promise<T> {
+  if (!cover) return run();
+  const dir = await mkdtemp(join(tmpdir(), 'triskell-cover-'));
+  try {
+    return await run(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 }
 

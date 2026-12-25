@@ -99,6 +99,18 @@ button.group:hover { background: var(--hover); }
 .diff-tools { white-space: nowrap; overflow-x: auto; scrollbar-width: none; display: flex; align-items: center; gap: 6px; } .diff-tools button:not(.icon-button) { padding: 1px 8px; }
 .s-A, .s-new { color: var(--ok); } .s-D, .s-U { color: var(--error); }
 .t-passed { color: var(--ok); } .t-failed, .m-error { color: var(--error); } .t-running, .m-info { color: var(--accent); } .t-unknown, .t-skipped { color: var(--muted); } .m-warning { color: var(--warning); }
+.coverage { flex: 0 1 auto; max-height: 50%; min-height: 90px; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.coverage > header { display: flex; align-items: center; padding: 6px 8px 4px 12px; }
+.coverage .path-end { flex: 1; direction: rtl; text-align: left; unicode-bidi: plaintext; }
+.coverage .percent { width: 40px; text-align: right; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.coverage meter { width: 56px; height: 6px; flex-shrink: 0; appearance: none; }
+.coverage meter::-webkit-meter-inner-element { display: block; }
+.coverage meter::-webkit-meter-bar { height: 6px; border: 0; border-radius: 3px; background: color-mix(in srgb, var(--error) 55%, transparent); }
+.coverage meter::-webkit-meter-optimum-value { background: var(--ok); border-radius: 3px 0 0 3px; }
+/* Le trait à droite distingue les états sans la couleur : absent, pointillé, plein. */
+.monaco-editor .cov-hit { background: color-mix(in srgb, var(--ok) 20%, transparent); }
+.monaco-editor .cov-partial { background: color-mix(in srgb, var(--warning) 25%, transparent); border-right: 2px dashed var(--warning); }
+.monaco-editor .cov-miss { background: color-mix(in srgb, var(--error) 25%, transparent); border-right: 2px solid var(--error); }
 .variable { gap: 4px; } .var-name { color: var(--accent); flex-shrink: 0; } .var-value { margin-left: 6px; }
 .debug-controls { display: flex; align-items: center; gap: 4px; padding: 0 10px 6px; }
 .debug-controls .codicon { font-size: 18px; }
