@@ -239,7 +239,7 @@ export class GitView {
   // ---- fichiers et blocs ----
   private readonly full = (path: string) => `${this.status!.root}/${path}`;
 
-  private async diff(f: GitFile): Promise<void> {
+  private async diff(f: GitFile, refresh = false): Promise<void> {
     const full = this.full(f.path);
     if (f.status === '?' || f.status === 'U') return this.editors.open(full);
     const [original, modified, hunks] = await Promise.all([
@@ -247,7 +247,7 @@ export class GitView {
       f.staged ? api.gitContent('', f.path) : f.status === 'D' ? '' : api.readFile(full).then((r) => r.text),
       f.from ? [] : api.gitHunks(f.path, f.staged),
     ]);
-    const key = this.editors.openDiff(full, `${basename(f.path)} (${f.staged ? 'indexé' : 'modifications'})`, original, modified, hunks.length ? this.toolbar : undefined);
+    const key = this.editors.openDiff(full, `${basename(f.path)} (${f.staged ? 'indexé' : 'modifications'})`, original, modified, hunks.length ? this.toolbar : undefined, refresh);
     this.diffOpen = { key, file: f, hunks };
     this.updateToolbar();
   }
@@ -291,8 +291,8 @@ export class GitView {
     const hunks = file.from ? [] : ((await attempt(() => api.gitHunks(file.path, file.staged))) ?? []);
     if (hunks.map((x) => x.id).join() === d.hunks.map((x) => x.id).join()) return;
     const line = this.editors.diffLine;
-    await attempt(() => this.diff(file));
-    this.editors.revealDiffLine(line);
+    await attempt(() => this.diff(file, true));
+    if (this.editors.isActive(d.key)) this.editors.revealDiffLine(line);
   }
 
   private async discard(f: GitFile): Promise<void> {

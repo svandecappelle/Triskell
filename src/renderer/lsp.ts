@@ -279,10 +279,10 @@ export class LanguageClients {
     }
     for (const [uri, edits] of files) {
       // Ouvert en onglet : l'utilisateur voit et enregistre lui-même chaque fichier touché.
-      const tab = await this.editors.load(monaco.Uri.parse(uri).fsPath);
-      tab.model!.pushStackElement();
-      tab.model!.pushEditOperations([], edits.map(fromEdit), () => null);
-      tab.model!.pushStackElement();
+      const { model } = await this.editors.load(monaco.Uri.parse(uri).fsPath);
+      model.pushStackElement();
+      model.pushEditOperations([], edits.map(fromEdit), () => null);
+      model.pushStackElement();
     }
     if (files.size > 1) toast(`${files.size} fichiers modifiés, à enregistrer (Ctrl+Maj+S)`);
     return true;

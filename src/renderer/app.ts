@@ -17,7 +17,7 @@ import { BUILTIN } from '../shared/themes';
 import { applyTheme as setTheme, currentTheme, onSystemTheme } from './theme';
 import { ToolsView } from './tools';
 import { Zoom } from './zoom';
-import { ask, attempt, h, icon, pick, toast } from './ui';
+import { ask, attempt, h, icon, pick, resizable, toast } from './ui';
 
 const editors = new EditorArea();
 const lsp = new LanguageClients(editors);
@@ -73,17 +73,6 @@ function showView(id: ViewId): void {
   if (id === 'tests') void tests.discover();
 }
 
-function resizable(handle: HTMLElement, apply: (e: PointerEvent) => void): void {
-  handle.addEventListener('pointerdown', (e) => {
-    handle.setPointerCapture(e.pointerId);
-    const stop = () => {
-      handle.removeEventListener('pointermove', apply);
-      handle.removeEventListener('pointerup', stop);
-    };
-    handle.addEventListener('pointermove', apply);
-    handle.addEventListener('pointerup', stop);
-  });
-}
 resizable(sideHandle, (e) => (sidebar.style.width = `${Math.max(180, Math.min(innerWidth * 0.6, e.clientX - activity.offsetWidth))}px`));
 resizable(panelHandle, (e) => (panel.element.style.height = `${Math.max(80, Math.min(innerHeight * 0.8, innerHeight - 24 - e.clientY))}px`));
 
@@ -118,6 +107,7 @@ async function loadSettings(): Promise<void> {
 }
 
 // ---- liaisons ----
+explorer.onOpenAside = (path) => void attempt(() => editors.openAside(path));
 explorer.onOpen = (path) => void attempt(() => editors.open(path));
 explorer.onRenamed = (from, to) => void attempt(() => editors.renamed(from, to));
 explorer.onHistory = (path) => (showView('git'), void git.showHistory(path));
@@ -125,7 +115,6 @@ search.onOpen = (path, hit) => void attempt(() => editors.open(path, { line: hit
 editors.onActive = (path) => {
   void explorer.reveal(path);
   updateCursor();
-  void annotations.refresh();
 };
 editors.onSaved = (path) => {
   lsp.saved(path);
@@ -133,7 +122,7 @@ editors.onSaved = (path) => {
   if (path.endsWith('/settings.json') && /\.?triskell\/settings\.json$/.test(path)) void loadSettings().then(() => attempt(() => lsp.restart()));
 };
 editors.formatter = async (model) => {
-  if (model === editors.editor.getModel()) await editors.editor.getAction('editor.action.formatDocument')?.run();
+  await editors.showing(model)?.getAction('editor.action.formatDocument')?.run();
 };
 lsp.onMarkers = () => panel.refreshProblems();
 lsp.onState = (states) => {
@@ -185,7 +174,7 @@ function updateCursor(): void {
   status.cursor.textContent = p ? `Ligne ${p.lineNumber}, colonne ${p.column}` : '';
   status.language.textContent = editors.path ? (editors.editor.getModel()?.getLanguageId() ?? '') : '';
 }
-editors.editor.onDidChangeCursorPosition(updateCursor);
+editors.onCursor = updateCursor;
 
 // ---- dossier ----
 async function openFolder(path?: string | null): Promise<void> {
@@ -256,6 +245,10 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'git.pull': { label: 'Git : récupérer (pull)', run: () => git.pull() },
   'git.push': { label: 'Git : envoyer (push)', run: () => git.push() },
   'git.stash': { label: 'Git : remiser les modifications', run: () => git.stash() },
+  'editor.split': { label: 'Partager l’éditeur en deux', keys: 'ctrl+\\', run: () => editors.split() },
+  'editor.left': { label: 'Aller à l’éditeur de gauche', keys: 'ctrl+1', run: () => editors.focusSide(0) },
+  'editor.right': { label: 'Aller à l’éditeur de droite', keys: 'ctrl+2', run: () => editors.focusSide(1) },
+  'editor.moveAside': { label: 'Déplacer l’onglet de l’autre côté', run: () => editors.focused.active && editors.moveAside(editors.focused.active, editors.focused) },
   'view.panel': { label: 'Panneau inférieur', keys: 'ctrl+j', run: () => panel.toggle() },
   'zoom.in': { label: 'Agrandir le texte de la zone active', keys: 'ctrl+=', run: () => zoom.change(1) },
   'zoom.out': { label: 'Réduire le texte de la zone active', keys: 'ctrl+-', run: () => zoom.change(-1) },
@@ -280,8 +273,8 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'theme.create': { label: 'Personnaliser le thème de couleurs…', run: createTheme },
   'tools.show': { label: 'Outils de langage', run: () => showView('tools') },
 };
-// « + » demande Maj sur la rangée du haut, pas sur le pavé numérique ; en AZERTY, « 0 » se tape avec Maj.
-const ALIASES = { 'ctrl++': 'zoom.in', 'ctrl+shift++': 'zoom.in', 'ctrl+à': 'zoom.reset', 'ctrl+shift+0': 'zoom.reset' };
+// « + » demande Maj sur la rangée du haut, pas sur le pavé numérique ; en AZERTY, les chiffres se tapent avec Maj et « \ » avec AltGr.
+const ALIASES = { 'ctrl++': 'zoom.in', 'ctrl+shift++': 'zoom.in', 'ctrl+à': 'zoom.reset', 'ctrl+shift+0': 'zoom.reset', 'ctrl+*': 'editor.split', 'ctrl+&': 'editor.left', 'ctrl+é': 'editor.right' };
 const NEEDS_NO_FOLDER = new Set(['folder.open', 'view.panel', 'theme.pick']);
 
 function runCommand(id: string): void {

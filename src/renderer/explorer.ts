@@ -6,6 +6,7 @@ import { ask, attempt, contextMenu, h, icon, iconButton } from './ui';
 export class Explorer {
   readonly element: HTMLElement;
   onOpen: (path: string) => void = () => {};
+  onOpenAside: (path: string) => void = () => {};
   onHistory: (path: string) => void = () => {};
   onRenamed: (from: string, to: string) => void = () => {};
   private readonly tree = h('div', { class: 'tree', role: 'tree' });
@@ -115,6 +116,7 @@ export class Explorer {
     this.selected = e.path;
     this.render();
     contextMenu(ev, [
+      ...(e.dir ? [] : [{ label: 'Ouvrir de l’autre côté', run: () => this.onOpenAside(e.path) }]),
       { label: 'Nouveau fichier…', run: () => void this.create(false) },
       { label: 'Nouveau dossier…', run: () => void this.create(true) },
       { label: 'Renommer…', run: () => void this.rename(e) },

@@ -1,0 +1,248 @@
+/** Un côté de l'éditeur : ses onglets, son éditeur et sa comparaison. Les documents appartiennent à EditorArea. */
+import * as monaco from 'monaco-editor';
+import { basename, languageOf, relative, workspace } from './context';
+import type { EditorArea } from './editor';
+import { contextMenu, h, icon, iconButton } from './ui';
+
+/** Fichier ouvert, partagé par tous ses onglets. */
+export interface Doc {
+  path: string;
+  model: monaco.editor.ITextModel;
+  saved: number;
+  mtime: number;
+  readOnly: boolean;
+}
+export interface Tab {
+  key: string;
+  path: string;
+  doc?: Doc;
+  diff?: { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel; title: string; toolbar?: HTMLElement };
+  /** Curseur et défilement, propres à chaque côté. */
+  view?: monaco.editor.ICodeEditorViewState | null;
+}
+
+export class Group {
+  readonly element: HTMLElement;
+  readonly editor: monaco.editor.IStandaloneCodeEditor;
+  readonly diffEditor: monaco.editor.IStandaloneDiffEditor;
+  tabs: Tab[] = [];
+  active?: Tab;
+  private readonly tabBar = h('div', { class: 'tabs', role: 'tablist' });
+  private readonly splitButton = iconButton('split-horizontal', 'Partager l’éditeur en deux (Ctrl+\\)', () => (this.area.focus(this), this.area.split()));
+  // monaco-component : les menus de Monaco s'attachent ici, hors de .monaco-editor, et y prennent leurs couleurs.
+  private readonly codeHost = h('div', { class: 'editor-host monaco-component' });
+  private readonly diffBar = h('div', { class: 'diff-bar', hidden: true });
+  private readonly diffHost = h('div', { class: 'editor-host monaco-component', hidden: true });
+  private readonly empty = h('div', { class: 'empty' },
+    h('h1', {}, 'Triskell'),
+    h('p', {}, 'Ctrl+P pour ouvrir un fichier, Ctrl+Maj+P pour toutes les commandes.'));
+  private readonly bpDecorations: monaco.editor.IEditorDecorationsCollection;
+  private readonly currentLine: monaco.editor.IEditorDecorationsCollection;
+
+  constructor(private readonly area: EditorArea) {
+    const options: monaco.editor.IEditorOptions = {
+      automaticLayout: true,
+      glyphMargin: true,
+      minimap: { enabled: true },
+      scrollBeyondLastLine: false,
+      smoothScrolling: true,
+      bracketPairColorization: { enabled: true },
+      stickyScroll: { enabled: true },
+      fixedOverflowWidgets: true,
+      dropIntoEditor: { enabled: false },
+    };
+    this.editor = monaco.editor.create(this.codeHost, { ...options, model: null });
+    this.diffEditor = monaco.editor.createDiffEditor(this.diffHost, { ...options, readOnly: true, originalEditable: false });
+    this.bpDecorations = this.editor.createDecorationsCollection();
+    this.currentLine = this.editor.createDecorationsCollection();
+    this.element = h('div', { class: 'editor-group' }, h('div', { class: 'tab-row' }, this.tabBar, this.splitButton), this.codeHost, this.diffBar, this.diffHost, this.empty);
+
+    const focus = () => area.focus(this);
+    this.element.addEventListener('pointerdown', focus, true);
+    this.element.addEventListener('focusin', focus, true);
+    this.diffEditor.getModifiedEditor().onDidChangeCursorPosition(() => area.onDiffCursor());
+    this.editor.onMouseDown((e) => {
+      if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN || !e.target.position) return;
+      const line = e.target.position.lineNumber;
+      if (e.event.shiftKey || e.event.rightButton) void area.editCondition(line);
+      else area.toggleBreakpoint(line);
+    });
+    this.editor.onDidChangeModelContent(() => this.trackBreakpoints());
+    this.editor.onDidChangeCursorPosition(() => {
+      if (area.focused === this) area.onCursor();
+      area.onSession();
+    });
+    this.editor.onDidScrollChange(() => area.onSession());
+    this.acceptDrops();
+  }
+
+  get path(): string | null {
+    return this.active?.doc ? this.active.path : null;
+  }
+
+  add(tab: Tab, at = this.tabs.length): Tab {
+    const existing = this.tabs.find((t) => t.key === tab.key);
+    if (existing) return existing;
+    this.tabs.splice(at, 0, tab);
+    this.renderTabs();
+    this.area.onSession();
+    return tab;
+  }
+
+  saveView(): void {
+    if (this.active?.doc) this.active.view = this.editor.saveViewState();
+  }
+
+  show(tab: Tab | undefined): void {
+    this.saveView();
+    this.active = tab;
+    this.codeHost.hidden = !tab?.doc;
+    this.diffHost.hidden = !tab?.diff;
+    this.empty.hidden = !!tab;
+    this.splitButton.hidden = !tab;
+    this.renderDiffBar();
+    this.diffEditor.setModel(tab?.diff ?? null);
+    this.editor.setModel(tab?.doc?.model ?? null);
+    if (tab?.doc) {
+      this.editor.updateOptions({ readOnly: tab.doc.readOnly });
+      if (tab.view) this.editor.restoreViewState(tab.view);
+    }
+    this.renderTabs();
+    this.renderBreakpoints();
+    this.renderStopped();
+    if (this.area.focused === this) this.area.onActive(this.path);
+    this.area.onSession();
+  }
+
+  /** Retire l'onglet sans toucher au document ; montre son voisin s'il était affiché. */
+  remove(tab: Tab, showNext = true): void {
+    const i = this.tabs.indexOf(tab);
+    if (i < 0) return;
+    if (tab === this.active) this.saveView();
+    this.tabs.splice(i, 1);
+    if (tab === this.active) {
+      this.active = undefined;
+      this.editor.setModel(null);
+      this.diffEditor.setModel(null);
+      if (showNext) this.show(this.tabs[Math.min(i, this.tabs.length - 1)]);
+    } else this.renderTabs();
+  }
+
+  renderDiffBar(): void {
+    const toolbar = this.active?.diff?.toolbar;
+    this.diffBar.hidden = !toolbar;
+    this.diffBar.replaceChildren(...(toolbar ? [toolbar] : []));
+  }
+
+  renderTabs(): void {
+    this.tabBar.replaceChildren(
+      ...this.tabs.map((t) =>
+        h('div', {
+          class: `tab ${t === this.active ? 'active' : ''} ${t.doc && this.area.isDirty(t.doc) ? 'dirty' : ''}`,
+          role: 'tab',
+          ariaSelected: String(t === this.active),
+          title: relative(t.path),
+          draggable: true,
+          onclick: () => this.show(t),
+          onmousedown: (e: MouseEvent) => e.button === 1 && (e.preventDefault(), void this.area.requestClose(t, this)),
+          oncontextmenu: (e: MouseEvent) => this.menu(e, t),
+          ondragstart: (e: DragEvent) => {
+            e.dataTransfer!.effectAllowed = 'move';
+            e.dataTransfer!.setData('application/x-triskell-tab', '');
+            this.area.dragged = { tab: t, from: this };
+          },
+          ondragend: () => (this.area.dragged = undefined),
+        },
+          t.doc?.readOnly && icon('lock'),
+          h('span', {}, t.diff?.title ?? basename(t.path)),
+          h('span', { class: 'dot', title: 'Non enregistré' }),
+          iconButton('close', 'Fermer', () => void this.area.requestClose(t, this)),
+        ),
+      ),
+    );
+    this.tabBar.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  private menu(e: MouseEvent, tab: Tab): void {
+    contextMenu(e, [
+      ...(tab.doc ? [{ label: 'Ouvrir aussi de l’autre côté', run: () => void this.area.openAside(tab.path) }] : []),
+      ...(this.area.isSplit || this.tabs.length > 1 ? [{ label: 'Déplacer de l’autre côté', run: () => this.area.moveAside(tab, this) }] : []),
+      { label: 'Fermer', run: () => void this.area.requestClose(tab, this) },
+    ]);
+  }
+
+  /** Un onglet se dépose sur la barre (à la place visée), sur un côté, ou sur la moitié droite pour partager l'éditeur. */
+  private acceptDrops(): void {
+    const target = (e: DragEvent) => {
+      const over = (e.target as HTMLElement).closest?.('.tab-row');
+      if (over) {
+        const tabs = [...this.tabBar.children] as HTMLElement[];
+        const at = tabs.findIndex((t) => e.clientX < t.getBoundingClientRect().left + t.offsetWidth / 2);
+        return { at: at < 0 ? tabs.length : at, aside: false };
+      }
+      const box = this.element.getBoundingClientRect();
+      return { at: this.tabs.length, aside: !this.area.isSplit && e.clientX > box.left + box.width / 2 };
+    };
+    const mark = (kind = '') => (this.element.dataset.drop = kind);
+    // En phase de capture : Monaco ne doit pas voir passer l'onglet.
+    this.element.addEventListener('dragover', (e) => {
+      if (!this.area.dragged) return;
+      e.preventDefault();
+      e.stopPropagation();
+      mark((e.target as HTMLElement).closest?.('.tab-row') ? 'tabs' : target(e).aside ? 'right' : 'all');
+    }, true);
+    this.element.addEventListener('dragleave', (e) => !this.element.contains(e.relatedTarget as Node) && mark());
+    this.element.addEventListener('drop', (e) => {
+      const { dragged } = this.area;
+      mark();
+      if (!dragged) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const { at, aside } = target(e);
+      this.area.dragged = undefined;
+      if (aside) this.area.moveAside(dragged.tab, dragged.from);
+      else this.area.move(dragged.tab, dragged.from, this, at);
+    }, true);
+  }
+
+  // ---- points d'arrêt et ligne courante ----
+  renderBreakpoints(): void {
+    const list = (this.path && this.area.breakpoints.get(this.path)) || [];
+    this.bpDecorations.set(
+      list.map((b) => ({
+        range: new monaco.Range(b.line, 1, b.line, 1),
+        options: {
+          glyphMarginClassName: `bp ${b.condition ? 'bp-condition' : ''} ${b.verified === false ? 'bp-unverified' : ''}`,
+          glyphMarginHoverMessage: { value: b.condition ? `Arrêt si : \`${b.condition}\`` : 'Point d’arrêt (Maj+clic : condition)' },
+          stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+        },
+      })),
+    );
+  }
+
+  /** Les points d'arrêt suivent leur ligne pendant l'édition. */
+  private trackBreakpoints(): void {
+    const path = this.path;
+    const list = path && languageOf(path) ? this.area.breakpoints.get(path) : undefined;
+    if (!list?.length) return;
+    this.bpDecorations.getRanges().forEach((r, i) => list[i] && (list[i].line = r.startLineNumber));
+    const seen = new Set<number>();
+    const unique = list.filter((b) => !seen.has(b.line) && seen.add(b.line));
+    if (unique.length !== list.length) {
+      this.area.breakpoints.set(path!, unique);
+      this.area.renderBreakpoints();
+    }
+  }
+
+  renderStopped(): void {
+    const at = this.area.stoppedAt;
+    this.currentLine.set(
+      at && at.path === this.path
+        ? [{ range: new monaco.Range(at.line, 1, at.line, 1), options: { isWholeLine: true, className: 'debug-line', glyphMarginClassName: 'debug-arrow' } }]
+        : [],
+    );
+  }
+}
+
+/** Hors du dossier ouvert, seuls les réglages de l'utilisateur sont modifiables. */
+export const isReadOnly = (path: string) => !path.startsWith(`${workspace.root}/`) && !path.endsWith('/triskell/settings.json');

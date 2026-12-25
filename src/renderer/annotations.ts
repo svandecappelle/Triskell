@@ -4,6 +4,7 @@ import { diffLines, type LineChange } from '../shared/line-diff';
 import type { GitBlameCommit, GitStatus } from '../shared/types';
 import { api } from './context';
 import type { EditorArea } from './editor';
+import type { Group } from './editor-group';
 import { ago } from './git';
 import { toast } from './ui';
 
@@ -11,10 +12,43 @@ const NBSP = '\u00a0';
 const AUTHOR_WIDTH = 16;
 type Model = monaco.editor.ITextModel;
 
+/** Choix communs aux deux côtés. */
+const shown = { inline: localStorage.getItem('blame-inline') !== 'off', column: false };
+
+/** Un même réglage et un même état Git pour chaque côté de l'éditeur. */
 export class Annotations {
   onOpenChange: (path: string, line: number) => void = () => {};
   onCommit: (commit: GitBlameCommit) => void = () => {};
-  private status?: GitStatus;
+  status?: GitStatus;
+  private readonly sides: Side[] = [];
+
+  constructor(private readonly editors: EditorArea) {
+    editors.eachGroup((group) => this.sides.push(new Side(group, this)));
+  }
+
+  /** L'index, la branche ou le dossier a changé. */
+  update(status?: GitStatus): void {
+    this.status = status?.repo ? status : undefined;
+    for (const s of this.sides) void s.refresh();
+  }
+  private get side(): Side {
+    return this.sides.find((s) => s.group === this.editors.focused)!;
+  }
+  goToChange = (step: 1 | -1) => this.side.goToChange(step);
+  openCommit = () => this.side.openCommit();
+  toggleInline(): void {
+    shown.inline = !shown.inline;
+    localStorage.setItem('blame-inline', shown.inline ? 'on' : 'off');
+    for (const s of this.sides) s.redraw();
+  }
+  toggleColumn(): void {
+    shown.column = !shown.column;
+    if (shown.column && !this.side.tracked) toast('Ce fichier n’est pas suivi par Git');
+    for (const s of this.sides) s.redraw();
+  }
+}
+
+class Side {
   /** Lignes du fichier dans l'index ; absent s'il n'est pas suivi. */
   private base?: { model: Model; lines: string[] };
   private changes: LineChange[] = [];
@@ -25,11 +59,10 @@ export class Annotations {
   private request = 0;
   private diffTimer?: number;
   private blameTimer?: number;
-  private showInline = localStorage.getItem('blame-inline') !== 'off';
-  private showColumn = false;
 
-  constructor(private readonly editors: EditorArea) {
-    const { editor } = editors;
+  constructor(readonly group: Group, private readonly owner: Annotations) {
+    const { editor } = group;
+    editor.onDidChangeModel(() => void this.refresh());
     this.marks = editor.createDecorationsCollection();
     this.inline = editor.createDecorationsCollection();
     this.column = editor.createDecorationsCollection();
@@ -40,24 +73,22 @@ export class Annotations {
     });
     editor.onDidChangeCursorPosition(() => this.drawInline());
     editor.onMouseDown((e) => {
-      if (!e.event.leftButton || !e.target.element?.classList.contains('git-mark') || !e.target.position || !editors.path) return;
-      this.onOpenChange(editors.path, e.target.position.lineNumber);
+      if (!e.event.leftButton || !e.target.element?.classList.contains('git-mark') || !e.target.position || !group.path) return;
+      owner.onOpenChange(group.path, e.target.position.lineNumber);
     });
     const action = (id: string, label: string, order: number, run: () => unknown) => editor.addAction({ id, label, contextMenuGroupId: '9_git', contextMenuOrder: order, run: () => void run() });
     action('triskell.lineCommit', 'Git : voir le commit de cette ligne', 1, () => this.openCommit());
-    action('triskell.blameColumn', 'Git : afficher ou masquer l’auteur de chaque ligne', 2, () => this.toggleColumn());
+    action('triskell.blameColumn', 'Git : afficher ou masquer l’auteur de chaque ligne', 2, () => owner.toggleColumn());
   }
 
-  /** L'index, la branche ou le dossier a changé. */
-  update(status?: GitStatus): void {
-    this.status = status?.repo ? status : undefined;
-    void this.refresh();
+  get tracked(): boolean {
+    return !!this.base;
   }
 
   /** Recharge la référence du fichier affiché. */
   async refresh(): Promise<void> {
     const request = ++this.request;
-    const model = this.editors.editor.getModel();
+    const model = this.group.editor.getModel();
     const path = this.relative();
     if (this.base?.model !== model) this.base = undefined;
     if (this.blame?.model !== model) this.blame = undefined;
@@ -71,13 +102,13 @@ export class Annotations {
   }
 
   private relative(): string | null {
-    const { path } = this.editors;
-    return path && this.status && path.startsWith(`${this.status.root}/`) ? path.slice(this.status.root.length + 1) : null;
+    const { path } = this.group;
+    return path && this.owner.status && path.startsWith(`${this.owner.status.root}/`) ? path.slice(this.owner.status.root.length + 1) : null;
   }
 
   // ---- marge ----
   private drawChanges(): void {
-    const model = this.editors.editor.getModel();
+    const model = this.group.editor.getModel();
     const { base } = this;
     this.changes = base && base.model === model ? diffLines(base.lines, model.getLinesContent()) : [];
     this.marks.set(this.changes.map((c) => {
@@ -101,7 +132,7 @@ export class Annotations {
 
   /** Va à la modification suivante (1) ou précédente (-1), en boucle. */
   goToChange(step: 1 | -1): void {
-    const { editor } = this.editors;
+    const { editor } = this.group;
     if (!this.changes.length) return toast('Aucune modification dans ce fichier');
     const lines = this.changes.map((c) => (c.count ? c.start + 1 : Math.max(1, c.start)));
     const here = editor.getPosition()?.lineNumber ?? 1;
@@ -114,31 +145,31 @@ export class Annotations {
   // ---- blame ----
   private scheduleBlame(delay: number): void {
     clearTimeout(this.blameTimer);
-    if (this.showInline || this.showColumn) this.blameTimer = window.setTimeout(() => void this.loadBlame(), delay);
+    if (shown.inline || shown.column) this.blameTimer = window.setTimeout(() => void this.loadBlame(), delay);
     this.drawInline();
   }
 
   private async loadBlame(): Promise<void> {
-    const model = this.editors.editor.getModel();
+    const model = this.group.editor.getModel();
     const path = this.relative();
     if (!model || path === null || this.base?.model !== model) return;
     const version = model.getVersionId();
     const found = await api.gitBlame(path, model.getValue()).catch(() => null);
     // Le texte ou l'onglet a pu changer entre-temps : une autre demande suit.
-    if (model !== this.editors.editor.getModel() || version !== model.getVersionId()) return;
+    if (model !== this.group.editor.getModel() || version !== model.getVersionId()) return;
     this.blame = found ? { model, version, ...found } : undefined;
     this.drawBlame();
   }
 
   private commitAt(line: number): GitBlameCommit | undefined {
     const b = this.blame;
-    return b && b.model === this.editors.editor.getModel() && b.version === b.model.getVersionId() ? b.commits[b.lines[line - 1]] : undefined;
+    return b && b.model === this.group.editor.getModel() && b.version === b.model.getVersionId() ? b.commits[b.lines[line - 1]] : undefined;
   }
 
   private drawBlame(): void {
     this.drawInline();
     const b = this.blame;
-    if (!this.showColumn || !b) return this.column.clear();
+    if (!shown.column || !b) return this.column.clear();
     const label = ({ hash, author, time }: GitBlameCommit) => {
       const name = hash ? author : 'Non validé';
       return `${(name.length > AUTHOR_WIDTH ? `${name.slice(0, AUTHOR_WIDTH - 1)}…` : name).padEnd(AUTHOR_WIDTH)} ${hash ? new Date(time * 1000).toLocaleDateString('fr', { day: '2-digit', month: '2-digit', year: '2-digit' }) : ''.padEnd(8)} `;
@@ -155,9 +186,9 @@ export class Annotations {
   }
 
   private drawInline(): void {
-    const { editor } = this.editors;
+    const { editor } = this.group;
     const line = editor.getPosition()?.lineNumber;
-    const commit = this.showInline && line ? this.commitAt(line) : undefined;
+    const commit = shown.inline && line ? this.commitAt(line) : undefined;
     if (!commit) return this.inline.clear();
     const end = editor.getModel()!.getLineMaxColumn(line!);
     const text = commit.hash ? `${commit.author}, ${ago(commit.time)} · ${commit.subject}` : 'Pas encore validé';
@@ -167,23 +198,16 @@ export class Annotations {
     }]);
   }
 
-  toggleInline(): void {
-    this.showInline = !this.showInline;
-    localStorage.setItem('blame-inline', this.showInline ? 'on' : 'off');
-    this.scheduleBlame(0);
-  }
-  toggleColumn(): void {
-    this.showColumn = !this.showColumn;
-    if (this.showColumn && !this.base) toast('Ce fichier n’est pas suivi par Git');
+  redraw(): void {
     this.drawBlame();
     this.scheduleBlame(0);
   }
 
   async openCommit(): Promise<void> {
-    if (!this.showInline && !this.showColumn) await this.loadBlame();
-    const commit = this.commitAt(this.editors.editor.getPosition()?.lineNumber ?? 1);
+    if (!shown.inline && !shown.column) await this.loadBlame();
+    const commit = this.commitAt(this.group.editor.getPosition()?.lineNumber ?? 1);
     if (!commit) toast('Auteur inconnu pour cette ligne');
     else if (!commit.hash) toast('Cette ligne n’est pas encore validée');
-    else this.onCommit(commit);
+    else this.owner.onCommit(commit);
   }
 }

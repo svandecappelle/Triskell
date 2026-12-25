@@ -142,3 +142,16 @@ export function contextMenu(e: MouseEvent, items: { label: string; run: () => vo
   addEventListener('mousedown', outside, true);
   addEventListener('keydown', escape, true);
 }
+
+/** Séparateur que l'on fait glisser. */
+export function resizable(handle: HTMLElement, apply: (e: PointerEvent) => void): void {
+  handle.addEventListener('pointerdown', (e) => {
+    handle.setPointerCapture(e.pointerId);
+    const stop = () => {
+      handle.removeEventListener('pointermove', apply);
+      handle.removeEventListener('pointerup', stop);
+    };
+    handle.addEventListener('pointermove', apply);
+    handle.addEventListener('pointerup', stop);
+  });
+}

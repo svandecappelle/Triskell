@@ -75,6 +75,8 @@ function menu(window: BrowserWindow): Menu {
     {
       label: 'Affichage',
       submenu: [
+        item('Partager l’éditeur en deux', 'editor.split', 'Ctrl+\\'),
+        item('Déplacer l’onglet de l’autre côté', 'editor.moveAside'),
         item('Panneau inférieur', 'view.panel', 'Ctrl+J'),
         sep,
         item('Choisir un thème…', 'theme.pick'),

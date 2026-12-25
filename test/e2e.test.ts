@@ -1,5 +1,5 @@
 /** Parcours dans l'application réelle, sans affichage. Captures dans $TRISKELL_SHOTS ; $TRISKELL_BINARY teste un paquet construit. */
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { describe, expect, test, type TestContext } from 'vitest';
@@ -394,6 +394,7 @@ describe.concurrent('application', () => {
     await openFile(page, 'app.py');
     await cursor(page, 5, 1);
     await page.keyboard.type('# brouillon\n');
+    await until(() => existsSync(join(home, 'sessions')) && readdirSync(join(home, 'sessions')).some((f) => f.endsWith('.json')), 'première sauvegarde');
     await until(() => session().data.tabs.some((t: any) => t.unsaved?.text.includes('# brouillon\n')), 'session écrite pendant la frappe');
     expect(statSync(session().file).mode & 0o777).toBe(0o600);
 
@@ -474,6 +475,142 @@ describe.concurrent('application', () => {
     await until(async () => (await tabs()).join() === 'app.py,main.go', 'retour au premier dossier');
     expect(await value(page)).toContain('# second brouillon');
     expect(third.errors).toEqual([]);
+  });
+
+  test('éditeur partagé : même fichier des deux côtés, déplacements, fermeture, session', async (ctx) => {
+    const root = project();
+    const first = await launch(ctx, root);
+    let { page } = first;
+    const side = (i: number) => page.locator('.editor-group').nth(i);
+    const tabs = async () => {
+      const out: string[] = [];
+      for (const g of await page.locator('.editor-group').all()) out.push((await g.locator('.tab').allInnerTexts()).map((t) => t.trim()).join(','));
+      return out;
+    };
+    const text = (i: number) => page.evaluate((n) => (window as any).__triskell.editors.groups[n].editor.getValue() as string, i);
+    const focused = () => page.evaluate(() => { const e = (window as any).__triskell.editors; return e.groups.indexOf(e.focused) as number; });
+    await openFile(page, 'main.go');
+    await ready(page, has('gopls') ? 'gopls' : 'triskell-go');
+    await cursor(page, 7);
+    await page.keyboard.press('F9');
+    await page.keyboard.press('Control+\\');
+    await until(async () => (await tabs()).length === 2, 'partage');
+    expect([await tabs(), await focused()]).toEqual([['main.go', 'main.go'], 1]);
+    // Frappe à droite : texte, état et points d'arrêt suivent à gauche.
+    await cursor(page, 1);
+    await page.keyboard.type('// partagé\n');
+    expect(await text(0)).toBe(await text(1));
+    expect(await text(0)).toMatch(/^\/\/ partagé\n/);
+    expect(await page.locator('.tab.dirty').count()).toBe(2);
+    expect(await page.evaluate(() => [...(window as any).__triskell.editors.breakpoints.values()].flat().map((b: any) => b.line))).toEqual([8]);
+    for (const i of [0, 1]) await side(i).locator('.bp').waitFor();
+
+    // Le côté utilisé reçoit les fichiers ; l'autre ne bouge pas.
+    await openFile(page, 'main_test.go');
+    expect(await tabs()).toEqual(['main.go', 'main.go,main_test.go']);
+    await first.shot('partage');
+    // Fermer un des deux onglets d'un fichier modifié ne demande rien et garde le texte.
+    await first.app.evaluate(({ dialog }) => { dialog.showMessageBox = (() => { throw new Error('question inattendue'); }) as any; });
+    await side(1).locator('.tab:has-text("main.go") [title="Fermer"]').first().click();
+    await until(async () => (await tabs()).join('|') === 'main.go|main_test.go', 'onglet de droite fermé');
+    expect(await text(0)).toMatch(/^\/\/ partagé\n/);
+    // Définition depuis le côté droit : elle s'ouvre à droite, dans le même document.
+    await cursor(page, 6, 6);
+    await page.keyboard.press('F12');
+    await until(async () => (await tabs()).join('|') === 'main.go|main_test.go,main.go', 'définition à droite');
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.getPosition().lineNumber)).toBe(6);
+    await page.keyboard.press('Control+1');
+    expect(await focused()).toBe(0);
+    await page.keyboard.press('Control+2');
+    expect(await focused()).toBe(1);
+
+    // Glisser : d'un côté à l'autre, puis réordonner.
+    await side(1).locator('.tab:has-text("main_test.go")').dragTo(side(0).locator('.tab').first(), { targetPosition: { x: 5, y: 10 } });
+    await until(async () => (await tabs()).join('|') === 'main_test.go,main.go|main.go', 'onglet déplacé');
+    await side(0).locator('.tab:has-text("main_test.go")').dragTo(side(0).locator('.tab-row > .icon-button'));
+    await until(async () => (await tabs()).join('|') === 'main.go,main_test.go|main.go', 'onglets réordonnés');
+    // Le dernier onglet parti, le côté se referme ; la moitié droite de l'éditeur le rouvre.
+    await side(1).locator('.tab').dragTo(side(0).locator('.editor-host:not([hidden])'));
+    await until(async () => (await tabs()).join('|') === 'main.go,main_test.go', 'côté refermé');
+    const box = (await side(0).locator('.editor-host:not([hidden])').boundingBox())!;
+    await side(0).locator('.tab:has-text("main_test.go")').dragTo(side(0).locator('.editor-host:not([hidden])'), { targetPosition: { x: box.width * 0.8, y: box.height / 2 } });
+    await until(async () => (await tabs()).join('|') === 'main.go|main_test.go', 'partage par glisser');
+    expect(await text(0)).toMatch(/^\/\/ partagé\n/);
+    expect(await text(1)).toBe(FILES['main_test.go']);
+    await page.keyboard.press('Control+1');
+    await page.click('.tree .row:has-text("app.py")', { button: 'right' });
+    await page.click('.context-menu >> text=Ouvrir de l’autre côté');
+    await until(async () => (await tabs()).join('|') === 'main.go|main_test.go,app.py', 'ouvert depuis l’explorateur');
+
+    // La largeur se règle, et tout revient après un arrêt brutal.
+    const handle = (await page.locator('.editor-area > .handle').boundingBox())!;
+    await page.mouse.move(handle.x, handle.y + 60);
+    await page.mouse.down();
+    await page.mouse.move(handle.x - 60, handle.y + 60, { steps: 3 });
+    await page.mouse.up();
+    const width = (await side(0).boundingBox())!.width;
+    expect(Math.abs(width - (handle.x - 60 - (await side(0).boundingBox())!.x))).toBeLessThan(3);
+    await page.waitForTimeout(1200);
+    expect(first.errors).toEqual([]);
+    const dead = new Promise((r) => first.app.process().once('exit', r));
+    first.app.process().kill('SIGKILL');
+    await dead;
+    const second = await launch(ctx, root, { home: first.home });
+    page = second.page;
+    await until(async () => (await tabs()).join('|') === 'main.go|main_test.go,app.py', 'deux côtés rétablis');
+    await page.waitForSelector('.tab.dirty');
+    expect([await focused(), await page.locator('.tab.dirty').count(), await text(1)]).toEqual([1, 1, FILES['app.py']]);
+    expect(await text(0)).toMatch(/^\/\/ partagé\n/);
+    expect(Math.abs((await side(0).boundingBox())!.width - width)).toBeLessThan(3);
+
+    // Un fichier renommé garde sa place des deux côtés.
+    await page.keyboard.press('Control+1');
+    await page.keyboard.press('Control+\\');
+    await until(async () => (await tabs()).join('|') === 'main.go|main_test.go,app.py,main.go', 'même fichier à droite');
+    await page.evaluate(([a, b]) => (window as any).triskell.call('renameEntry', [a, b]).then(() => (window as any).__triskell.editors.renamed(a, b)), [join(root, 'main.go'), join(root, 'autre.go')]);
+    await until(async () => (await tabs()).join('|') === 'autre.go|main_test.go,app.py,autre.go', 'renommé des deux côtés');
+    expect(await text(1)).toMatch(/^\/\/ partagé\n/);
+    expect(second.errors).toEqual([]);
+  });
+
+  test('éditeur partagé et Git : comparaison à gauche, frappe à droite, auteurs des deux côtés', async (ctx) => {
+    const root = tempDir('triskell-partage-git-');
+    const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    for (const args of [['init', '-q'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'Camille'], ['config', 'commit.gpgsign', 'false']]) git(...args);
+    const lines = Array.from({ length: 20 }, (_, i) => `ligne ${i + 1}`);
+    writeFileSync(join(root, 'a.txt'), `${lines.join('\n')}\n`);
+    git('add', '-A');
+    git('commit', '-qm', 'départ');
+    writeFileSync(join(root, 'a.txt'), `${lines.with(1, 'deux').join('\n')}\n`);
+    const { page, errors, shot } = await launch(ctx, root);
+    const side = (i: number) => page.locator('.editor-group').nth(i);
+    await page.click('.activity [title="Git"]');
+    await page.locator('.git-changes .row:has-text("a.txt")').click();
+    await side(0).locator('.diff-tools:has-text("Bloc 1 sur 1")').waitFor();
+    await page.click('.activity [title="Explorateur"]');
+    await page.click('.tree .row:has-text("a.txt")', { button: 'right' });
+    await page.click('.context-menu >> text=Ouvrir de l’autre côté');
+    await side(1).locator('.git-mark').first().waitFor();
+    await cursor(page, 18);
+    await page.keyboard.press('End');
+    await page.keyboard.type(' bis');
+    await page.keyboard.press('Control+s');
+    await side(0).locator('.diff-tools:has-text("sur 2")').waitFor();
+    // La main reste à droite, et la frappe y continue.
+    await page.keyboard.type(' ter');
+    expect(await value(page)).toContain('ligne 18 bis ter');
+    expect(await page.locator('.editor-group.focused .tab').innerText().then((t) => t.trim())).toBe('a.txt');
+    await shot('partage-git');
+    // Les outils de gauche agissent sur la comparaison de gauche.
+    await page.keyboard.press('Control+s');
+    await side(0).locator('[title="Bloc suivant"]').click();
+    await side(0).locator('text=Indexer ce bloc').click();
+    await until(() => git('diff', '--cached') !== '', 'bloc indexé');
+    await page.keyboard.press('Control+2');
+    await page.keyboard.press('Control+\\');
+    await until(async () => (await side(0).locator('.tab').count()) === 2, 'même fichier à gauche');
+    for (const i of [0, 1]) await until(async () => (await side(i).locator('.blame-inline').count()) > 0, `auteur, côté ${i}`);
+    expect(errors).toEqual([]);
   });
 
   test('Go : définition, références, renommage, survol, symboles et mise en forme', async (ctx) => {

@@ -132,12 +132,15 @@ export interface LspServer {
 export interface Session {
   tabs: {
     path: string;
+    /** 1 : côté droit de l'éditeur partagé. */
+    side?: number;
     /** Position du curseur et défilement, au format de Monaco. */
     view?: unknown;
     /** Texte non enregistré, et date du fichier dont il part. */
     unsaved?: { text: string; mtime: number };
   }[];
   active?: string;
+  split?: { active?: string; focused: boolean; ratio: number };
   breakpoints: { path: string; line: number; condition?: string }[];
 }
 export interface MainEvents {

@@ -3,8 +3,9 @@ import type { Breakpoints } from '../shared/dap';
 import { BUILTIN, COLOR_KEYS, SYNTAX_KEYS } from '../shared/themes';
 import type { Edit } from '../shared/search';
 import type { Session } from '../shared/types';
-import { api, basename, languageOf, relative, workspace } from './context';
-import { ask, attempt, cleanError, h, icon, iconButton, toast } from './ui';
+import { api, basename, languageOf, workspace } from './context';
+import { type Doc, Group, isReadOnly, type Tab } from './editor-group';
+import { ask, attempt, cleanError, h, resizable, toast } from './ui';
 
 (self as any).MonacoEnvironment = { getWorker: (_: string, label: string) => new Worker(label === 'json' ? 'json.worker.js' : 'editor.worker.js') };
 
@@ -36,108 +37,198 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
   }],
 });
 
-interface Tab {
-  key: string;
-  path: string;
-  model?: monaco.editor.ITextModel;
-  diff?: { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel; title: string; toolbar?: HTMLElement };
-  view?: monaco.editor.ICodeEditorViewState | null;
-  saved: number;
-  mtime: number;
-  readOnly: boolean;
-}
-
 export interface Position {
   line: number;
   column?: number;
 }
 
+/** Documents ouverts, répartis sur un ou deux côtés. */
 export class EditorArea {
-  readonly element: HTMLElement;
-  readonly editor: monaco.editor.IStandaloneCodeEditor;
+  readonly element = h('main', { class: 'editor-area' });
   readonly breakpoints: Breakpoints = new Map();
+  stoppedAt?: { path: string; line: number };
+  dragged?: { tab: Tab; from: Group };
   onActive: (path: string | null) => void = () => {};
+  onCursor: () => void = () => {};
+  onDiffCursor: () => void = () => {};
   onBreakpoints: (path: string) => void = () => {};
   onSaved: (path: string) => void = () => {};
   /** Onglets, curseur, défilement, texte ou points d'arrêt : la session a changé. */
   onSession: () => void = () => {};
   formatter: (model: monaco.editor.ITextModel) => Promise<void> = async () => {};
 
-  private readonly diffEditor: monaco.editor.IStandaloneDiffEditor;
-  private readonly tabBar = h('div', { class: 'tabs', role: 'tablist' });
-  // monaco-component : les menus de Monaco s'attachent ici, hors de .monaco-editor, et y prennent leurs couleurs.
-  private readonly codeHost = h('div', { class: 'editor-host monaco-component' });
-  private readonly diffBar = h('div', { class: 'diff-bar', hidden: true });
-  private readonly diffHost = h('div', { class: 'editor-host monaco-component', hidden: true });
-  private readonly empty = h('div', { class: 'empty' });
-  private tabs: Tab[] = [];
-  private active?: Tab;
-  private bpDecorations: monaco.editor.IEditorDecorationsCollection;
-  private currentLine: monaco.editor.IEditorDecorationsCollection;
-  private stoppedAt?: { path: string; line: number };
-  private opening = new Map<string, Promise<Tab>>();
+  /** Côtés visibles, de gauche à droite. */
+  private groups: Group[] = [];
+  /** Dernier côté utilisé : il reçoit les fichiers ouverts et les commandes. */
+  private current: Group;
+  /** Second côté refermé, gardé pour le prochain partage. */
+  private spare?: Group;
+  private readonly handle = h('div', { class: 'handle vertical', role: 'separator' });
+  private ratio = 0.5;
+  private readonly watchers: ((group: Group) => void)[] = [];
+  private readonly docs = new Map<string, Doc>();
+  private readonly opening = new Map<string, Promise<Doc>>();
+  private fontOptions: monaco.editor.IEditorOptions = {};
 
   constructor() {
-    const options: monaco.editor.IEditorOptions = {
-      automaticLayout: true,
-      glyphMargin: true,
-      minimap: { enabled: true },
-      scrollBeyondLastLine: false,
-      smoothScrolling: true,
-      bracketPairColorization: { enabled: true },
-      stickyScroll: { enabled: true },
-      fixedOverflowWidgets: true,
-    };
-    this.editor = monaco.editor.create(this.codeHost, { ...options, model: null });
-    this.diffEditor = monaco.editor.createDiffEditor(this.diffHost, { ...options, readOnly: true, originalEditable: false });
-    this.diffEditor.getModifiedEditor().onDidChangeCursorPosition(() => this.onDiffCursor());
-    this.bpDecorations = this.editor.createDecorationsCollection();
-    this.currentLine = this.editor.createDecorationsCollection();
-    this.element = h('main', { class: 'editor-area' }, this.tabBar, this.codeHost, this.diffBar, this.diffHost, this.empty);
-    this.empty.append(
-      h('h1', {}, 'Triskell'),
-      h('p', {}, 'Ctrl+P pour ouvrir un fichier, Ctrl+Maj+P pour toutes les commandes.'),
-    );
-
-    this.editor.onMouseDown((e) => {
-      if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN || !e.target.position) return;
-      const line = e.target.position.lineNumber;
-      if (e.event.shiftKey || e.event.rightButton) void this.editCondition(line);
-      else this.toggleBreakpoint(line);
+    this.current = new Group(this);
+    this.groups = [this.current];
+    this.element.append(this.current.element);
+    this.current.element.classList.add('focused');
+    resizable(this.handle, (e) => {
+      const box = this.element.getBoundingClientRect();
+      this.ratio = Math.max(0.15, Math.min(0.85, (e.clientX - box.left) / box.width));
+      this.layout();
+      this.onSession();
     });
-    this.editor.onDidChangeModelContent(() => this.trackBreakpoints());
-    this.editor.onDidChangeCursorPosition(() => this.onSession());
-    this.editor.onDidScrollChange(() => this.onSession());
     monaco.editor.registerEditorOpener({
-      openCodeEditor: async (_source, resource, target) => {
+      openCodeEditor: async (source, resource, target) => {
         if (resource.scheme !== 'file') return false;
+        const from = this.groups.find((g) => g.editor === source);
+        if (from) this.focus(from);
         const at = target && ('startLineNumber' in target ? { line: target.startLineNumber, column: target.startColumn } : { line: target.lineNumber, column: target.column });
         await attempt(() => this.open(resource.fsPath, at));
         return true;
       },
     });
-    this.show(undefined);
+    this.current.show(undefined);
   }
 
+  // ---- côtés ----
+  get focused(): Group {
+    return this.current;
+  }
+  get editor(): monaco.editor.IStandaloneCodeEditor {
+    return this.current.editor;
+  }
   get path(): string | null {
-    return this.active?.model ? this.active.path : null;
+    return this.current.path;
   }
-  get openPaths(): string[] {
-    return this.tabs.filter((t) => t.model).map((t) => t.path);
+  get isSplit(): boolean {
+    return this.groups.length > 1;
   }
+  /** Appelle `watch` pour chaque côté, présent ou à venir. */
+  eachGroup(watch: (group: Group) => void): void {
+    this.watchers.push(watch);
+    [...this.groups, ...(this.spare ? [this.spare] : [])].forEach(watch);
+  }
+
+  focus(group: Group): void {
+    if (group === this.current || !this.groups.includes(group)) return;
+    this.current = group;
+    for (const g of this.groups) g.element.classList.toggle('focused', g === group);
+    this.onActive(this.path);
+    this.onSession();
+  }
+
+  /** Va au côté gauche (0) ou droit (1). */
+  focusSide(side: number): void {
+    const group = this.groups[side];
+    if (!group) return;
+    this.focus(group);
+    (group.active?.diff ? group.diffEditor : group.editor).focus();
+  }
+
+  private layout(): void {
+    this.element.classList.toggle('split', this.isSplit);
+    this.groups.forEach((g, i) => (g.element.style.flexGrow = String(!this.isSplit ? 1 : i ? 1 - this.ratio : this.ratio)));
+  }
+
+  /** L'autre côté, ouvert à droite au besoin. */
+  private other(): Group {
+    const found = this.groups.find((g) => g !== this.current);
+    if (found) return found;
+    let group = this.spare;
+    this.spare = undefined;
+    if (!group) {
+      group = new Group(this);
+      group.editor.updateOptions(this.fontOptions);
+      group.diffEditor.updateOptions(this.fontOptions);
+      for (const watch of this.watchers) watch(group);
+    }
+    this.groups.push(group);
+    this.element.append(this.handle, group.element);
+    group.show(undefined);
+    this.layout();
+    return group;
+  }
+
+  /** Referme un côté sans onglet. */
+  private settle(): void {
+    const gone = this.isSplit ? this.groups.find((g) => !g.tabs.length) : undefined;
+    if (!gone) return;
+    const hadFocus = gone.element.contains(document.activeElement);
+    this.groups = this.groups.filter((g) => g !== gone);
+    this.handle.remove();
+    gone.element.remove();
+    gone.element.classList.remove('focused');
+    this.spare = gone;
+    this.layout();
+    if (this.current === gone) this.focus(this.groups[0]);
+    if (hadFocus) this.focusSide(0);
+  }
+
+  /** Montre le fichier affiché des deux côtés, au même endroit. */
+  split(): void {
+    const from = this.current;
+    const tab = from.active;
+    if (!tab) return;
+    if (tab.diff) {
+      if (this.isSplit || from.tabs.length > 1) return this.moveAside(tab, from);
+      return toast('Ouvrez un autre fichier pour placer cette comparaison à côté');
+    }
+    from.saveView();
+    const to = this.other();
+    const copy = to.add({ key: tab.key, path: tab.path, doc: tab.doc, view: tab.view });
+    to.show(copy);
+    this.focusSide(this.groups.indexOf(to));
+  }
+
+  async openAside(path: string): Promise<void> {
+    const doc = await this.document(path);
+    const to = this.other();
+    to.show(to.add({ key: path, path, doc }));
+    this.focusSide(this.groups.indexOf(to));
+  }
+
+  moveAside(tab: Tab, from: Group): void {
+    this.focus(from);
+    this.move(tab, from, this.other());
+  }
+
+  move(tab: Tab, from: Group, to: Group, at = to.tabs.length): void {
+    const old = from.tabs.indexOf(tab);
+    if (old < 0) return;
+    from.remove(tab, from !== to);
+    to.show(to.add(tab, from === to && old < at ? at - 1 : at));
+    this.settle();
+    this.focusSide(this.groups.indexOf(to));
+    this.onSession();
+  }
+
+  // ---- documents ----
   get dirtyCount(): number {
-    return this.tabs.filter((t) => this.isDirty(t)).length;
+    return [...this.docs.values()].filter((d) => this.isDirty(d)).length;
+  }
+  isDirty(doc: Doc): boolean {
+    return doc.model.getAlternativeVersionId() !== doc.saved;
+  }
+  /** Éditeur qui affiche ce modèle, s'il y en a un. */
+  showing(model: monaco.editor.ITextModel): monaco.editor.IStandaloneCodeEditor | undefined {
+    return [this.current, ...this.groups].find((g) => g.editor.getModel() === model)?.editor;
   }
 
   setFontSize(fontSize: number): void {
-    const options = { fontSize, fontFamily: "'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace" };
-    this.editor.updateOptions(options);
-    this.diffEditor.updateOptions(options);
+    this.fontOptions = { fontSize, fontFamily: "'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace" };
+    for (const g of [...this.groups, ...(this.spare ? [this.spare] : [])]) {
+      g.editor.updateOptions(this.fontOptions);
+      g.diffEditor.updateOptions(this.fontOptions);
+    }
   }
 
   applySettings(): void {
     const { tabSize } = workspace.settings;
-    for (const t of this.tabs) t.model?.updateOptions({ tabSize });
+    for (const d of this.docs.values()) d.model.updateOptions({ tabSize });
   }
 
   /** Modèle partagé avec les serveurs de langage ; chargé depuis le disque au besoin. */
@@ -159,30 +250,38 @@ export class EditorArea {
     return model;
   }
 
+  /** Ouvre un fichier du côté utilisé en dernier. */
   async open(path: string, at?: Position): Promise<void> {
-    const tab = await this.load(path);
-    this.show(tab);
+    const doc = await this.document(path);
+    const group = this.current;
+    group.show(group.add({ key: path, path, doc }));
     if (at) {
       const position = { lineNumber: at.line, column: at.column ?? 1 };
-      this.editor.setPosition(position);
-      this.editor.revealPositionInCenterIfOutsideViewport(position);
+      group.editor.setPosition(position);
+      group.editor.revealPositionInCenterIfOutsideViewport(position);
     }
-    this.editor.focus();
+    group.editor.focus();
   }
 
-  /** Ajoute l'onglet sans l'afficher. */
-  load(path: string): Promise<Tab> {
-    const existing = this.tabs.find((t) => t.key === path);
+  /** Ajoute un onglet sans l'afficher, si le fichier n'en a pas déjà un. */
+  async load(path: string): Promise<Doc> {
+    const doc = await this.document(path);
+    if (!this.groups.some((g) => g.tabs.some((t) => t.doc === doc))) this.current.add({ key: path, path, doc });
+    return doc;
+  }
+
+  private document(path: string): Promise<Doc> {
+    const existing = this.docs.get(path);
     if (existing) return Promise.resolve(existing);
     let pending = this.opening.get(path);
     if (!pending) {
-      pending = this.createTab(path).finally(() => this.opening.delete(path));
+      pending = this.createDoc(path).finally(() => this.opening.delete(path));
       this.opening.set(path, pending);
     }
     return pending;
   }
 
-  private async createTab(path: string, unsaved?: { text: string; mtime: number }): Promise<Tab> {
+  private async createDoc(path: string, unsaved?: { text: string; mtime: number }): Promise<Doc> {
     const { text, mtime } = await api.readFile(path).catch((e) => {
       if (unsaved) return { text: '', mtime: unsaved.mtime };
       throw e;
@@ -191,34 +290,48 @@ export class EditorArea {
     let model = monaco.editor.getModel(uri);
     if (!model) model = this.createModel(uri, text);
     else if (model.getValue() !== text) model.setValue(text);
-    const tab: Tab = {
-      key: path,
-      path,
-      model,
-      saved: model.getAlternativeVersionId(),
-      mtime,
-      readOnly: !path.startsWith(`${workspace.root}/`) && !path.endsWith('/triskell/settings.json'),
-    };
-    model.onDidChangeContent(() => this.renderTabs());
+    const doc: Doc = { path, model, saved: model.getAlternativeVersionId(), mtime, readOnly: isReadOnly(path) };
+    model.onDidChangeContent(() => this.changed());
     if (unsaved && unsaved.text !== model.getValue()) {
       // Annuler (Ctrl+Z) ramène au texte du disque ; la date d'origine fait signaler un conflit s'il a changé entre-temps.
       model.pushEditOperations([], [{ range: model.getFullModelRange(), text: unsaved.text }], () => null);
       model.pushStackElement();
-      tab.mtime = unsaved.mtime;
+      doc.mtime = unsaved.mtime;
     }
-    this.tabs.push(tab);
-    this.renderTabs();
-    return tab;
+    this.docs.set(path, doc);
+    return doc;
   }
 
+  /** Un document ou la liste des onglets a changé. */
+  private changed(): void {
+    for (const g of this.groups) g.renderTabs();
+    void api.setDirty(this.dirtyCount);
+    this.onSession();
+  }
+
+  /** Libère un document que plus aucun onglet ne montre. */
+  private release(doc: Doc): void {
+    if (this.groups.some((g) => g.tabs.some((t) => t.doc === doc))) return;
+    this.docs.delete(doc.path);
+    doc.model.dispose();
+  }
+
+  // ---- session ----
   session(): Session {
+    for (const g of this.groups) g.saveView();
+    const seen = new Set<Doc>();
     return {
-      tabs: this.tabs.filter((t) => t.model).map((t) => ({
-        path: t.path,
-        view: (t === this.active ? this.editor.saveViewState() : t.view) ?? undefined,
-        unsaved: this.isDirty(t) ? { text: t.model!.getValue(), mtime: t.mtime } : undefined,
+      tabs: this.groups.flatMap((g, side) => g.tabs.filter((t) => t.doc).map((t) => {
+        const first = !seen.has(t.doc!) && !!seen.add(t.doc!);
+        return {
+          path: t.path,
+          side: side || undefined,
+          view: t.view ?? undefined,
+          unsaved: first && this.isDirty(t.doc!) ? { text: t.doc!.model.getValue(), mtime: t.doc!.mtime } : undefined,
+        };
       })),
-      active: this.path ?? undefined,
+      active: this.groups[0].path ?? undefined,
+      split: this.isSplit ? { active: this.groups[1].path ?? undefined, focused: this.current === this.groups[1], ratio: this.ratio } : undefined,
       breakpoints: [...this.breakpoints].flatMap(([path, list]) => list.map(({ line, condition }) => ({ path, line, condition }))),
     };
   }
@@ -227,200 +340,193 @@ export class EditorArea {
   async restore(session: Session): Promise<string[]> {
     const recovered: string[] = [];
     for (const { path, line, condition } of session.breakpoints) this.breakpoints.set(path, [...(this.breakpoints.get(path) ?? []), { line, condition }]);
-    for (const { path, view, unsaved } of session.tabs) {
+    const [left] = this.groups;
+    if (session.split) this.ratio = session.split.ratio;
+    for (const { path, side, view, unsaved } of session.tabs) {
       // Un fichier supprimé depuis ne revient que s'il portait du texte à sauver.
-      const tab = await (unsaved ? this.createTab(path, unsaved) : this.load(path)).catch(() => undefined);
-      if (!tab) continue;
-      tab.view = view as Tab['view'];
-      if (unsaved && this.isDirty(tab)) recovered.push(path);
+      const doc = this.docs.get(path) ?? (await this.createDoc(path, unsaved).catch(() => undefined));
+      if (!doc) continue;
+      (side ? this.other() : left).add({ key: path, path, doc, view: view as Tab['view'] });
+      if (unsaved && this.isDirty(doc)) recovered.push(path);
     }
-    const active = this.tabs.find((t) => t.path === session.active) ?? this.tabs[0];
-    if (active) this.show(active);
+    const active = [session.active, session.split?.active];
+    this.groups.forEach((g, i) => g.show(g.tabs.find((t) => t.path === active[i]) ?? g.tabs[0]));
+    if (session.split?.focused && this.isSplit) this.focus(this.groups[1]);
+    this.settle();
+    this.changed();
     for (const path of this.breakpoints.keys()) this.onBreakpoints(path);
     return recovered;
   }
 
-  /** Textes modifiés et pas encore enregistrés, par chemin. */
-  unsaved(): Record<string, string> {
-    return Object.fromEntries(this.tabs.filter((t) => this.isDirty(t)).map((t) => [t.path, t.model!.getValue()]));
+  // ---- comparaisons ----
+  /** Côté qui montre la comparaison dotée d'outils, sinon une comparaison quelconque. */
+  private get diffEditor(): monaco.editor.IStandaloneCodeEditor {
+    const group = this.groups.find((g) => g.active?.diff?.toolbar) ?? this.groups.find((g) => g.active?.diff) ?? this.current;
+    return group.diffEditor.getModifiedEditor();
   }
-
-  /** Modifie un fichier ouvert sans l'enregistrer ; Ctrl+Z annule. */
-  edit(path: string, edits: Edit[]): void {
-    const { model } = this.tabs.find((t) => t.model && t.path === path)!;
-    model!.pushStackElement();
-    model!.pushEditOperations([], edits.map((e) => ({ range: monaco.Range.fromPositions(model!.getPositionAt(e.start), model!.getPositionAt(e.end)), text: e.text })), () => null);
-    model!.pushStackElement();
-  }
-
   /** Ligne du curseur dans la version modifiée de la comparaison affichée. */
   get diffLine(): number {
-    return this.diffEditor.getModifiedEditor().getPosition()?.lineNumber ?? 1;
+    return this.diffEditor.getPosition()?.lineNumber ?? 1;
   }
-  onDiffCursor: () => void = () => {};
   revealDiffLine(line: number): void {
-    const editor = this.diffEditor.getModifiedEditor();
+    const editor = this.diffEditor;
     editor.setPosition({ lineNumber: Math.max(1, line), column: 1 });
     editor.revealLineInCenter(Math.max(1, line));
   }
-  isActive = (key: string) => this.active?.key === key;
-  closeDiff = (key: string) => this.close(key);
+  isActive = (key: string) => this.groups.some((g) => g.active?.key === key);
+  closeDiff(key: string): void {
+    for (const g of [...this.groups]) for (const t of g.tabs.filter((x) => x.key === key)) this.close(t, g);
+  }
 
-  /** Rend la clé de l'onglet ; une comparaison déjà ouverte sur le même sujet est remplacée. */
-  openDiff(path: string, title: string, original: string, modified: string, toolbar?: HTMLElement): string {
+  /**
+   * Rend la clé de l'onglet ; une comparaison déjà ouverte sur le même sujet est remplacée sur place.
+   * `refresh` : simple mise à jour, qui ne change ni l'onglet affiché ni le côté utilisé.
+   */
+  openDiff(path: string, title: string, original: string, modified: string, toolbar?: HTMLElement, refresh = false): string {
     const key = `diff:${path}:${title}`;
-    this.close(key, true);
+    const holder = this.groups.find((g) => g.tabs.some((t) => t.key === key));
+    if (refresh && !holder) return key; // fermée entre-temps
     const language = monaco.languages.getLanguages().find((l) => l.extensions?.some((e) => path.endsWith(e)))?.id;
-    const tab: Tab = {
-      key,
-      path,
-      diff: { title, toolbar, original: monaco.editor.createModel(original, language), modified: monaco.editor.createModel(modified, language) },
-      saved: 0,
-      mtime: 0,
-      readOnly: true,
-    };
-    this.tabs.push(tab);
-    this.show(tab);
+    const tab: Tab = { key, path, diff: { title, toolbar, original: monaco.editor.createModel(original, language), modified: monaco.editor.createModel(modified, language) } };
+    // Les outils n'agissent que sur la dernière comparaison ouverte.
+    if (toolbar) {
+      for (const g of this.groups) {
+        for (const t of g.tabs) if (t.diff?.toolbar === toolbar) t.diff.toolbar = undefined;
+        g.renderDiffBar();
+      }
+    }
+    const group = holder ?? this.current;
+    const old = group.tabs.find((t) => t.key === key);
+    const at = old ? group.tabs.indexOf(old) : group.tabs.length;
+    const shown = !refresh || group.active === old;
+    if (old) {
+      group.remove(old, false);
+      old.diff!.original.dispose();
+      old.diff!.modified.dispose();
+    }
+    group.add(tab, at);
+    if (shown) group.show(tab);
+    if (!refresh) this.focus(group);
     return key;
   }
 
-  private show(tab: Tab | undefined): void {
-    if (this.active?.model) this.active.view = this.editor.saveViewState();
-    this.active = tab;
-    this.codeHost.hidden = !tab?.model;
-    this.diffHost.hidden = !tab?.diff;
-    this.empty.hidden = !!tab;
-    this.diffBar.hidden = !tab?.diff?.toolbar;
-    this.diffBar.replaceChildren(...(tab?.diff?.toolbar ? [tab.diff.toolbar] : []));
-    this.diffEditor.setModel(tab?.diff ?? null);
-    this.editor.setModel(tab?.model ?? null);
-    if (tab?.model) {
-      this.editor.updateOptions({ readOnly: tab.readOnly });
-      if (tab.view) this.editor.restoreViewState(tab.view);
-    }
-    this.renderTabs();
-    this.renderBreakpoints();
-    this.renderStopped();
-    this.onActive(this.path);
-  }
-
-  private isDirty(tab: Tab): boolean {
-    return !!tab.model && tab.model.getAlternativeVersionId() !== tab.saved;
-  }
-
-  private renderTabs(): void {
-    this.tabBar.replaceChildren(
-      ...this.tabs.map((t) =>
-        h('div', {
-          class: `tab ${t === this.active ? 'active' : ''} ${this.isDirty(t) ? 'dirty' : ''}`,
-          role: 'tab',
-          ariaSelected: String(t === this.active),
-          title: relative(t.path),
-          onmousedown: (e: MouseEvent) => (e.button === 1 ? void this.requestClose(t.key) : this.show(t)),
-        },
-          t.readOnly && t.model && icon('lock'),
-          h('span', {}, t.diff?.title ?? basename(t.path)),
-          h('span', { class: 'dot', title: 'Non enregistré' }),
-          h('span', { onmousedown: (e: MouseEvent) => e.stopPropagation() }, iconButton('close', 'Fermer', () => void this.requestClose(t.key))),
-        ),
-      ),
-    );
-    this.tabBar.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    void api.setDirty(this.dirtyCount);
-    this.onSession();
-  }
-
-  async save(tab = this.active): Promise<void> {
-    if (!tab?.model || tab.readOnly) return;
-    if (workspace.settings.formatOnSave) await this.formatter(tab.model).catch((e) => toast(cleanError(e), 'error'));
-    const { model } = tab;
+  // ---- enregistrer et fermer ----
+  async save(doc = this.current.active?.doc): Promise<void> {
+    if (!doc || doc.readOnly) return;
+    const { model } = doc;
+    if (workspace.settings.formatOnSave) await this.formatter(model).catch((e) => toast(cleanError(e), 'error'));
     const version = model.getAlternativeVersionId();
     try {
-      tab.mtime = await api.writeFile(tab.path, model.getValue(), tab.mtime);
+      doc.mtime = await api.writeFile(doc.path, model.getValue(), doc.mtime);
     } catch (e) {
       if (!cleanError(e).includes('CONFLICT')) return toast(cleanError(e), 'error');
       const choice = await api.confirm(
-        `« ${basename(tab.path)} » a changé sur le disque`,
+        `« ${basename(doc.path)} » a changé sur le disque`,
         'Le fichier a été modifié par un autre programme depuis son ouverture.',
         ['Garder ma version', 'Prendre celle du disque', 'Annuler'],
       );
-      if (choice === 0) tab.mtime = await api.writeFile(tab.path, model.getValue());
-      else if (choice === 1) return void (await this.reload(tab));
+      if (choice === 0) doc.mtime = await api.writeFile(doc.path, model.getValue());
+      else if (choice === 1) return void (await this.reload(doc));
       else return;
     }
-    tab.saved = version;
-    this.renderTabs();
-    this.onSaved(tab.path);
+    doc.saved = version;
+    this.changed();
+    this.onSaved(doc.path);
   }
 
   async saveAll(): Promise<void> {
-    for (const t of this.tabs.filter((t) => this.isDirty(t))) await this.save(t);
+    for (const d of [...this.docs.values()].filter((d) => this.isDirty(d))) await this.save(d);
   }
 
-  async requestClose(key = this.active?.key): Promise<void> {
-    const tab = this.tabs.find((t) => t.key === key);
+  async requestClose(tab = this.current.active, group = this.current): Promise<void> {
     if (!tab) return;
-    if (this.isDirty(tab)) {
+    const { doc } = tab;
+    // Encore visible de l'autre côté : rien n'est perdu.
+    const last = !!doc && this.groups.flatMap((g) => g.tabs).filter((t) => t.doc === doc).length === 1;
+    if (last && this.isDirty(doc)) {
       const choice = await api.confirm(`Enregistrer « ${basename(tab.path)} » ?`, 'Ses modifications seront perdues sinon.', ['Enregistrer', 'Ne pas enregistrer', 'Annuler']);
       if (choice === 2) return;
       if (choice === 0) {
-        await this.save(tab);
-        if (this.isDirty(tab)) return;
+        await this.save(doc);
+        if (this.isDirty(doc)) return;
       }
     }
-    this.close(tab.key);
+    this.close(tab, group);
   }
 
-  private close(key: string, silent = false): void {
-    const i = this.tabs.findIndex((t) => t.key === key);
-    if (i < 0) return;
-    const [tab] = this.tabs.splice(i, 1);
-    if (tab === this.active) {
-      this.active = undefined;
-      this.editor.setModel(null);
-      this.diffEditor.setModel(null);
-      if (!silent) this.show(this.tabs[Math.min(i, this.tabs.length - 1)]);
-    } else this.renderTabs();
-    tab.model?.dispose();
+  private close(tab: Tab, group: Group): void {
+    if (!group.tabs.includes(tab)) return;
+    group.remove(tab);
+    if (tab.doc) this.release(tab.doc);
     tab.diff?.original.dispose();
     tab.diff?.modified.dispose();
+    this.settle();
+    this.changed();
   }
 
   closeAll(): void {
-    for (const t of [...this.tabs]) this.close(t.key);
+    for (const g of this.groups) {
+      g.active = undefined;
+      g.tabs = [];
+      g.show(undefined);
+    }
+    this.settle();
+    this.docs.clear();
     for (const m of monaco.editor.getModels()) m.dispose();
     this.breakpoints.clear();
+    this.changed();
   }
 
   /** Suit un renommage dans l'explorateur, dossiers compris. */
   async renamed(from: string, to: string): Promise<void> {
-    for (const tab of this.tabs.filter((t) => t.model && (t.path === from || t.path.startsWith(`${from}/`)))) {
-      const text = this.isDirty(tab) ? tab.model!.getValue() : null;
-      const wasActive = tab === this.active;
-      const path = to + tab.path.slice(from.length);
-      this.close(tab.key);
-      const next = await this.load(path);
-      if (text !== null) next.model!.setValue(text);
-      if (wasActive) this.show(next);
+    for (const doc of [...this.docs.values()].filter((d) => d.path === from || d.path.startsWith(`${from}/`))) {
+      const text = this.isDirty(doc) ? doc.model.getValue() : null;
+      const path = to + doc.path.slice(from.length);
+      for (const g of this.groups) g.saveView();
+      const next = await this.document(path);
+      if (text !== null) next.model.setValue(text);
+      for (const g of this.groups) {
+        const tab = g.tabs.find((t) => t.doc === doc);
+        if (!tab) continue;
+        const wasActive = tab === g.active;
+        const at = g.tabs.indexOf(tab);
+        g.remove(tab, false);
+        const added = g.add({ key: path, path, doc: next, view: tab.view }, at);
+        if (wasActive) g.show(added);
+      }
+      this.release(doc);
     }
+    this.changed();
   }
 
-  private async reload(tab: Tab, onlyIfClean = false): Promise<void> {
-    const { text, mtime } = await api.readFile(tab.path);
+  private async reload(doc: Doc, onlyIfClean = false): Promise<void> {
+    const { text, mtime } = await api.readFile(doc.path);
+    const { model } = doc;
     // L'utilisateur a pu taper pendant la lecture.
-    if (tab.model!.isDisposed() || (onlyIfClean && this.isDirty(tab))) return;
-    tab.mtime = mtime;
-    if (tab.model!.getValue() !== text) {
-      tab.model!.pushEditOperations([], [{ range: tab.model!.getFullModelRange(), text }], () => null);
-    }
-    tab.saved = tab.model!.getAlternativeVersionId();
-    this.renderTabs();
+    if (model.isDisposed() || (onlyIfClean && this.isDirty(doc))) return;
+    doc.mtime = mtime;
+    if (model.getValue() !== text) model.pushEditOperations([], [{ range: model.getFullModelRange(), text }], () => null);
+    doc.saved = model.getAlternativeVersionId();
+    this.changed();
   }
 
-  /** Modifications externes : recharge les onglets intacts, laisse les autres au contrôle de conflit. */
+  /** Modifications externes : recharge les fichiers intacts, laisse les autres au contrôle de conflit. */
   async externalChange(paths: string[]): Promise<void> {
     const changed = new Set(paths);
-    for (const t of this.tabs) if (t.model && changed.has(t.path) && !this.isDirty(t)) await this.reload(t, true).catch(() => {});
+    for (const d of [...this.docs.values()]) if (changed.has(d.path) && !this.isDirty(d)) await this.reload(d, true).catch(() => {});
+  }
+
+  /** Textes modifiés et pas encore enregistrés, par chemin. */
+  unsaved(): Record<string, string> {
+    return Object.fromEntries([...this.docs.values()].filter((d) => this.isDirty(d)).map((d) => [d.path, d.model.getValue()]));
+  }
+
+  /** Modifie un fichier ouvert sans l'enregistrer ; Ctrl+Z annule. */
+  edit(path: string, edits: Edit[]): void {
+    const { model } = this.docs.get(path)!;
+    model.pushStackElement();
+    model.pushEditOperations([], edits.map((e) => ({ range: monaco.Range.fromPositions(model.getPositionAt(e.start), model.getPositionAt(e.end)), text: e.text })), () => null);
+    model.pushStackElement();
   }
 
   // ---- points d'arrêt ----
@@ -436,7 +542,7 @@ export class EditorArea {
     this.onBreakpoints(path);
   }
 
-  private async editCondition(line: number): Promise<void> {
+  async editCondition(line: number): Promise<void> {
     const path = this.path;
     if (!path || !languageOf(path)) return;
     const list = this.breakpoints.get(path) ?? [];
@@ -451,46 +557,19 @@ export class EditorArea {
   }
 
   renderBreakpoints(): void {
+    for (const g of this.groups) g.renderBreakpoints();
     this.onSession();
-    const list = (this.path && this.breakpoints.get(this.path)) || [];
-    this.bpDecorations.set(
-      list.map((b) => ({
-        range: new monaco.Range(b.line, 1, b.line, 1),
-        options: {
-          glyphMarginClassName: `bp ${b.condition ? 'bp-condition' : ''} ${b.verified === false ? 'bp-unverified' : ''}`,
-          glyphMarginHoverMessage: { value: b.condition ? `Arrêt si : \`${b.condition}\`` : 'Point d’arrêt (Maj+clic : condition)' },
-          stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
-        },
-      })),
-    );
-  }
-
-  /** Les points d'arrêt suivent leur ligne pendant l'édition. */
-  private trackBreakpoints(): void {
-    const list = this.breakpoints.get(this.path ?? '');
-    if (!list?.length) return;
-    this.bpDecorations.getRanges().forEach((r, i) => list[i] && (list[i].line = r.startLineNumber));
-    const seen = new Set<number>();
-    const unique = list.filter((b) => !seen.has(b.line) && seen.add(b.line));
-    if (unique.length !== list.length) {
-      this.breakpoints.set(this.path!, unique);
-      this.renderBreakpoints();
-    }
   }
 
   async showStopped(at: { path: string; line: number } | undefined): Promise<void> {
     this.stoppedAt = at;
-    if (at) await this.open(at.path, { line: at.line });
-    this.renderStopped();
-  }
-
-  private renderStopped(): void {
-    const at = this.stoppedAt;
-    this.currentLine.set(
-      at && at.path === this.path
-        ? [{ range: new monaco.Range(at.line, 1, at.line, 1), options: { isWholeLine: true, className: 'debug-line', glyphMarginClassName: 'debug-arrow' } }]
-        : [],
-    );
+    if (at) {
+      // Déjà visible d'un côté : inutile de l'ouvrir aussi de l'autre.
+      const visible = this.path === at.path ? undefined : this.groups.find((g) => g.path === at.path);
+      if (visible) this.focus(visible);
+      await this.open(at.path, { line: at.line });
+    }
+    for (const g of this.groups) g.renderStopped();
   }
 
   action(id: string): void {
