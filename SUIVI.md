@@ -8,6 +8,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [x] **2. Chercher un symbole dans tout le projet** : aller à une fonction ou à un type sans connaître son fichier.
 - [ ] **3. Relancer les tests à l’enregistrement** : seulement ceux du fichier ou du paquet modifié. *Mis de côté.*
 - [x] **4. Tâches du projet** : lancer `make`, un linter ou un script depuis la palette, avec les erreurs cliquables.
+- [x] **11. Dossier distant par SSH** : ouvrir un dossier d'un serveur, avec langages, terminal, Git, tests et débogueur sur place.
 
 ## Par langage
 
@@ -26,6 +27,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
   - [ ] installation du `.deb`
   - [ ] gopls
   - [ ] Delve (tout le débogage Go en dépend)
+  - [ ] SSH vers un vrai serveur : latence, rebond, mot de passe, code à usage unique
   - [ ] raccourcis sur un clavier AZERTY : Ctrl+`*`, Ctrl+1, Ctrl+2
 
 ## Déjà fait
@@ -43,3 +45,4 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - Perl : références et renommage.
 - Go sans gopls : aide sur les paramètres, imports.
 - Tâches du projet, et emplacements cliquables dans les terminaux.
+- Dossier distant par SSH.

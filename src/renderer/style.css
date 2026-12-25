@@ -156,6 +156,7 @@ button.group:hover { background: var(--hover); }
 .terminals { padding: 4px 0 4px 10px; } .term { height: 100%; }
 
 .status { height: 24px; display: flex; align-items: center; gap: 14px; padding: 0 10px; background: var(--side); border-top: 1px solid var(--line); font-size: 12px; }
+.status > * { white-space: nowrap; flex-shrink: 0; } .status > .spacer { flex-shrink: 1; } .status > :nth-child(-n + 2) { flex-shrink: 1; min-width: 0; overflow: hidden; }
 .status button { background: none; border: 0; padding: 0 4px; height: 100%; display: flex; align-items: center; gap: 4px; }
 .status button:empty { display: none; } .status button:hover { background: var(--hover); }
 .zooms { display: flex; height: 100%; }
@@ -169,6 +170,15 @@ button.group:hover { background: var(--hover); }
 .pick-item small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-item .codicon { align-self: center; color: var(--accent); }
 .pick-item.active { background: var(--selection); }
+.dialog { width: min(480px, 90vw); margin: 16vh auto 0; background: var(--side); border: 1px solid var(--line); border-radius: 8px; padding: 16px; box-shadow: 0 12px 40px #0006; }
+.dialog h2 { font-size: 14px; margin: 0 0 8px; }
+.dialog p { margin: 0 0 12px; white-space: pre-line; overflow-wrap: anywhere; }
+.dialog input { width: 100%; }
+.dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.welcome .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.remote-lost { display: flex; align-items: center; gap: 12px; padding: 6px 12px; background: var(--side); border-bottom: 2px solid var(--error); }
+.remote-lost > span:not(.codicon) { flex: 1; white-space: pre-line; }
+.remote-lost[hidden] { display: none; }
 .context-menu { position: fixed; z-index: 110; display: flex; flex-direction: column; background: var(--side); border: 1px solid var(--line); border-radius: 6px; padding: 4px; box-shadow: 0 8px 24px #0005; }
 .context-menu button { background: none; border: 0; text-align: left; } .context-menu button:hover { background: var(--hover); }
 .toasts { position: fixed; right: 16px; bottom: 36px; z-index: 120; display: flex; flex-direction: column; gap: 8px; width: min(420px, 90vw); }

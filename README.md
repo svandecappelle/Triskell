@@ -34,6 +34,7 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 
 | | |
 |---|---|
+| Ctrl+O / Ctrl+Maj+R | ouvrir un dossier / un dossier distant (SSH) |
 | Ctrl+P / Ctrl+Maj+P | aller au fichier / toutes les commandes |
 | Ctrl+T / Ctrl+Maj+O | aller à un symbole du projet / du fichier |
 | Ctrl+Maj+F / Ctrl+Maj+H | rechercher / remplacer dans le projet |
@@ -56,6 +57,17 @@ La liste vient du texte des fichiers, y compris non enregistré : aucun serveur 
 - **Ctrl+`\`** (ou Ctrl+`*`) montre le fichier des deux côtés ; Ctrl+1 et Ctrl+2 passent d'un côté à l'autre.
 - Un onglet se glisse d'un côté à l'autre, ou sur la moitié droite de l'éditeur pour le partager. Le clic droit sur un onglet ou un fichier propose aussi « de l'autre côté ».
 - Un fichier ouvert des deux côtés reste le même : texte, annulation et enregistrement sont communs. Un côté sans onglet se referme.
+
+## Dossier distant par SSH
+
+**Ctrl+Maj+R** (ou **Fichier > Ouvrir un dossier distant**) : choisissez un serveur, puis un dossier. Au lancement : `triskell ssh://utilisateur@machine/chemin`.
+
+- **Tout tourne sur le serveur** : fichiers, recherche, Git, serveurs de langage, terminaux, tâches, tests et débogueur. Go, Python et Perl sont donc ceux du serveur ; ce qui manque s'installe là-bas depuis la vue Outils de langage.
+- **La connexion passe par le `ssh` du poste** : `~/.ssh/config`, agent de clés et rebonds (`ProxyJump`) fonctionnent. Mot de passe, phrase secrète et empreinte du serveur sont demandés dans une fenêtre ; Triskell ne les enregistre pas.
+- **Première connexion** : Triskell s'installe dans `~/.cache/triskell` sur le serveur (environ 170 Mo), sans droits particuliers ni accès à internet. Il envoie environ 50 Mo, ou 6 Mo si Node.js 22 ou plus récent est déjà là.
+- **Connexion perdue** : un bandeau propose de se reconnecter. Le texte non enregistré est gardé sur le poste ; les terminaux et les programmes en cours sont arrêtés.
+- **Réglages** : ceux du poste s'appliquent, sauf `tools`, lu dans `~/.config/triskell/settings.json` du serveur. Les réglages du projet comptent comme d'habitude.
+- **Git** : les envois utilisent les clés du serveur, ou celles du poste avec `ForwardAgent yes`.
 
 ## Reprise de session
 
@@ -165,6 +177,7 @@ npm run dist      # .deb et AppImage dans release/
 ```
 
 - `src/main` : fichiers, Git, tests, outils, processus
+- `src/agent` : partie envoyée sur un serveur pour ouvrir un dossier par SSH ; `src/main/workspace.ts` est commun aux deux
 - `src/renderer` : interface ; `lsp.ts` relie les serveurs à Monaco
 - `src/shared` : protocoles LSP et DAP
 - `src/go-lsp` et `resources/go` : analyse Go sans gopls
@@ -175,6 +188,7 @@ npm run dist      # .deb et AppImage dans release/
 
 - Tâches : les fichiers inclus par un `Makefile` (`include`) ne sont pas lus ; un chemin avec des espaces n'est cliquable que dans une trace Python.
 - Fichiers UTF-8 uniquement.
+- SSH : serveurs Linux seulement. Sans Node.js 22 sur place, il faut un x86-64 avec glibc 2.28 ou plus récent (Debian 10, RHEL 8, Ubuntu 20.04). Pas de redirection de port automatique : utiliser `LocalForward` dans `~/.ssh/config`.
 - Perl : les expressions s'évaluent dans la fonction en haut de la pile ; un point d'arrêt ajouté pendant l'exécution prend effet à l'arrêt suivant ; pas de lecture de l'entrée standard en débogage.
 - Go sans gopls : corrections rapides limitées aux imports ; les paquets d'une dépendance absente du poste ne sont pas proposés ; un paquet ne se renomme pas ; les fichiers réservés à une autre plateforme sont signalés, pas modifiés.
 - Perl, références et renommage : le code est lu, pas exécuté. Un appel sur un objet de classe inconnue ou un nom fabriqué à l'exécution est signalé, à vérifier. Un paquet ou un attribut `has` ne se renomme pas ; un fichier qui n'est pas en UTF-8 non plus.

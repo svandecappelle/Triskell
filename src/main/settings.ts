@@ -41,9 +41,12 @@ export function merge<T>(base: T, over: any): T {
   return out as T;
 }
 
+/** Réglages écrits par l'utilisateur, sans les défauts. */
+export const userSettings = () => read(userSettingsPath());
+
 /** Défauts < réglages utilisateur < réglages du projet (dossier approuvé uniquement). */
-export function loadSettings(root: string | null, trusted: boolean): Settings {
-  const user = merge(DEFAULTS, read(userSettingsPath()));
+export function loadSettings(root: string | null, trusted: boolean, own = userSettings()): Settings {
+  const user = merge(DEFAULTS, own);
   return root && trusted ? merge(user, read(workspaceSettingsPath(root))) : user;
 }
 

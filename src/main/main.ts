@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, Menu, type MenuItemConstructorOptions, net
 import { statSync } from 'node:fs';
 import { join, normalize, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseRemote } from '../shared/remote';
 import { createApi } from './api';
 import { loadShellEnv } from './env';
 
@@ -25,6 +26,7 @@ function menu(window: BrowserWindow): Menu {
       label: 'Fichier',
       submenu: [
         item('Ouvrir un dossier…', 'folder.open', 'Ctrl+O'),
+        item('Ouvrir un dossier distant (SSH)…', 'folder.openRemote', 'Ctrl+Shift+R'),
         item('Nouveau fichier…', 'file.new', 'Ctrl+N'),
         sep,
         item('Enregistrer', 'file.save', 'Ctrl+S'),
@@ -177,6 +179,7 @@ function initialFolder(): string | null {
   // En développement, le premier chemin est celui de l'application elle-même.
   const arg = process.argv.slice(1).find((a) => !a.startsWith('-') && resolve(a) !== app.getAppPath());
   if (!arg) return null;
+  if (parseRemote(arg)) return arg;
   try {
     return statSync(arg).isDirectory() ? arg : null;
   } catch {

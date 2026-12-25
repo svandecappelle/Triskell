@@ -185,6 +185,11 @@ export interface MainEvents {
   'term-exit': { id: number; code: number; signal: number };
   'test-event': TestEvent;
   'install-log': string;
+  /** Étape de la connexion à un serveur ; vide quand elle est finie. */
+  'remote-progress': string;
+  /** Question de ssh, à laquelle répond remoteAnswer. */
+  'remote-ask': { id: number; host: string; question: string };
+  'remote-lost': { host: string; reason: string };
   menu: string;
   /** La fenêtre va se fermer : enregistrer la session puis appeler readyToClose. */
   closing: null;

@@ -19,7 +19,7 @@ export function on<K extends keyof MainEvents>(event: K, callback: (payload: Mai
   bridge.on(event, callback);
 }
 
-export const workspace = { root: '', name: '', trusted: false, settings: {} as Settings };
+export const workspace = { root: '', name: '', trusted: false, remote: null as string | null, settings: {} as Settings };
 
 export const relative = (path: string) => (path === workspace.root ? '.' : workspace.root && path.startsWith(`${workspace.root}/`) ? path.slice(workspace.root.length + 1) : path);
 export const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1);

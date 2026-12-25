@@ -2,13 +2,14 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
-import { describe, expect, test, type TestContext } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test, type TestContext } from 'vitest';
+import { canServe, PASSPHRASE, type Server, startServer } from './sshd';
 import { DEBUG_PYTHON, FILES, has, PYTEST_PATH, project, sh, tempDir, until } from './fixture';
 
 const repo = join(__dirname, '..');
 const packaged = process.env.TRISKELL_BINARY;
 
-async function launch(ctx: TestContext, root: string, options: { trusted?: boolean; theme?: string; home?: string; folder?: boolean; env?: Record<string, string> } = {}) {
+async function launch(ctx: TestContext, root: string, options: { trusted?: boolean; theme?: string; home?: string; folder?: boolean; env?: Record<string, string>; wait?: boolean } = {}) {
   const home = options.home ?? tempDir('triskell-home-');
   mkdirSync(join(home, 'config', 'triskell'), { recursive: true });
   writeFileSync(join(home, 'config', 'triskell', 'settings.json'), JSON.stringify({ theme: options.theme ?? 'dark', tools: { python: DEBUG_PYTHON } }));
@@ -38,7 +39,7 @@ async function launch(ctx: TestContext, root: string, options: { trusted?: boole
     }
     await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
   });
-  await page.waitForSelector('.workbench:not([hidden]) .tree .row');
+  if (options.wait !== false) await page.waitForSelector('.workbench:not([hidden]) .tree .row');
   return { app, page, errors, shot, home };
 }
 
@@ -1340,6 +1341,158 @@ describe.concurrent('application', () => {
     expect(await call('writeFile', `${root}/../evasion.txt`, 'x')).toContain('Écriture refusée');
     expect(await call('constructor')).toContain('Méthode inconnue');
     expect(await call('writeFile', join(root, 'neuf.txt'), 'x')).toBe('ok');
+    expect(errors).toEqual([]);
+  });
+});
+
+describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
+  // Un serveur par test : le premier coupe toutes les connexions du sien.
+  let servers: Server[] = [];
+  beforeAll(async () => void (servers = await Promise.all([startServer(), startServer()])));
+  afterAll(() => servers.forEach((s) => s.stop()));
+  const connected = (page: Page) => page.waitForSelector('.workbench:not([hidden]) .tree .row', { timeout: 45_000 });
+  const terminal = (page: Page) => page.evaluate(() => [...document.querySelectorAll('.term:not([hidden]) .xterm-rows > div')].map((d) => d.textContent).join('\n'));
+
+  test('ouverture, langages, terminal, tests, Git et reconnexion', async (ctx) => {
+    const [server] = servers;
+    const root = project();
+    sh(root, 'git', 'init', '-q');
+    const uri = `ssh://essai${root}`;
+    const { app, page, errors, shot, home } = await launch(ctx, uri, { env: server.env, wait: false });
+    await connected(page);
+    expect(await page.locator('.status .remote').textContent()).toContain('SSH : essai');
+    expect(readdirSync(join(server.cache, 'triskell')).some((n) => n.startsWith('node-'))).toBe(true);
+    // Le thème vient du poste, le Python des réglages du serveur.
+    const settings: any = await page.evaluate(() => (window as any).triskell.call('settings', []));
+    expect([settings.theme, settings.tools.python]).toEqual(['dark', DEBUG_PYTHON]);
+
+    for (const [file, name, code, expected] of [
+      ['app.py', 'basedpyright', 'print(inconnu)\n', 'inconnu'],
+      ['main.pl', 'perlnavigator', 'use strict;\nuse lib "lib";\nuse Calc;\nCalc::nope();\n', 'Calc::nope'],
+      ['main.go', has('gopls') ? 'gopls' : 'triskell-go', 'package main\n\nfunc main() {\n\tpasLa()\n}\n', 'pasLa'],
+    ] as const) {
+      await openFile(page, file);
+      await ready(page, name);
+      await page.evaluate((t) => (window as any).__triskell.editors.editor.getModel().setValue(t), code);
+      await until(async () => (await markers(page, file)).some((m) => m.includes(expected)), `${file} : ${expected}`, 20_000);
+      await page.evaluate((t) => (window as any).__triskell.editors.editor.getModel().setValue(t), FILES[file]);
+      await page.keyboard.press('Control+s');
+      await until(async () => (await page.locator('.tab.dirty').count()) === 0, 'enregistrement');
+    }
+    writeFileSync(join(root, 'venu-d-ailleurs.txt'), '');
+    await page.waitForSelector('.tree .row:has-text("venu-d-ailleurs.txt")');
+
+    await page.keyboard.press('Control+Shift+T');
+    await page.waitForSelector('.term .xterm-rows');
+    await page.keyboard.type('cd lib && echo "ici:$PWD:$XDG_CACHE_HOME:$TERM_PROGRAM"\n');
+    await until(async () => (await terminal(page)).replace(/\n/g, '').includes(`ici:${root}/lib:${server.cache}:triskell`), 'terminal du serveur');
+    // Le chemin part du dossier courant du shell, lu sur le serveur.
+    expect(await page.evaluate(() => (window as any).triskell.call('termLocate', [1, 'Calc.pm']))).toEqual([join(root, 'lib', 'Calc.pm')]);
+    await shot('ssh');
+
+    const call = (method: string, ...args: unknown[]) => page.evaluate(([m, a]) => (window as any).triskell.call(m, a), [method, args] as const);
+    const task = { name: 'tache', command: 'sleep 300 & echo $! > enfant; wait', cwd: root, source: 'settings' };
+    const id = await call('termCreate', 80, 24, task);
+    const child = Number(await until(() => existsSync(join(root, 'enfant')) && readFileSync(join(root, 'enfant'), 'utf8').trim(), 'tâche'));
+    expect(existsSync(`/proc/${child}`)).toBe(true);
+    await call('termKill', id);
+    await until(() => !existsSync(`/proc/${child}`), 'tâche arrêtée sur le serveur');
+
+    const { items } = await call('testDiscover');
+    expect(items.map((i: any) => i.language)).toEqual(expect.arrayContaining(['go', 'python', 'perl']));
+    expect((await call('gitStatus')).files.map((f: any) => f.path)).toContain('app.py');
+    await call('trashEntry', join(root, 'venu-d-ailleurs.txt'));
+    expect(existsSync(join(server.home, '.local/share/Trash/files/venu-d-ailleurs.txt'))).toBe(true);
+
+    // Débogage sur le serveur. Dans le terminal, Ctrl+P appartient au shell.
+    await page.click('.tab.active');
+    await openFile(page, 'main.pl');
+    await cursor(page, 10);
+    await page.keyboard.press('F9');
+    await page.keyboard.press('F5');
+    await page.waitForSelector('.row:has-text("$label")');
+    await page.keyboard.press('Shift+F5');
+
+    // Coupure avec du texte non enregistré.
+    await openFile(page, 'app.py');
+    await page.evaluate(() => (window as any).__triskell.editors.editor.getModel().setValue('perdu = 0\n'));
+    server.cut();
+    await page.waitForSelector('.remote-lost:not([hidden])');
+    await page.waitForTimeout(300);
+    await shot('ssh-perdue');
+    expect(await page.locator('.server .codicon-error').count()).toBeGreaterThan(0);
+    await page.click('.remote-lost button');
+    await page.waitForSelector('.remote-lost', { state: 'hidden', timeout: 20_000 });
+    await until(async () => (await value(page)) === 'perdu = 0\n', 'texte retrouvé');
+    await page.keyboard.press('Control+s');
+    await until(() => readFileSync(join(root, 'app.py'), 'utf8') === 'perdu = 0\n', 'enregistré après reconnexion');
+    await ready(page, 'basedpyright');
+    expect(errors.filter((e) => !/perdue/.test(e))).toEqual([]);
+
+    // Fermer l'IDE arrête l'agent et ses serveurs de langage.
+    const agents = () => sh('/', 'ps', '-eo', 'args').split('\n').filter((l) => l.startsWith(`${server.cache}/triskell/node-`)).join('\n');
+    expect(agents()).toContain('agent.js');
+    expect(JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')).recent).toEqual([uri]);
+    await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
+    await until(() => agents() === '', 'plus rien ne tourne sur le serveur');
+  });
+
+  test('choix du serveur et du dossier, empreinte, phrase secrète, échecs', async (ctx) => {
+    const [, server] = servers;
+    const root = project();
+    const { page, errors, shot } = await launch(ctx, project(), { env: server.env });
+    const connect = async (host: string) => {
+      await page.keyboard.press('Control+Shift+R');
+      await page.waitForSelector('.pick-item:has-text("protege")');
+      expect(await page.locator('.pick-item:has-text("interne")').count()).toBe(0);
+      await page.fill('.pick input', host);
+      await page.keyboard.press('Enter');
+    };
+    await connect('ferme');
+    await page.waitForSelector('.toast.error:has-text("refused")');
+    await connect('-oProxyCommand=touch');
+    await page.waitForSelector('.toast.error:has-text("invalide")');
+
+    await connect('protege');
+    await page.waitForSelector('.dialog:has-text("Serveur inconnu")');
+    await shot('ssh-empreinte');
+    // Le bouton choisi d'office refuse.
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.toast.error:has-text("annulée")');
+    expect(await page.locator('.overlay').count()).toBe(0);
+
+    await connect('protege');
+    await page.click('.dialog button:has-text("Faire confiance")');
+    await page.waitForSelector('.dialog input[type=password]');
+    await shot('ssh-phrase');
+    await page.fill('.dialog input', 'fausse');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.dialog input[type=password]');
+    await until(async () => (await page.inputValue('.dialog input').catch(() => 'x')) === '', 'nouvelle demande');
+    await page.fill('.dialog input', PASSPHRASE);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.pick input[placeholder^="protege :"]', { timeout: 45_000 });
+    await shot('ssh-dossiers');
+    await page.fill('.pick input', '/nulle/part');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.toast.error:has-text("ENOENT")');
+    await page.waitForSelector('.pick input[placeholder^="protege :"]');
+    await page.fill('.pick input', root);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(`.pick input[placeholder*="${root}"]`);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.status .remote:has-text("protege")');
+    await openFile(page, 'main.go');
+    expect(await value(page)).toBe(FILES['main.go']);
+    // Les réglages utilisateur restent ceux du poste.
+    await page.keyboard.press('Control+,');
+    await until(async () => (await value(page)).includes('"theme":"dark"'), 'réglages du poste');
+    // Annuler le choix d'un autre dossier laisse celui-ci ouvert.
+    await connect('protege');
+    await page.waitForSelector('.pick input[placeholder^="protege :"]');
+    await page.keyboard.press('Escape');
+    await openFile(page, 'app.py');
+    expect(await value(page)).toBe(FILES['app.py']);
     expect(errors).toEqual([]);
   });
 });

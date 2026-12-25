@@ -1,0 +1,241 @@
+/** Dossier ouvert : tout ce qui lit ses fichiers ou lance ses programmes. Tourne sur le poste, ou sur le serveur dans l'agent SSH. */
+import { existsSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import type { GitStash, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem } from '../shared/types';
+import { debugPlan, type DebugRequest, expand, perlIncludes, preflight } from './debug';
+import * as files from './files';
+import * as git from './git';
+import type { SearchOptions, SearchResult } from '../shared/search';
+import { quote } from '../shared/text';
+import { Processes } from './processes';
+import { resourcesDir, serverSpecs } from './servers';
+import { ensureSettingsFile, loadSettings, workspaceSettingsPath } from './settings';
+import { SymbolIndex } from './symbols';
+import { locate, projectTasks } from './tasks';
+import { TestRunner } from './testing';
+import { installTool, resolveTool, toolStatus } from './tools';
+
+export type Emit = <K extends keyof MainEvents>(event: K, payload: MainEvents[K]) => void;
+export interface WorkspaceHost {
+  emit: Emit;
+  trash(path: string): Promise<void>;
+  /** Réglages utilisateur, avant ceux du projet. */
+  userSettings(): Partial<Settings>;
+  /** Dossier privé où déposer le script de départ d'un terminal ; seulement sur un serveur. */
+  runDir?: string;
+}
+interface Term {
+  cwd: string;
+  pid?: number;
+  /** Fichier où le terminal écrit son numéro de processus. */
+  pidFile?: string;
+}
+
+export function createWorkspace(host: WorkspaceHost) {
+  const { emit } = host;
+  let root: string | null = null;
+  let trusted = false;
+  let unwatch = () => {};
+  let runner: TestRunner | undefined;
+  let symbols: SymbolIndex | undefined;
+  /** Gardés après la fin du terminal : on peut encore cliquer dans sa sortie. */
+  const terms = new Map<number, Term>();
+  /** Liste des fichiers, pour les liens des terminaux ; relue après un changement sur le disque. */
+  let fileList: Promise<string[]> | undefined;
+  const processes = new Processes(emit);
+
+  const settings = () => loadSettings(root, trusted, host.userSettings());
+  const workspace = () => {
+    if (!root) throw new Error('Aucun dossier ouvert');
+    return root;
+  };
+  /** Outils, Git, tests et exécution peuvent lancer du code du projet : dossier approuvé exigé. */
+  const trustedRoot = () => {
+    const r = workspace();
+    if (!trusted) throw new Error('Dossier non approuvé : fonction désactivée');
+    return r;
+  };
+  const writable = (path: string) => {
+    const p = resolve(path);
+    // Résout les liens symboliques du plus proche dossier existant.
+    let base = p;
+    while (!existsSync(base)) base = dirname(base);
+    if (root && files.isInside(root, realpathSync(base)) && files.isInside(root, p)) return p;
+    throw new Error('Écriture refusée : fichier hors du dossier ouvert');
+  };
+
+  /** Appelables par l'interface. */
+  const methods = {
+    settings,
+    projectSettingsFile(): string {
+      const path = workspaceSettingsPath(workspace());
+      ensureSettingsFile(path);
+      return path;
+    },
+
+    // ---- fichiers ----
+    listDir: (path: string) => files.listDir(path),
+    readFile: (path: string) => files.readText(path),
+    writeFile: (path: string, text: string, expected?: number) => files.writeText(writable(path), text, expected),
+    createEntry: (path: string, dir: boolean) => files.create(writable(path), dir),
+    renameEntry: (from: string, to: string) => files.move(writable(from), writable(to)),
+    trashEntry: (path: string) => host.trash(writable(path)),
+    allFiles: () => files.allFiles(workspace()),
+    async search(query: string, options: SearchOptions, unsaved: Record<string, string>): Promise<SearchResult> {
+      const r = workspace();
+      return files.search(r, query, options, unsaved, trusted && !options.ignored ? await git.ignored(r) : []);
+    },
+
+    /** Simple lecture des fichiers : permise même sans confiance, comme la recherche. */
+    async symbols(unsaved: Record<string, string>) {
+      const r = workspace();
+      return symbols!.list(unsaved, trusted ? await git.ignored(r) : []);
+    },
+
+    // ---- serveurs de langage et débogueurs ----
+    lspServers: (): LspServer[] => serverSpecs(trustedRoot(), settings()).map((s) => s.server),
+    async lspStart(id: string): Promise<number> {
+      const found = serverSpecs(trustedRoot(), settings()).find((s) => s.server.id === id);
+      if (!found) throw new Error(`Serveur indisponible : ${id}`);
+      return processes.start(found.spec);
+    },
+    async debugStart(req: DebugRequest) {
+      const plan = debugPlan(trustedRoot(), settings(), req);
+      await preflight(plan);
+      return { id: await processes.start(plan.spec), adapter: plan.adapter, launch: plan.launch };
+    },
+    procSend: (id: number, msg: unknown) => processes.send(id, msg),
+    procStop: (id: number) => processes.stop(id),
+    toolStatus: () => toolStatus(settings(), root),
+    installTool: (id: string) => installTool(id, (t) => emit('install-log', t)),
+
+    // ---- terminal et exécution ----
+    /** Fichiers que peut désigner un chemin affiché dans ce terminal. */
+    termLocate(id: number, path: string): Promise<string[]> {
+      const r = trustedRoot();
+      const term = terms.get(id);
+      const folders = [term?.cwd ?? r, r];
+      try {
+        // Le shell a pu changer de dossier.
+        const pid = term!.pid ?? Number(readFileSync(term!.pidFile!, 'utf8'));
+        folders.unshift(readlinkSync(`/proc/${pid}/cwd`));
+      } catch {
+        // Terminal fermé, ou système sans /proc.
+      }
+      return locate(path, folders, () => (fileList ??= files.allFiles(r)));
+    },
+    async tasks(): Promise<Task[]> {
+      const r = trustedRoot();
+      return projectTasks(r, settings(), await files.allFiles(r));
+    },
+    /** Ligne de commande qui lance une configuration, à saisir dans un terminal. */
+    runCommand(config: LaunchConfig): string {
+      const r = trustedRoot();
+      const program = expand(r, config.program);
+      const tool = resolveTool(config.language, settings(), r) ?? config.language;
+      const cwd = config.cwd ? expand(r, config.cwd) : config.language === 'go' ? dirname(program) : r;
+      const env = Object.entries(config.env ?? {}).map(([k, v]) => `${k}=${quote(v)}`);
+      const head = {
+        go: [tool, 'run', '.'],
+        python: [tool, program],
+        perl: [tool, ...perlIncludes(r, settings()).map((p) => `-I${p}`), program],
+      }[config.language];
+      return `cd ${quote(cwd)} && ${[...env, ...[...head, ...(config.args ?? [])].map(quote)].join(' ')}`;
+    },
+
+    // ---- tests ----
+    testDiscover: () => (trustedRoot(), runner!.discover()),
+    testRun: (items: TestItem[], coverage?: 'some' | 'all') => (trustedRoot(), runner!.run(items, coverage)),
+    testStop: () => runner?.stop(),
+
+    // ---- git ----
+    gitStatus: () => git.status(trustedRoot()),
+    gitInit: () => git.init(trustedRoot()),
+    gitStage: async (paths: string[]) => git.stage(await gitRoot(), paths),
+    gitUnstage: async (paths: string[]) => git.unstage(await gitRoot(), paths),
+    gitDiscard: async (paths: string[]) => git.discard(await gitRoot(), paths),
+    gitTrash: async (path: string) => host.trash(writable(join(await gitRoot(), path))),
+    gitCommit: async (message: string, amend: boolean) => git.commit(await gitRoot(), message, amend),
+    gitLastMessage: async () => git.lastMessage(await gitRoot()),
+    gitUndoCommit: async () => git.undoCommit(await gitRoot()),
+    gitLog: async (options: { limit?: number; all?: boolean; path?: string }) => git.log(await gitRoot(), options),
+    gitShow: async (hash: string) => git.show(await gitRoot(), hash),
+    gitCherryPick: async (hash: string) => git.cherryPick(await gitRoot(), hash),
+    gitRevert: async (hash: string) => git.revert(await gitRoot(), hash),
+    gitBranches: async () => git.branches(await gitRoot()),
+    gitCheckout: async (branch: string, remote: boolean) => (remote ? git.checkoutRemote : git.checkout)(await gitRoot(), branch),
+    gitCreateBranch: async (branch: string, from?: string) => git.createBranch(await gitRoot(), branch, from),
+    gitRenameBranch: async (from: string, to: string) => git.renameBranch(await gitRoot(), from, to),
+    gitDeleteBranch: async (branch: string, force: boolean) => git.deleteBranch(await gitRoot(), branch, force),
+    gitMerge: async (branch: string) => git.merge(await gitRoot(), branch),
+    gitRemotes: async () => git.remotes(await gitRoot()),
+    gitAddRemote: async (url: string) => git.addRemote(await gitRoot(), url),
+    gitFetch: async () => git.fetch(await gitRoot()),
+    gitPull: async (mode?: 'ff' | 'merge' | 'rebase') => git.pull(await gitRoot(), mode),
+    gitPush: async () => git.push(await gitRoot()),
+    gitFinish: async (action: 'continue' | 'abort') => git.finish(await gitRoot(), action),
+    gitResolve: async (path: string, side: 'current' | 'incoming') => git.resolve(await gitRoot(), path, side),
+    gitStashes: async () => git.stashes(await gitRoot()),
+    gitStashPush: async (message: string) => git.stashPush(await gitRoot(), message),
+    gitStashDo: async (action: 'apply' | 'pop' | 'drop', stash: GitStash) => git.stashDo(await gitRoot(), action, stash),
+    gitStashShow: async (hash: string) => git.stashShow(await gitRoot(), hash),
+    gitContent: async (rev: string, path: string) => git.content(await gitRoot(), rev, path),
+    gitBase: async (path: string) => git.base(await gitRoot(), path),
+    gitBlame: async (path: string, text: string) => git.blame(await gitRoot(), path, text),
+    gitHunks: async (path: string, staged: boolean) => git.hunks(await gitRoot(), path, staged),
+    gitApplyHunk: async (path: string, staged: boolean, id: string, action: 'stage' | 'unstage' | 'discard') => git.applyHunk(await gitRoot(), path, staged, id, action),
+  };
+  const gitRoot = async () => {
+    const s = await git.status(trustedRoot());
+    if (!s.repo) throw new Error('Ce dossier n’est pas un dépôt Git');
+    return s.root;
+  };
+
+  /** Réservé au processus principal : l'interface ne peut pas s'accorder la confiance. */
+  const control = {
+    /** Le dossier doit être un chemin réel. */
+    open(folder: string, trust: boolean): void {
+      control.close();
+      root = folder;
+      trusted = trust;
+      unwatch = files.watchTree(folder, (paths) => {
+        fileList = undefined;
+        emit('fs-changed', paths);
+      });
+      symbols = new SymbolIndex(folder);
+      runner = new TestRunner(folder, settings, resourcesDir(), (e) => emit('test-event', e));
+    },
+    close(): void {
+      unwatch();
+      unwatch = () => {};
+      runner?.stop();
+      processes.stopAll();
+      terms.clear();
+      fileList = undefined;
+      root = null;
+      trusted = false;
+    },
+    /** Vérifie qu'un terminal peut s'ouvrir. Sur un serveur, renvoie le script à lancer dans la session SSH. */
+    termPrepare(id: number, task?: Task): { cwd: string; script?: string } {
+      const cwd = task?.cwd ?? trustedRoot();
+      trustedRoot();
+      if (!existsSync(cwd)) throw new Error(`Dossier introuvable : ${cwd}`);
+      if (!host.runDir) return terms.set(id, { cwd }), { cwd };
+      const pidFile = join(host.runDir, `${id}.pid`);
+      const script = join(host.runDir, `${id}.sh`);
+      // Une tâche reçoit l'environnement de l'agent (PATH du shell de connexion) ; un shell interactif le refait lui-même.
+      const env = { ...(task ? { ...process.env, ...task.env } : {}), TERM_PROGRAM: 'triskell', COLORTERM: 'truecolor' };
+      const exports = Object.entries(env)
+        .filter(([k, v]) => /^[A-Za-z_]\w*$/.test(k) && v !== undefined && !/^(TERM|PWD|OLDPWD|SHLVL|_|SSH_TTY)$/.test(k))
+        .map(([k, v]) => `export ${k}=${quote(v!)}`);
+      const run = task ? `exec /bin/sh -c ${quote(task.command)}` : 'exec "${SHELL:-/bin/sh}" -l';
+      // L'environnement peut contenir des secrets : fichier privé, effacé dès sa lecture.
+      writeFileSync(script, ['rm -f "$0"', `echo $$ > ${quote(pidFile)}`, `cd ${quote(cwd)} || exit 1`, ...exports, run, ''].join('\n'), { mode: 0o600 });
+      terms.set(id, { cwd, pidFile });
+      return { cwd, script };
+    },
+    termPid: (id: number, pid: number) => void (terms.has(id) && (terms.get(id)!.pid = pid)),
+  };
+  return { methods, control };
+}
+export type Workspace = ReturnType<typeof createWorkspace>;

@@ -87,6 +87,8 @@ export function pick(placeholder: string, source: PickItem[] | Promise<PickItem[
     };
     const render = () => {
       shown = options.free && !items.length ? [] : fuzzy(input.value, items).slice(0, 100);
+      // La saisie exacte reste possible quand elle ressemble à un élément.
+      if (options.free && shown.length && input.value && !items.some((i) => i.label === input.value)) shown.push({ label: input.value, detail: 'tel quel', value: input.value });
       active = input.value ? 0 : Math.max(0, shown.findIndex((i) => i.value === options.selected));
       list.replaceChildren(
         ...shown.map((item) =>

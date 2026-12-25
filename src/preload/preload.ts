@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 const events = new Set([
-  'fs-changed', 'proc-message', 'proc-log', 'proc-exit', 'term-data', 'term-exit', 'test-event', 'install-log', 'menu', 'closing',
+  'fs-changed', 'proc-message', 'proc-log', 'proc-exit', 'term-data', 'term-exit', 'test-event', 'install-log', 'remote-progress', 'remote-ask', 'remote-lost', 'menu', 'closing',
 ]);
 
 contextBridge.exposeInMainWorld('triskell', {

@@ -11,11 +11,13 @@ import { CoverageMarks } from './coverage';
 import { GitView } from './git';
 import { LanguageClients } from './lsp';
 import { Panel } from './panel';
+import { RemoteAccess } from './remote';
 import { SearchView } from './search';
 import { SessionKeeper } from './session';
 import { TestLenses } from './test-lens';
 import { TestsView } from './tests';
 import { BUILTIN } from '../shared/themes';
+import { remoteUri } from '../shared/remote';
 import type { Task } from '../shared/types';
 import { applyTheme as setTheme, currentTheme, onSystemTheme } from './theme';
 import { ToolsView } from './tools';
@@ -35,6 +37,7 @@ const testLenses = new TestLenses(editors, tests);
 const tools = new ToolsView();
 const panel = new Panel();
 const session = new SessionKeeper(editors);
+const remote = new RemoteAccess();
 
 // ---- disposition ----
 const views = {
@@ -51,6 +54,7 @@ let activeView: ViewId = 'explorer';
 const activity = h('nav', { class: 'activity', ariaLabel: 'Vues' });
 const sidebar = h('aside', { class: 'sidebar' }, ...Object.values(views).map((v) => v.view.element));
 const status = {
+  remote: h('button', { class: 'remote', title: 'Dossier ouvert sur un serveur, par SSH', onclick: () => runCommand('folder.openRemote') }),
   branch: h('button', { onclick: () => void git.switchBranch() }),
   problems: h('button', { title: 'Problèmes', onclick: () => panel.show('problems') }),
   debug: h('span', {}),
@@ -65,7 +69,7 @@ const sideHandle = h('div', { class: 'handle vertical', role: 'separator' });
 const panelHandle = h('div', { class: 'handle horizontal', role: 'separator' });
 const center = h('div', { class: 'center' }, editors.element, panelHandle, panel.element);
 const workbench = h('div', { class: 'workbench', hidden: true }, activity, sidebar, sideHandle, center);
-document.getElementById('app')!.append(welcome, workbench, h('footer', { class: 'status' }, ...Object.values(status)));
+document.getElementById('app')!.append(remote.banner, welcome, workbench, h('footer', { class: 'status' }, ...Object.values(status)));
 
 function showView(id: ViewId): void {
   activeView = id;
@@ -172,6 +176,8 @@ async function openTest(path: string, name: string, keyword: string): Promise<vo
   const line = name ? text.findIndex((l) => l.includes(`${keyword}${name}(`)) + 1 : 1;
   await editors.open(path, { line: line || 1 });
 }
+remote.onReconnect = () => runCommand('folder.reconnect');
+remote.onLost = () => lsp.abandon();
 tools.onInstalling = () => (panel.setOutput(''), panel.show('output'));
 tools.onInstalled = () => void attempt(() => lsp.restart());
 on('install-log', (text) => panel.setOutput(text, true));
@@ -212,6 +218,8 @@ async function openFolder(path?: string | null): Promise<void> {
     search.reset();
     annotations.update();
     Object.assign(workspace, opened);
+    remote.opened();
+    status.remote.replaceChildren(...(opened.remote ? [icon('remote'), `SSH : ${opened.remote}`] : []));
     await loadSettings();
     welcome.hidden = true;
     workbench.hidden = false;
@@ -229,7 +237,9 @@ async function renderWelcome(): Promise<void> {
     h('div', {},
       h('h1', {}, 'Triskell'),
       h('p', {}, 'Go, Python et Perl dans un même atelier.'),
-      h('button', { class: 'primary', onclick: () => void openFolder() }, 'Ouvrir un dossier'),
+      h('div', { class: 'actions' },
+        h('button', { class: 'primary', onclick: () => void openFolder() }, 'Ouvrir un dossier'),
+        h('button', { onclick: () => runCommand('folder.openRemote') }, 'Ouvrir un dossier distant (SSH)')),
       recent.length > 0 && h('h2', {}, 'Récents'),
       ...recent.map((r) => h('button', { class: 'recent', onclick: () => void openFolder(r) }, h('span', {}, basename(r)), h('small', {}, r)))),
   );
@@ -238,6 +248,11 @@ async function renderWelcome(): Promise<void> {
 // ---- commandes ----
 const commands: Record<string, { label: string; keys?: string; run: () => unknown }> = {
   'folder.open': { label: 'Ouvrir un dossier…', keys: 'ctrl+o', run: () => openFolder() },
+  'folder.openRemote': { label: 'Ouvrir un dossier distant (SSH)…', keys: 'ctrl+shift+r', run: async () => {
+    const folder = await remote.choose();
+    if (folder) await openFolder(folder);
+  } },
+  'folder.reconnect': { label: 'Rétablir la connexion SSH', run: () => workspace.remote && openFolder(remoteUri(workspace.remote, workspace.root)) },
   'file.new': { label: 'Nouveau fichier…', keys: 'ctrl+n', run: () => explorer.create(false) },
   'file.save': { label: 'Enregistrer', keys: 'ctrl+s', run: () => editors.save() },
   'file.saveAll': { label: 'Tout enregistrer', keys: 'ctrl+shift+s', run: () => editors.saveAll() },
@@ -295,7 +310,7 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
 };
 // « + » demande Maj sur la rangée du haut, pas sur le pavé numérique ; en AZERTY, les chiffres se tapent avec Maj et « \ » avec AltGr.
 const ALIASES = { 'ctrl++': 'zoom.in', 'ctrl+shift++': 'zoom.in', 'ctrl+à': 'zoom.reset', 'ctrl+shift+0': 'zoom.reset', 'ctrl+*': 'editor.split', 'ctrl+&': 'editor.left', 'ctrl+é': 'editor.right' };
-const NEEDS_NO_FOLDER = new Set(['folder.open', 'view.panel', 'theme.pick']);
+const NEEDS_NO_FOLDER = new Set(['folder.open', 'folder.openRemote', 'view.panel', 'theme.pick']);
 
 function runCommand(id: string): void {
   if (!workspace.root && !NEEDS_NO_FOLDER.has(id)) return;

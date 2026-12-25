@@ -49,6 +49,7 @@
     ],
     "asarUnpack": [
       "dist/resources/**",
+      "dist/remote/**",
       "node_modules/**"
     ],
     "linux": {

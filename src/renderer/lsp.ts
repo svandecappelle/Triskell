@@ -127,6 +127,16 @@ export class LanguageClients {
     await Promise.all(servers.map((s) => this.start(s)));
   }
 
+  /** Connexion au serveur perdue : rien à relancer avant de l'avoir rétablie. */
+  abandon(): void {
+    this.epoch++;
+    for (const c of this.clients) {
+      c.stopped = true;
+      c.rpc.close();
+    }
+    this.publishState();
+  }
+
   private publishState(): void {
     this.onState(this.clients.map((c) => ({ id: c.server.id, language: c.server.language, state: c.stopped ? 'stopped' : c.ready ? 'ready' : 'starting' })));
   }

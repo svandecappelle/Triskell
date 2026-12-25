@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
 import { cp, mkdir, rm } from 'node:fs/promises';
+import { remoteBundle } from './remote.mjs';
 import { loadSeti, setiLicense } from './seti.mjs';
 
 await rm('dist', { recursive: true, force: true });
@@ -23,9 +24,13 @@ await Promise.all([
   build({ ...node, entryPoints: ['src/perl-dap/main.ts'], outfile: 'dist/perl-dap.js', loader: { '.pl': 'text' } }),
   build({ ...node, entryPoints: ['src/perl-lsp/main.ts'], outfile: 'dist/perl-lsp.js' }),
   build({ ...node, entryPoints: ['src/go-lsp/main.ts'], outfile: 'dist/go-lsp.js' }),
+  build({ ...node, entryPoints: ['src/agent/main.ts'], outfile: 'dist/agent.js' }),
+  build({ ...node, entryPoints: ['src/agent/askpass.ts'], outfile: 'dist/askpass.js' }),
   build({ ...web, entryPoints: { app: 'src/renderer/app.ts' }, format: 'esm', outdir: 'dist/renderer', plugins: [seti] }),
   build({ ...web, entryPoints: { 'editor.worker': 'node_modules/monaco-editor/esm/vs/editor/editor.worker.js', 'json.worker': 'node_modules/monaco-editor/esm/vs/language/json/json.worker.js' }, format: 'iife', outdir: 'dist/renderer' }),
   cp('src/renderer/index.html', 'dist/renderer/index.html'),
   cp(setiLicense, 'dist/renderer/seti-ui.LICENSE.md'),
   cp('resources', 'dist/resources', { recursive: true }),
 ]);
+
+await remoteBundle();
