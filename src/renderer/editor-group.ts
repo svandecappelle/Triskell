@@ -66,12 +66,42 @@ export class Group {
     this.element.addEventListener('pointerdown', focus, true);
     this.element.addEventListener('focusin', focus, true);
     this.diffEditor.getModifiedEditor().onDidChangeCursorPosition(() => area.onDiffCursor());
+    const onNumber = (e: monaco.editor.IEditorMouseEvent) => e.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS && !!e.target.position && !!this.path && !!languageOf(this.path);
+    // Sur le numéro : au relâchement, car glisser sélectionne des lignes et Maj+clic étend la sélection.
+    let pressed = 0;
+    this.editor.onMouseUp((e) => {
+      const line = pressed;
+      pressed = 0;
+      if (!line || !onNumber(e) || e.target.position!.lineNumber !== line) return;
+      // Sans la ligne sélectionnée par Monaco, que la frappe suivante effacerait.
+      this.editor.setPosition({ lineNumber: line, column: 1 });
+      area.toggleBreakpoint(line);
+    });
     this.editor.onMouseDown((e) => {
+      pressed = onNumber(e) && e.event.leftButton && !e.event.shiftKey ? e.target.position!.lineNumber : 0;
       if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN || !e.target.position) return;
       const line = e.target.position.lineNumber;
       if (e.event.shiftKey || e.event.rightButton) void area.editCondition(line);
       else area.toggleBreakpoint(line);
     });
+    // Repère pâle au survol : la marge se clique.
+    const hint = this.editor.createDecorationsCollection();
+    let hinted = 0;
+    const showHint = (line: number) => {
+      if (line === hinted) return;
+      hinted = line;
+      hint.set(line ? [{ range: new monaco.Range(line, 1, line, 1), options: { glyphMarginClassName: 'bp bp-hint', glyphMarginHoverMessage: { value: 'Cliquer : point d’arrêt (F9). Maj+clic : avec une condition' } } }] : []);
+    };
+    this.editor.onMouseMove((e) => {
+      const line = onNumber(e) || (e.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN && this.path && languageOf(this.path)) ? (e.target.position?.lineNumber ?? 0) : 0;
+      showHint(line && !area.breakpoints.get(this.path!)?.some((b) => b.line === line) ? line : 0);
+    });
+    this.editor.onMouseLeave(() => showHint(0));
+    this.editor.onMouseDown(() => showHint(0));
+    const action = (id: string, label: string, order: number, run: (line: number) => unknown) =>
+      this.editor.addAction({ id, label, contextMenuGroupId: '8_debug', contextMenuOrder: order, precondition: 'editorLangId == go || editorLangId == python || editorLangId == perl', run: (e) => void run(e.getPosition()!.lineNumber) });
+    action('triskell.breakpoint', 'Ajouter ou retirer un point d’arrêt (F9)', 1, (line) => area.toggleBreakpoint(line));
+    action('triskell.condition', 'Point d’arrêt avec condition…', 2, (line) => area.editCondition(line));
     this.editor.onDidChangeModelContent(() => this.trackBreakpoints());
     this.editor.onDidChangeCursorPosition(() => {
       if (area.focused === this) area.onCursor();

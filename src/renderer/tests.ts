@@ -22,6 +22,7 @@ export class TestsView {
   onOpenFile: (path: string, line: number) => void = () => {};
   private readonly coverage = h('div', { class: 'coverage', hidden: true });
   private readonly list = h('div', { class: 'tree' });
+  private readonly failedButton = iconButton('debug-rerun', 'Relancer les tests en échec', () => void this.runFailed());
   private readonly summary = h('p', { class: 'hint' });
   private items: TestItem[] = [];
   private results = new Map<string, TestEvent>();
@@ -38,6 +39,7 @@ export class TestsView {
     this.element = h('section', { class: 'view' },
       h('header', {}, h('h2', {}, 'Tests'),
         iconButton('run-all', 'Lancer tous les tests', () => void this.runAll()),
+        this.failedButton,
         iconButton('run-all-coverage', 'Lancer tous les tests avec la couverture', () => void this.runAll(true)),
         iconButton('debug-stop', 'Arrêter', () => void this.stop()),
         iconButton('refresh', 'Rechercher les tests', () => void this.discover())),
@@ -70,6 +72,34 @@ export class TestsView {
   async runAll(coverage = false): Promise<void> {
     if (!this.items.length) await this.discover();
     await this.run(this.items, coverage ? 'all' : undefined, true);
+  }
+
+  /** Tests en échec ; un paquet ou un fichier entier si aucun de ses tests n'est en cause, par exemple s'il ne compile pas. */
+  private failed(): TestItem[] {
+    const bad = this.items.filter((i) => this.results.get(i.id)?.state === 'failed');
+    return bad.filter((i) => i.name || !bad.some((x) => x.name && x.language === i.language && x.target === i.target));
+  }
+
+  async runFailed(): Promise<void> {
+    if (!this.items.length) await this.discover();
+    const items = this.failed();
+    if (!items.length) return toast('Aucun test en échec');
+    const { results } = this;
+    const before = new Map(results);
+    await this.run(items);
+    if (results !== this.results) return;
+    // Arrêtée avant d'arriver à un test, la relance ne dit rien de lui : il reste en échec.
+    for (const { id } of items) if ((results.get(id)?.state ?? 'unknown') === 'unknown') results.set(id, before.get(id)!);
+    // Le paquet ou le fichier n'a pas été relancé en entier : son résultat se déduit de ses tests.
+    for (const whole of this.items) {
+      const own = items.filter((i) => i.name && i.language === whole.language && i.target === whole.target);
+      if (whole.name || !own.length || !before.has(whole.id)) continue;
+      const states = this.items.filter((i) => i.name && i.language === whole.language && i.target === whole.target).map((i) => results.get(i.id)?.state);
+      if (states.includes('failed')) continue;
+      if (states.every((s) => s === 'passed' || s === 'skipped')) results.set(whole.id, { id: whole.id, state: 'passed', output: 'Les tests en échec ont été relancés et réussissent.' });
+      else results.delete(whole.id);
+    }
+    this.render();
   }
 
   private async stop(): Promise<void> {
@@ -119,7 +149,10 @@ export class TestsView {
   private async runGroups(items: TestItem[], every: boolean, turn: number, coverage: string | undefined, profiles: string[]): Promise<boolean> {
     const { results } = this;
     const inOne = (i: TestItem) => every && !!this.command(i, coverage)?.all;
-    for (const group of Map.groupBy(items, (i) => (inOne(i) ? i.language : `${i.language}\0${i.target}`)).values()) {
+    const whole = new Set(items.filter((i) => !i.name).map((i) => i.target));
+    // Go sait lancer plusieurs tests nommés d'un coup ; ailleurs, un test par commande.
+    const key = (i: TestItem) => (inOne(i) ? i.language : i.language === 'go' || whole.has(i.target) ? `${i.language}\0${i.target}` : i.id);
+    for (const group of Map.groupBy(items, key).values()) {
       if (turn !== this.turn) return false;
       // Le paquet ou le fichier entier passe avant ses tests : c'est lui qui est lancé.
       const { task, targets, profile } = await api.testTask([...group].sort((a, b) => Number(!!a.name) - Number(!!b.name)), inOne(group[0]), coverage ? 'coverage' : 'run');
@@ -201,6 +234,7 @@ export class TestsView {
 
   private render(): void {
     this.onResults();
+    this.failedButton.disabled = !this.failed().length;
     const leaves = this.items.filter((i) => i.name || i.language === 'perl');
     const count = (s: TestState) => leaves.filter((i) => this.results.get(i.id)?.state === s).length;
     this.summary.textContent = !leaves.length ? 'Aucun test trouvé.' : `${count('passed')} réussi(s), ${count('failed')} en échec, ${count('skipped')} ignoré(s) sur ${leaves.length}${this.busy ? ' — en cours' : ''}`;

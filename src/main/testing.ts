@@ -23,8 +23,15 @@ export class TestRunner {
     private readonly root: string,
     private readonly settings: () => Settings,
     private readonly resources: string,
-    private readonly emit: Emit,
+    private readonly send: Emit,
   ) {}
+
+  private readonly running = new Set<string>();
+  private emit(event: TestEvent): void {
+    if (event.state === 'running') this.running.add(event.id);
+    else this.running.delete(event.id);
+    this.send(event);
+  }
 
   private tool(id: string): string {
     const path = resolveTool(id, this.settings(), this.root);
@@ -124,7 +131,11 @@ export class TestRunner {
       for (const i of group) this.emit({ id: i.id, state: 'running' });
       try {
         const state = await this[language](target, names, signal, cover);
-        if (!names.length) this.emit({ id: whole, ...state });
+        if (!names.length) {
+          this.emit({ id: whole, ...state });
+          // Sans nouvelles d'un test : le paquet ou le fichier n'a pas pu être chargé, ou le test a été écarté.
+          for (const i of group) if (this.running.has(i.id)) this.emit({ id: i.id, state: state.state === 'failed' ? 'failed' : 'skipped', output: state.output });
+        }
       } catch (e) {
         for (const i of group) this.emit({ id: i.id, state: 'failed', output: (e as Error).message });
       }
@@ -256,7 +267,10 @@ export interface CommandTask {
 
 /** Tâche qui lance la commande de l'utilisateur pour des tests d'une même cible, ou pour tous (`all`). */
 export async function testTask(root: string, settings: Settings, items: TestItem[], all: boolean, remote = false, purpose: TestPurpose = 'run'): Promise<CommandTask> {
-  const { language, target, name, file = target } = items[0];
+  const { language, target, file = target } = items[0];
+  // Plusieurs tests Go d'un paquet, sans le paquet lui-même : une seule commande pour tous.
+  const several = language === 'go' && !!items[0].name && items.length > 1;
+  const name = several ? `(${items.map((i) => i.name).join('|')})` : items[0].name;
   const config = testCommand(settings, language, remote, purpose);
   const command = all ? config?.all : config?.command;
   const key = `testCommands.${language}${purpose === 'run' ? '' : `.${purpose}`}`;
@@ -275,7 +289,7 @@ export async function testTask(root: string, settings: Settings, items: TestItem
   });
   const targets: Record<string, string> = {};
   for (const t of new Set(items.map((i) => i.target))) targets[(language === 'go' && (await importPath(t))) || relative(cwd, t)] = t;
-  const label = all ? 'Tous les tests' : name || `Tests de ${relative(root, target) || '.'}`;
+  const label = all ? 'Tous les tests' : several ? `${items.length} tests de ${relative(root, target) || '.'}` : name || `Tests de ${relative(root, target) || '.'}`;
   return { task: { name: purpose === 'debug' ? `Débogage : ${label}` : label, source: 'test', command: filled, cwd }, targets, port, profile };
 }
 

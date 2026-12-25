@@ -86,6 +86,9 @@ test('commande de test : tâche d’un test, d’un paquet, de tout le projet, e
   const asked = ['', 'TestX', 'TestXY'].map((name) => ({ ...item(name, clean), file: join(clean, 'x_test.go') }));
   expect(await run([asked[1]])).toEqual({ TestX: 'passed' });
   expect(await run(asked)).toEqual({ '': 'failed', TestX: 'passed', TestXY: 'failed' });
+  // Plusieurs tests nommés, sans le paquet : une seule commande.
+  expect((await testTask(root, config, [asked[1], asked[2]], false)).task).toMatchObject({ command: "go test -v -run '^(TestX|TestXY)$' ./x", name: '2 tests de x' });
+  expect(await run([asked[1], asked[2]])).toEqual({ TestX: 'passed', TestXY: 'failed' });
   expect(await run(asked, true)).toMatchObject({ TestX: 'passed', TestXY: 'failed' });
 
   const py = { id: 'p', language: 'python' as const, target: join(root, 'test_app.py'), name: '', file: join(root, 'test_app.py') };

@@ -1355,6 +1355,99 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
     expect(errors).toEqual([]);
   });
 
+  test('relance des tests en échec : intégrée, par commande, arrêtée ; points d’arrêt à la souris', async (ctx) => {
+    const root = project();
+    // Seulement du Go : deux échecs dans un paquet, et un paquet qui ne compile pas.
+    for (const f of ['t', 'test_app.py']) rmSync(join(root, f), { recursive: true });
+    const file = join(root, 'main_test.go');
+    const source = 'package main\n\nimport "testing"\n\nfunc TestAdd(t *testing.T) {}\nfunc TestUn(t *testing.T) { t.Error("un") }\nfunc TestDeux(t *testing.T) { t.Error("deux") }\n';
+    writeFileSync(file, source);
+    mkdirSync(join(root, 'casse'));
+    writeFileSync(join(root, 'casse', 'c_test.go'), 'package casse\n\nimport "testing"\n\nfunc TestC(t *testing.T) { absent() }\n');
+    const { page, errors, shot } = await launch(ctx, root);
+    const state = (name: string, icon: string) => page.waitForSelector(`.test:has(span:text-is("${name}")) .codicon-${icon}`, { timeout: 20_000 });
+    const summary = (text: string) => page.waitForSelector(`.view:not([hidden]) .hint:has-text("${text}")`, { timeout: 20_000 });
+    await page.click('.activity [title="Tests"]');
+    await state('TestUn', 'circle-outline');
+    const again = page.locator('.view:not([hidden]) [title="Relancer les tests en échec"]');
+    expect(await again.isDisabled()).toBe(true);
+    await page.evaluate(() => (window as any).__triskell.runCommand('test.all'));
+    await state('casse', 'error');
+    await summary('1 réussi(s), 3 en échec, 0 ignoré(s) sur 4');
+    await until(async () => !(await page.locator('.hint:has-text("en cours")').count()), 'fin');
+    await shot('tests-echec');
+
+    writeFileSync(file, source.replace('t.Error("un")', ''));
+    await again.click();
+    await state('TestUn', 'pass');
+    await state('TestDeux', 'error');
+    await state('casse', 'error');
+    writeFileSync(file, source.replace(/t\.Error\("\w+"\)/g, ''));
+    writeFileSync(join(root, 'casse', 'c_test.go'), 'package casse\n\nimport "testing"\n\nfunc TestC(t *testing.T) {}\n');
+    await page.keyboard.press('Control+Shift+F10');
+    await state('TestDeux', 'pass');
+    await state('casse', 'pass');
+    // Déduit de ses tests, qui réussissent tous.
+    await state('.', 'pass');
+    await until(() => again.isDisabled(), 'plus rien à relancer');
+
+    // Avec une commande : les deux échecs ensemble, sans TestAdd.
+    writeFileSync(join(root, 'outil.sh'), '#!/bin/sh\necho "$@" >> appels\n[ -e lent ] && { touch pret; sleep 60; }\nexec go test -v "$@"\n', { mode: 0o755 });
+    mkdirSync(join(root, '.triskell'));
+    writeFileSync(join(root, '.triskell', 'settings.json'), JSON.stringify({ testCommands: { go: { command: "./outil.sh -run='^{TestName}$' ./{Dir}", all: './outil.sh ./...' } } }));
+    await until(() => page.evaluate(() => !!(window as any).__triskell.workspace.settings.testCommands.go), 'réglages relus');
+    writeFileSync(file, source);
+    await page.evaluate(() => (window as any).__triskell.runCommand('test.all'));
+    await state('TestDeux', 'error');
+    await until(() => again.isEnabled(), 'échecs');
+    writeFileSync(join(root, 'lent'), '');
+    await again.click();
+    await until(() => existsSync(join(root, 'pret')), 'commande lancée');
+    await page.click('.view:not([hidden]) [title="Arrêter"]');
+    await state('TestUn', 'error');
+    await state('TestDeux', 'error');
+    rmSync(join(root, 'lent'));
+    writeFileSync(file, source.replace(/t\.Error\("\w+"\)/g, ''));
+    await again.click();
+    await state('TestUn', 'pass');
+    await state('TestDeux', 'pass');
+    expect(readFileSync(join(root, 'appels'), 'utf8').trim().split('\n')).toEqual(['./...', '-run=^(TestUn|TestDeux)$ ./.', '-run=^(TestUn|TestDeux)$ ./.']);
+
+    // Points d'arrêt : repère au survol, clic, clic droit.
+    await page.evaluate((p) => (window as any).__triskell.editors.open(p), join(root, 'main.go'));
+    const line = (await page.locator('.editor-group .margin-view-overlays .line-numbers:text-is("6")').first().boundingBox())!;
+    const margin = (await page.locator('.editor-group .glyph-margin').first().boundingBox())!;
+    const at = [margin.x + margin.width / 2, line.y + line.height / 2] as const;
+    await page.mouse.move(...at);
+    await page.waitForSelector('.bp-hint');
+    await shot('repere');
+    await page.mouse.click(...at);
+    const lines = () => page.evaluate((p) => ((window as any).__triskell.editors.breakpoints.get(p) ?? []).map((b: any) => b.line), join(root, 'main.go'));
+    expect(await lines()).toEqual([6]);
+    await page.waitForSelector('.bp:not(.bp-hint)');
+    // Sur le numéro : un clic l'ajoute ou le retire sans rien sélectionner, glisser sélectionne des lignes.
+    const number = [line.x + line.width - 4, line.y + line.height / 2] as const;
+    const selected = () => page.evaluate(() => (window as any).__triskell.editors.editor.getModel().getValueInRange((window as any).__triskell.editors.editor.getSelection()));
+    await page.mouse.click(...number);
+    expect([await lines(), await selected()]).toEqual([[], '']);
+    await page.mouse.move(...number);
+    await page.mouse.down();
+    await page.mouse.move(number[0], number[1] - 2 * line.height, { steps: 4 });
+    await page.mouse.up();
+    expect(await lines()).toEqual([]);
+    expect((await selected()).split('\n').length).toBeGreaterThan(2);
+    await page.waitForTimeout(600);
+    await page.mouse.click(...number);
+    expect([await lines(), await selected()]).toEqual([[6], '']);
+    // L'ordre des lignes dans la page n'est pas celui du texte.
+    await page.locator('.view-line:has-text("package main")').click({ button: 'right' });
+    await page.waitForTimeout(400);
+    await shot('menu');
+    await page.locator('.context-view, .monaco-menu').getByText('Ajouter ou retirer un point d’arrêt').click();
+    await until(async () => (await lines()).join() === '6,1', 'clic droit');
+    expect(errors).toEqual([]);
+  });
+
   test.skipIf(!PYTEST_PATH)('boutons au-dessus des tests Python : classe, test paramétré, fichier entier', async (ctx) => {
     const root = project();
     writeFileSync(join(root, 'test_app.py'), 'import pytest\n\n\nclass TestCas:\n    def test_a(self):\n        assert True\n\n\n@pytest.mark.parametrize("n", [1, 2])\ndef test_param(n):\n    assert n == 1\n');

@@ -45,7 +45,8 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 | Ctrl+F10 | lancer le test sous le curseur |
 | F9, F10, F11, Maj+F11 | point d'arrêt, pas à pas, entrer, sortir |
 | Ctrl+`+`, Ctrl+`-`, Ctrl+0, Ctrl+molette | taille du texte de la zone active : éditeur, barre latérale (arbre des fichiers) ou panneau inférieur (terminal). La molette agit sur la zone survolée |
-| Maj+clic dans la marge | point d'arrêt conditionnel |
+| Clic sur un numéro de ligne, ou à sa gauche | point d'arrêt (aussi : F9 ou clic droit dans le code) |
+| Maj+clic à gauche du numéro | point d'arrêt conditionnel |
 
 ## Dossiers et fichiers récents
 
@@ -117,6 +118,8 @@ Dans tous les terminaux, un emplacement comme `main.go:12:3`, `File "app.py", li
 
 Au-dessus de chaque test ouvert dans l'éditeur : **Lancer**, **Déboguer**, **Couverture**, puis le dernier résultat (cliquer pour sa sortie). Un échec affiche sa sortie aussitôt.
 Les fichiers modifiés sont enregistrés avant chaque lancement.
+
+**Relancer les tests en échec** : bouton de la vue Tests, ou Ctrl+Maj+F10. Si on arrête la relance, les tests qu'elle n'a pas atteints restent en échec.
 
 ### Commande de test personnalisée
 
