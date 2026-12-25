@@ -27,6 +27,11 @@ test.skipIf(!existsSync('/bin/zsh'))('« exec zsh -l » dans .bash_profile : l�
   expect((await shellEnv('/bin/bash', dir))!.ESSAI).toBe('zsh');
 });
 
+test.skipIf(!existsSync('/bin/zsh'))('« exec zsh -l » : ce que bash a défini avant est gardé, zsh a le dernier mot', async () => {
+  const dir = home({ '.bash_profile': 'export AVANT=bash COMMUN=bash\nexec /bin/zsh -l\n', '.zshrc': 'export COMMUN=zsh APRES=zsh\n' });
+  expect(await shellEnv('/bin/bash', dir)).toMatchObject({ AVANT: 'bash', COMMUN: 'zsh', APRES: 'zsh' });
+});
+
 test('commande perdue sans autre shell connu : .bashrc sert à défaut ; shell absent sans blocage', async () => {
   const dir = home({ '.bash_profile': 'exit 0\n', '.bashrc': 'export ESSAI=bash\n' });
   expect((await shellEnv('/bin/bash', dir))!.ESSAI).toBe('bash');
