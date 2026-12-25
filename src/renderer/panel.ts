@@ -5,11 +5,12 @@ import * as monaco from 'monaco-editor';
 import { api, on, relative, workspace } from './context';
 import type { FileLink } from '../shared/file-links';
 import type { Task } from '../shared/types';
+import { Journal } from './journal';
 import { linkFiles } from './terminal-links';
 import { attempt, h, icon, iconButton, toast } from './ui';
 
-type PanelTab = 'problems' | 'terminal' | 'console' | 'output';
-const TITLES: Record<PanelTab, string> = { problems: 'Problèmes', terminal: 'Terminal', console: 'Console de débogage', output: 'Sortie' };
+type PanelTab = 'problems' | 'terminal' | 'console' | 'output' | 'journal';
+const TITLES: Record<PanelTab, string> = { problems: 'Problèmes', terminal: 'Terminal', console: 'Console de débogage', output: 'Sortie', journal: 'Journal' };
 
 interface Term {
   id: number;
@@ -39,6 +40,7 @@ export class Panel {
   private readonly problems = h('div', { class: 'panel-body tree' });
   private readonly terminals = h('div', { class: 'panel-body terminals' });
   private readonly output = h('pre', { class: 'panel-body output' });
+  readonly journal = new Journal();
   private readonly consoleText = h('div', { class: 'console-text' });
   private readonly console: HTMLElement;
   private terms: Term[] = [];
@@ -63,7 +65,8 @@ export class Panel {
       }
     });
     this.console = h('div', { class: 'panel-body console' }, this.consoleText, input);
-    this.element = h('section', { class: 'panel' }, this.tabs, this.problems, this.terminals, this.console, this.output);
+    this.element = h('section', { class: 'panel' }, this.tabs, this.problems, this.terminals, this.console, this.output, this.journal.element);
+    this.journal.onChange = () => this.renderTabs();
     on('term-data', ({ id, data }) => {
       const term = this.terms.find((t) => t.id === id);
       term?.xterm.write(data);
@@ -93,6 +96,8 @@ export class Panel {
     this.terminals.hidden = tab !== 'terminal';
     this.console.hidden = tab !== 'console';
     this.output.hidden = tab !== 'output';
+    this.journal.element.hidden = tab !== 'journal';
+    if (tab === 'journal') this.journal.seen();
     this.renderTabs();
     if (tab === 'terminal') {
       this.fit();
@@ -113,12 +118,14 @@ export class Panel {
           if (t === 'terminal' && !this.terms.length) void attempt(() => this.newTerminal());
           else this.show(t);
         },
-      }, TITLES[t] + (t === 'problems' ? this.counts : ''))),
+      }, TITLES[t] + (t === 'problems' ? this.counts : t === 'journal' && this.journal.unseen ? ` (${this.journal.unseen})` : ''))),
       h('span', { class: 'spacer' }),
       this.active === 'terminal' && (this.terms.length > 1 || this.current?.task) && h('span', { class: 'term-list' }, ...this.terms.map((t, i) => h('button', { class: t === this.current ? 'active' : '', title: t.task?.task.command, onclick: () => this.select(t) },
         t.task && icon(TASK_ICONS[t.task.state], `task-${t.task.state} ${t.task.state === 'running' ? 'codicon-modifier-spin' : ''}`), t.task?.task.name ?? String(i + 1)))),
       this.active === 'terminal' && this.current?.task && iconButton('debug-restart', 'Relancer la tâche', () => (this.current!.task!.task.source === 'test' ? this.onRerunTests() : void attempt(() => this.runTask(this.current!.task!.task)))),
       this.active === 'terminal' && this.current?.task?.state === 'running' && iconButton('debug-stop', 'Arrêter la tâche', () => void api.termKill(this.current!.id)),
+      this.active === 'journal' && iconButton('copy', 'Copier tout le journal', () => this.journal.copyAll()),
+      this.active === 'journal' && iconButton('clear-all', 'Effacer le journal', () => this.journal.clear()),
       iconButton('add', 'Nouveau terminal', () => void attempt(() => this.newTerminal())),
       this.active === 'terminal' && this.current && iconButton('trash', 'Fermer ce terminal', () => this.close(this.current!)),
       iconButton('chevron-down', 'Masquer le panneau (Ctrl+J)', () => this.toggle()),

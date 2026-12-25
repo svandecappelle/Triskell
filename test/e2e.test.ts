@@ -1355,6 +1355,55 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
     expect(errors).toEqual([]);
   });
 
+  test('journal des erreurs : compte, détail, copie, redémarrage, effacement', async (ctx) => {
+    const root = project();
+    const first = await launch(ctx, root);
+    const { page } = first;
+    const tab = (p: Page) => p.locator('.panel-tabs [role=tab]', { hasText: 'Journal' });
+    const rows = page.locator('.journal-row');
+    const fail = (name: string) => page.evaluate((n) => void (window as any).__triskell.runCommand(n), name);
+    expect(await tab(page).textContent()).toBe('Journal');
+    // Deux fois la même erreur : une seule ligne.
+    for (let i = 0; i < 2; i++) await fail('debug.start');
+    await page.waitForSelector('.toast.error:has-text("Ouvrez un fichier Go")');
+    await until(async () => (await tab(page).textContent()) === 'Journal (2)', 'erreurs non vues');
+    // Un message d'information n'y va pas ; un défaut interne, si, sauf une annulation.
+    await fail('test.cursor');
+    await page.evaluate(() => {
+      setTimeout(() => { throw new Error('défaut <b>voulu</b>'); });
+      void Promise.reject(new Error('Canceled'));
+    });
+    await until(async () => (await tab(page).textContent()) === 'Journal (3)', 'défaut interne');
+    await tab(page).click();
+    expect(await tab(page).textContent()).toBe('Journal');
+    expect(await rows.count()).toBe(2);
+    expect(await page.locator('.toast.error').count()).toBe(0);
+    expect(await rows.first().innerText()).toContain('Erreur interne : défaut <b>voulu</b>');
+    expect(await rows.first().locator('details').count()).toBe(1);
+    expect(await rows.last().innerText()).toMatch(/Ouvrez un fichier Go, Python ou Perl\s+2 fois/);
+    expect(await rows.last().innerText()).toContain(root);
+    // Regardé, il se met à jour sans compter.
+    await fail('debug.start');
+    await until(async () => (await rows.count()) === 3, 'nouvelle ligne');
+    expect(await tab(page).textContent()).toBe('Journal');
+    await first.shot('journal');
+    await first.app.evaluate(({ clipboard }) => clipboard.writeText(''));
+    await page.click('[title="Copier tout le journal"]');
+    const copied = await until(() => first.app.evaluate(({ clipboard }) => clipboard.readText()), 'copie');
+    expect(copied.match(/Ouvrez un fichier/g)).toHaveLength(2);
+    expect(copied).toContain('(2 fois)');
+    expect(first.errors.filter((e) => !/voulu|Canceled/.test(e))).toEqual([]);
+    await first.app.close();
+
+    const second = await launch(ctx, root, { home: first.home });
+    expect(await tab(second.page).textContent()).toBe('Journal');
+    await second.page.evaluate(() => (window as any).__triskell.runCommand('view.journal'));
+    await until(async () => (await second.page.locator('.journal-row').count()) === 3, 'journal retrouvé');
+    await second.page.click('[title="Effacer le journal"]');
+    await second.page.waitForSelector('.journal:has-text("Aucune erreur")');
+    expect(second.errors).toEqual([]);
+  });
+
   test('relance des tests en échec : intégrée, par commande, arrêtée ; points d’arrêt à la souris', async (ctx) => {
     const root = project();
     // Seulement du Go : deux échecs dans un paquet, et un paquet qui ne compile pas.

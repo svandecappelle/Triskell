@@ -74,6 +74,7 @@ function menu(window: BrowserWindow, recents?: Recents): Menu {
         item('Aller au fichier…', 'go.file', 'Ctrl+P'),
         item('Aller au symbole du projet…', 'go.projectSymbol', 'Ctrl+T'),
         item('Toutes les commandes…', 'go.command', 'Ctrl+Shift+P'),
+        item('Journal des erreurs', 'view.journal'),
         item('Rechercher dans le projet', 'view.search', 'Ctrl+Shift+F'),
         item('Remplacer dans le projet', 'view.replace', 'Ctrl+Shift+H'),
         item('Aller à la définition', 'editor.definition', 'F12'),

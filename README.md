@@ -83,6 +83,12 @@ Triskell ne télécharge aucune dépendance Go de lui-même. S'il en manque, il 
 
 Si `go` est introuvable, Triskell l'indique ; donnez son chemin avec `"tools": { "go": "/chemin/vers/go" }`.
 
+## Journal des erreurs
+
+L'onglet **Journal** du panneau du bas garde les messages d'erreur affichés par Triskell, y compris après un redémarrage : date, dossier ouvert, et nombre de fois si la même erreur se répète. Le nombre entre parenthèses est celui des erreurs arrivées depuis votre dernier passage. On y trouve aussi les défauts internes de Triskell, avec leur détail, utile pour les signaler.
+
+Les 200 dernières erreurs sont gardées sur le poste, rien n'est envoyé. Avant de copier le journal pour quelqu'un, relisez-le : un message peut citer un chemin ou une adresse. La sortie des tâches et des tests reste dans leur terminal.
+
 ## Reprise de session
 
 En rouvrant un dossier, vous retrouvez ses onglets, la position du curseur, les points d'arrêt et le texte non enregistré, même après un arrêt brutal.

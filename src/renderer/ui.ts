@@ -31,13 +31,21 @@ export function iconButton(name: string, title: string, onClick: (e: MouseEvent)
   }, icon(name));
 }
 
+let logError: (message: string) => void = () => {};
+/** Reçoit chaque message d'erreur montré à l'écran. */
+export const setErrorLog = (log: typeof logError) => void (logError = log);
+
 const toasts = h('div', { class: 'toasts', role: 'status' });
 export function toast(message: string, kind: 'info' | 'error' = 'info', action?: { label: string; run: () => void }): void {
+  if (kind === 'error') logError(message);
   if (!toasts.isConnected) document.body.append(toasts);
   const el = h('div', { class: `toast ${kind}` }, h('span', {}, message), action && h('button', { onclick: () => (el.remove(), action.run()) }, action.label), iconButton('close', 'Fermer', () => el.remove()));
   toasts.append(el);
   setTimeout(() => el.remove(), action ? 30_000 : kind === 'error' ? 10_000 : 4000);
 }
+
+/** Sauf ceux qui proposent une action. */
+export const closeErrors = () => toasts.querySelectorAll('.toast.error:not(:has(> button:not(.icon-button)))').forEach((t) => t.remove());
 
 /** Exécute une action et signale son échec. */
 export async function attempt<T>(action: () => Promise<T> | T): Promise<T | undefined> {
