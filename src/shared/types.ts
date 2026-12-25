@@ -27,7 +27,7 @@ export interface TaskConfig {
   env?: Record<string, string>;
 }
 export interface Task extends TaskConfig {
-  source: 'settings' | 'make' | 'npm' | 'script' | 'check';
+  source: 'settings' | 'make' | 'npm' | 'script' | 'check' | 'test';
   cwd: string;
   description?: string;
 }
@@ -45,6 +45,8 @@ export interface Settings {
   perlInclude: string[];
   launch: LaunchConfig[];
   tasks: TaskConfig[];
+  /** Commande qui remplace le lanceur de tests d'un langage ; `all` sert à lancer tous les tests en une fois. */
+  testCommands: Partial<Record<Language, string | { command: string; all?: string }>>;
 }
 export interface ToolStatus {
   id: string;
@@ -130,6 +132,8 @@ export interface TestItem {
   target: string;
   /** Vide pour l'entrée qui représente la cible entière. */
   name: string;
+  /** Fichier du test ; pour un paquet Go entier, un de ses fichiers de test. */
+  file?: string;
 }
 export interface TestEvent {
   id: string;

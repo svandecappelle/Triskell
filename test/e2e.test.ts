@@ -1233,6 +1233,56 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
+  test('commande de test des réglages : un test, tous, arrêt, sortie inconnue', async (ctx) => {
+    const root = project();
+    mkdirSync(join(root, '.triskell'));
+    // Comme un script d'équipe : d'autres étapes, un terminal, et refus de tout sauf un dossier.
+    writeFileSync(join(root, 'outil.sh'), `#!/bin/sh
+echo "$@" >> appels
+[ -t 0 ] && echo "Préparation"
+[ -e lent ] && { touch pret; sleep 60; }
+[ -e refus ] && { echo "usage: outil"; exit 0; }
+exec go test -v "$@"
+`, { mode: 0o755 });
+    writeFileSync(join(root, '.triskell', 'settings.json'), JSON.stringify({ testCommands: { go: { command: "./outil.sh -run='^{TestName}$' ./{Dir}", all: './outil.sh ./...' } } }));
+    const { page, errors, shot } = await launch(ctx, root);
+    const lens = (text: string) => page.locator('.codelens-decoration a').filter({ hasText: text });
+    const calls = () => readFileSync(join(root, 'appels'), 'utf8').trim().split('\n');
+    await openFile(page, 'main_test.go');
+    await until(async () => (await lens('Déboguer').count()) === 4, 'boutons');
+    await cursor(page, 5);
+    await page.keyboard.press('Control+F10');
+    await lens('Réussi').waitFor();
+    expect(calls()).toEqual(['-run=^TestAdd$ ./.']);
+    await page.waitForSelector('.term .xterm-rows:has-text("Préparation")');
+    // Le clavier reste à l'éditeur.
+    expect(await page.evaluate(() => !!document.activeElement?.closest('.editor-area'))).toBe(true);
+    await shot('commande-test');
+
+    await page.click('.activity [title="Tests"]');
+    await page.waitForSelector('.test:has-text("TestBad")');
+    await page.evaluate(() => (window as any).__triskell.runCommand('test.all'));
+    for (const [name, icon] of [['TestAdd', 'pass'], ['TestBad', 'error'], ['TestSkip', 'debug-step-over'], ['calc.t', 'pass']]) await page.waitForSelector(`.test:has-text("${name}") .codicon-${icon}`, { timeout: 20_000 });
+    expect(calls().slice(1)).toEqual(['./...']);
+    await page.click('.test:has-text("TestBad")');
+    await page.waitForSelector('.output:has-text("échec voulu")');
+
+    writeFileSync(join(root, 'lent'), '');
+    await cursor(page, 5);
+    await page.keyboard.press('Control+F10');
+    await until(() => existsSync(join(root, 'pret')), 'commande lancée');
+    await page.waitForSelector('.test:has-text("TestAdd") .codicon-loading');
+    await page.click('.view:not([hidden]) [title="Arrêter"]');
+    await page.waitForSelector('.test:has-text("TestAdd") .codicon-circle-outline');
+    await page.waitForSelector('.xterm-rows:has-text("Arrêtée après")');
+    rmSync(join(root, 'lent'));
+
+    writeFileSync(join(root, 'refus'), '');
+    await page.click('[title="Relancer la tâche"]');
+    await page.waitForSelector('.toast.error:has-text("Aucun résultat de test reconnu")');
+    await page.waitForSelector('.test:has-text("TestAdd") .codicon-circle-outline');
+    expect(errors).toEqual([]);
+  });
   test.skipIf(!PYTEST_PATH)('boutons au-dessus des tests Python : classe, test paramétré, fichier entier', async (ctx) => {
     const root = project();
     writeFileSync(join(root, 'test_app.py'), 'import pytest\n\n\nclass TestCas:\n    def test_a(self):\n        assert True\n\n\n@pytest.mark.parametrize("n", [1, 2])\ndef test_param(n):\n    assert n == 1\n');

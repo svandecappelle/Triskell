@@ -33,7 +33,11 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
         fontSize: { type: 'number' }, tabSize: { type: 'number' }, formatOnSave: { type: 'boolean' },
         theme: { type: 'string', description: '« auto », un thème intégré ou une clé de « themes »', examples: ['auto', ...Object.keys(BUILTIN)] },
         themes: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { label: { type: 'string' }, extends: { type: 'string', examples: Object.keys(BUILTIN) }, colors: colors(COLOR_KEYS), syntax: colors(SYNTAX_KEYS) } } },
-        tools: { type: 'object' }, lsp: { type: 'object' }, perlInclude: { type: 'array', items: { type: 'string' } }, launch: { type: 'array' },
+        tools: { type: 'object' }, lsp: { type: 'object' }, perlInclude: { type: 'array', items: { type: 'string' } }, launch: { type: 'array' }, tasks: { type: 'array' },
+        testCommands: {
+          type: 'object', additionalProperties: false, description: 'Commande qui remplace le lanceur de tests. Paramètres : {File}, {Dir}, {TestName}',
+          properties: Object.fromEntries(['go', 'python', 'perl'].map((l) => [l, { anyOf: [{ type: 'string' }, { type: 'object', required: ['command'], additionalProperties: false, properties: { command: { type: 'string' }, all: { type: 'string', description: 'Pour lancer tous les tests en une fois, sans paramètre' } } }] }])),
+        },
       },
     },
   }],

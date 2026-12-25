@@ -17,6 +17,7 @@ export const DEFAULTS: Settings = {
   perlInclude: ['lib', 'local/lib/perl5'],
   launch: [],
   tasks: [],
+  testCommands: {},
 };
 
 export const userSettingsPath = () =>

@@ -1,6 +1,7 @@
-import type { CoverageReport, FileCoverage, TestEvent, TestItem, TestState } from '../shared/types';
+import type { CoverageReport, FileCoverage, TestEvent, TestItem, TestState, Task } from '../shared/types';
+import { commandResults, readTestOutput } from '../shared/test-command';
 import { api, on, relative, workspace } from './context';
-import { attempt, h, icon, iconButton } from './ui';
+import { attempt, h, icon, iconButton, toast } from './ui';
 
 export const ICONS: Record<TestState, string> = { unknown: 'circle-outline', running: 'loading', passed: 'pass', failed: 'error', skipped: 'debug-step-over' };
 export const NAMES: Record<TestState, string> = { unknown: 'non lancé', running: 'en cours', passed: 'réussi', failed: 'en échec', skipped: 'ignoré' };
@@ -14,6 +15,9 @@ export class TestsView {
   onResults: () => void = () => {};
   /** Les tests lisent les fichiers du disque : ce qui est à l'écran doit y être. */
   onBeforeRun: () => Promise<void> = async () => {};
+  /** Commande de test des réglages : la lancer dans un terminal, ou l'arrêter. */
+  onCommand: (task: Task) => Promise<{ output: string; code: number; stopped: boolean }> = async () => ({ output: '', code: -1, stopped: true });
+  onStopCommand: () => Promise<void> = async () => {};
   onCoverage: (report?: CoverageReport) => void = () => {};
   onOpenFile: (path: string, line: number) => void = () => {};
   private readonly coverage = h('div', { class: 'coverage', hidden: true });
@@ -25,13 +29,16 @@ export class TestsView {
   /** Lancements en cours : un nouveau arrête le précédent, qui finit après lui. */
   private busy = 0;
   private frame = 0;
+  /** Change à chaque lancement ou arrêt : les commandes qui restaient à lancer sont abandonnées. */
+  private turn = 0;
+  private again: () => void = () => {};
 
   constructor() {
     this.element = h('section', { class: 'view' },
       h('header', {}, h('h2', {}, 'Tests'),
         iconButton('run-all', 'Lancer tous les tests', () => void this.runAll()),
         iconButton('run-all-coverage', 'Lancer tous les tests avec la couverture', () => void this.runAll(true)),
-        iconButton('debug-stop', 'Arrêter', () => void api.testStop()),
+        iconButton('debug-stop', 'Arrêter', () => void this.stop()),
         iconButton('refresh', 'Rechercher les tests', () => void this.discover())),
       this.summary, this.list, this.coverage);
     on('test-event', (e) => {
@@ -43,7 +50,9 @@ export class TestsView {
   reset(): void {
     this.items = [];
     this.errors = [];
-    this.results.clear();
+    // Un lancement encore en cours écrit dans l'ancienne liste.
+    this.results = new Map();
+    this.turn++;
     this.showCoverage();
     this.render();
   }
@@ -59,26 +68,68 @@ export class TestsView {
 
   async runAll(coverage = false): Promise<void> {
     if (!this.items.length) await this.discover();
-    await this.run(this.items, coverage ? 'all' : undefined);
+    await this.run(this.items, coverage ? 'all' : undefined, true);
   }
 
-  private async run(items: TestItem[], coverage?: 'some' | 'all'): Promise<void> {
+  private async stop(): Promise<void> {
+    this.turn++;
+    await Promise.all([api.testStop(), this.onStopCommand()]);
+  }
+  rerun = () => this.again();
+
+  /** La mesure de couverture a besoin du lanceur intégré. */
+  private usesCommand = (item: TestItem, coverage?: string) => !coverage && !!workspace.settings.testCommands?.[item.language];
+
+  private async run(items: TestItem[], coverage?: 'some' | 'all', every = false): Promise<void> {
     if (!items.length) return;
+    this.again = () => void this.run(items, coverage, every);
     await this.onBeforeRun();
+    const turn = ++this.turn;
     this.busy++;
     for (const id of [...this.results.keys()]) if (items.some((i) => covers(i, id))) this.results.delete(id);
     this.render();
-    const report = await attempt(() => api.testRun(items, coverage));
+    const own = items.filter((i) => this.usesCommand(i, coverage));
+    const others = items.filter((i) => !own.includes(i));
+    await attempt(() => this.onStopCommand());
+    if (!others.length) void api.testStop();
+    const report = others.length ? await attempt(() => api.testRun(others, coverage)) : undefined;
+    await attempt(() => this.runCommands(own, every, turn));
     // Sans rapport (arrêt, échec), la mesure précédente reste affichée.
     if (report) this.showCoverage(report);
     this.busy--;
     this.render();
   }
 
+  private async runCommands(items: TestItem[], every: boolean, turn: number): Promise<void> {
+    const { results } = this;
+    const inOne = (i: TestItem) => {
+      const config = workspace.settings.testCommands[i.language];
+      return every && typeof config === 'object' && !!config.all;
+    };
+    for (const group of Map.groupBy(items, (i) => (inOne(i) ? i.language : `${i.language}\0${i.target}`)).values()) {
+      if (turn !== this.turn) return;
+      // Le paquet ou le fichier entier passe avant ses tests : c'est lui qui est lancé.
+      const { task, targets } = await api.testTask([...group].sort((a, b) => Number(!!a.name) - Number(!!b.name)), inOne(group[0]));
+      if (turn !== this.turn) return;
+      for (const { id } of group) results.set(id, { id, state: 'running' });
+      this.render();
+      const { output, code, stopped } = await this.onCommand(task);
+      const read = readTestOutput(group[0].language, output);
+      const found = commandResults(group, read, output, stopped ? 0 : code, (t) => targets[t] ?? targets[t.replace(/^\.\//, '')]);
+      for (const { id } of group) results.delete(id);
+      // Arrêtée, la commande n'a montré que les tests déjà finis.
+      for (const e of found) if (!stopped || read.tests.some((t) => e.id.endsWith(`\0${t.name}`))) results.set(e.id, e);
+      if (!stopped && !read.recognized) toast(`Aucun résultat de test reconnu dans la sortie de « ${task.command} »`, 'error');
+      this.render();
+      if (stopped) return;
+    }
+  }
+
   /** Lance depuis l'éditeur : un échec montre sa sortie, puisque la vue Tests peut être fermée. */
   async runFromCode(item: TestItem, coverage?: 'some'): Promise<void> {
     await this.run([item], coverage);
-    if (this.result(item).state === 'failed') this.showOutput(item);
+    // La commande de l'utilisateur a déjà son terminal sous les yeux.
+    if (this.result(item).state === 'failed' && !this.usesCommand(item, coverage)) this.showOutput(item);
     // Un test tout juste écrit rejoint la liste.
     if (this.items.length && !this.items.some((i) => covers(item, i.id))) await this.discover();
   }

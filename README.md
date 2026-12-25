@@ -118,6 +118,29 @@ Dans tous les terminaux, un emplacement comme `main.go:12:3`, `File "app.py", li
 Au-dessus de chaque test ouvert dans l'éditeur : **Lancer**, **Déboguer**, **Couverture**, puis le dernier résultat (cliquer pour sa sortie). Un échec affiche sa sortie aussitôt.
 Les fichiers modifiés sont enregistrés avant chaque lancement.
 
+### Commande de test personnalisée
+
+`testCommands` remplace le lanceur d'un langage (`go`, `python`, `perl`) par votre commande, lue par `/bin/sh`. Par exemple avec `make_local_go_tests.sh` :
+
+```json
+{
+  "testCommands": {
+    "go": {
+      "command": "GOLANGCI_LINT_DISABLE=yes make_local_go_tests.sh --test-verbose --run='^{TestName}$' {Dir}",
+      "all": "make_local_go_tests.sh --test-verbose"
+    },
+    "python": "pytest -v {File}::{TestName}"
+  }
+}
+```
+
+- `{File}` : fichier du test. `{Dir}` : son dossier, pour les outils qui refusent un fichier. Les deux partent du dossier du projet, ou du module Go s'il est dans un sous-dossier ; la commande y est lancée.
+- `{TestName}` : nom du test. Pour un paquet Go entier, il vaut `.*` ; pour un fichier Python entier, `::{TestName}` est retiré.
+- `all` (facultatif) : lance tous les tests en une fois, sans paramètre. Sinon, la commande est lancée paquet par paquet ou fichier par fichier.
+- La commande tourne dans un terminal, où l'on peut répondre à ses questions. « Arrêter » lui envoie Ctrl+C.
+- Les résultats sont lus dans sa sortie (`go test`, pytest, prove) ; `-v` donne celui de chaque test. Sans résultat reconnu, aucun test n'est marqué réussi.
+- **Déboguer** et **Couverture** gardent le lanceur intégré.
+
 ## Couverture des tests
 
 Vue **Tests**, bouton « avec la couverture » : pour tout le projet, un fichier ou un seul test. Rien à installer dans le projet.

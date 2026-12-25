@@ -44,7 +44,7 @@ export class TestLenses {
     const language = languageOf(path);
     if (!language || !workspace.trusted || !path.startsWith(`${workspace.root}/`) || !isTestFile(language, relative(path))) return [];
     const target = language === 'go' ? dirname(path) : path;
-    return testLines(language, model.getValue()).map(({ line, name }) => ({ line, item: { id: `${language}\0${target}\0${name}`, language, target, name } }));
+    return testLines(language, model.getValue()).map(({ line, name }) => ({ line, item: { id: `${language}\0${target}\0${name}`, language, target, name, file: path } }));
   }
 
   /** Le test qui contient le curseur, ou à défaut tout le fichier. */

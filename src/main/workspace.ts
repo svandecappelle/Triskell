@@ -12,7 +12,7 @@ import { missingServers, resourcesDir, serverSpecs } from './servers';
 import { ensureSettingsFile, loadSettings, workspaceSettingsPath } from './settings';
 import { SymbolIndex } from './symbols';
 import { locate, projectTasks, goDownload } from './tasks';
-import { TestRunner } from './testing';
+import { testTask, TestRunner } from './testing';
 import { installTool, resolveTool, toolStatus } from './tools';
 
 export type Emit = <K extends keyof MainEvents>(event: K, payload: MainEvents[K]) => void;
@@ -152,6 +152,7 @@ export function createWorkspace(host: WorkspaceHost) {
     testDiscover: () => (trustedRoot(), runner!.discover()),
     testRun: (items: TestItem[], coverage?: 'some' | 'all') => (trustedRoot(), runner!.run(items, coverage)),
     testStop: () => runner?.stop(),
+    testTask: (items: TestItem[], all: boolean) => testTask(trustedRoot(), settings(), items, all),
 
     // ---- git ----
     gitStatus: () => git.status(trustedRoot()),

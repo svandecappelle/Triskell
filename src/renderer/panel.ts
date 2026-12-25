@@ -17,14 +17,17 @@ interface Term {
   fit: FitAddon;
   host: HTMLElement;
   /** Le terminal d'une tâche reste ouvert quand elle se termine. */
-  task?: { task: Task; state: 'running' | 'passed' | 'failed' | 'stopped'; since: number; ended: Promise<void>; end: () => void };
+  task?: { task: Task; state: 'running' | 'passed' | 'failed' | 'stopped'; since: number; ended: Promise<void>; end: () => void; code: number; output: string; interrupted?: boolean };
 }
+const MAX_OUTPUT = 20 << 20;
 const TASK_ICONS = { running: 'sync', passed: 'pass', failed: 'error', stopped: 'circle-slash' };
 
 export class Panel {
   readonly element: HTMLElement;
   onOpenProblem: (path: string, line: number, column: number) => void = () => {};
   onOpenLink: (paths: string[], link: FileLink) => void = () => {};
+  /** Relance les tests de la commande de l'utilisateur, résultats compris. */
+  onRerunTests: () => void = () => {};
   onTaskEnd: (task: Task) => void = () => {};
   onBeforeTask: () => Promise<void> = async () => {};
   onEvaluate: (expression: string) => void = () => {};
@@ -61,7 +64,12 @@ export class Panel {
     });
     this.console = h('div', { class: 'panel-body console' }, this.consoleText, input);
     this.element = h('section', { class: 'panel' }, this.tabs, this.problems, this.terminals, this.console, this.output);
-    on('term-data', ({ id, data }) => this.terms.find((t) => t.id === id)?.xterm.write(data));
+    on('term-data', ({ id, data }) => {
+      const term = this.terms.find((t) => t.id === id);
+      term?.xterm.write(data);
+      // Les résultats sont à la fin.
+      if (term?.task?.task.source === 'test') term.task.output = (term.task.output + data).slice(-MAX_OUTPUT);
+    });
     on('term-exit', ({ id, code, signal }) => this.exited(id, code, signal));
     new ResizeObserver(() => this.fit()).observe(this.terminals);
     this.show('problems');
@@ -103,7 +111,7 @@ export class Panel {
       h('span', { class: 'spacer' }),
       this.active === 'terminal' && (this.terms.length > 1 || this.current?.task) && h('span', { class: 'term-list' }, ...this.terms.map((t, i) => h('button', { class: t === this.current ? 'active' : '', title: t.task?.task.command, onclick: () => this.select(t) },
         t.task && icon(TASK_ICONS[t.task.state], `task-${t.task.state} ${t.task.state === 'running' ? 'codicon-modifier-spin' : ''}`), t.task?.task.name ?? String(i + 1)))),
-      this.active === 'terminal' && this.current?.task && iconButton('debug-restart', 'Relancer la tâche', () => void attempt(() => this.runTask(this.current!.task!.task))),
+      this.active === 'terminal' && this.current?.task && iconButton('debug-restart', 'Relancer la tâche', () => (this.current!.task!.task.source === 'test' ? this.onRerunTests() : void attempt(() => this.runTask(this.current!.task!.task)))),
       this.active === 'terminal' && this.current?.task?.state === 'running' && iconButton('debug-stop', 'Arrêter la tâche', () => void api.termKill(this.current!.id)),
       iconButton('add', 'Nouveau terminal', () => void attempt(() => this.newTerminal())),
       this.active === 'terminal' && this.current && iconButton('trash', 'Fermer ce terminal', () => this.close(this.current!)),
@@ -137,7 +145,7 @@ export class Panel {
     const term: Term = { id, xterm, fit, host };
     if (task) {
       const { promise: ended, resolve: end } = Promise.withResolvers<void>();
-      term.task = { task, state: 'running', since: Date.now(), ended, end };
+      term.task = { task, state: 'running', since: Date.now(), ended, end, code: -1, output: '' };
     }
     this.terms.push(term);
     this.select(term);
@@ -173,12 +181,37 @@ export class Panel {
     await this.newTerminal(task);
   }
 
+  /** Lance la commande de test dans le terminal des tests, toujours le même, et rend ce qu'elle a affiché. */
+  async runTests(task: Task): Promise<{ output: string; code: number; stopped: boolean }> {
+    await this.stopTests();
+    const previous = this.terms.find((t) => t.task?.task.source === 'test');
+    if (previous) this.removeTerm(previous.id);
+    const focused = document.activeElement as HTMLElement | null;
+    const { task: run } = await this.newTerminal(task);
+    // On continue d'écrire pendant les tests ; un clic suffit pour répondre à une question de la commande.
+    if (focused?.closest('.editor-area')) focused.focus();
+    await run!.ended;
+    return { output: run!.output, code: run!.code, stopped: run!.state === 'stopped' };
+  }
+
+  /** Ctrl+C d'abord : un conteneur lancé par la commande s'arrête avec elle. */
+  async stopTests(): Promise<void> {
+    const term = this.terms.find((t) => t.task?.task.source === 'test' && t.task.state === 'running');
+    if (!term) return;
+    term.task!.interrupted = true;
+    await api.termWrite(term.id, '\x03');
+    const timer = setTimeout(() => void api.termKill(term.id), 5000);
+    await term.task!.ended;
+    clearTimeout(timer);
+  }
+
   private exited(id: number, code: number, signal: number): void {
     const term = this.terms.find((t) => t.id === id);
     if (!term?.task) return this.removeTerm(id);
     const { task, since, end } = term.task;
-    const state = signal ? 'stopped' : code ? 'failed' : 'passed';
+    const state = signal || term.task.interrupted ? 'stopped' : code ? 'failed' : 'passed';
     term.task.state = state;
+    term.task.code = code;
     end();
     this.onTaskEnd(task);
     const time = `${((Date.now() - since) / 1000).toFixed(1).replace('.', ',')} s`;
@@ -200,6 +233,10 @@ export class Panel {
     const [t] = this.terms.splice(i, 1);
     t.xterm.dispose();
     t.host.remove();
+    if (t.task?.state === 'running') {
+      t.task.state = 'stopped';
+      t.task.end();
+    }
     if (t === this.current) {
       this.current = undefined;
       if (this.terms.length) this.select(this.terms[Math.max(0, i - 1)]);

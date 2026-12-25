@@ -173,6 +173,9 @@ git.onStatus = (s) => {
   status.branch.replaceChildren(...(s.repo ? [icon('git-branch'), `${s.branch}${s.files.length ? '*' : ''}${s.ahead ? ` ↑${s.ahead}` : ''}${s.behind ? ` ↓${s.behind}` : ''}`] : []));
 };
 tests.onOutput = (text) => (panel.setOutput(text), panel.show('output'));
+tests.onCommand = (task) => panel.runTests(task);
+tests.onStopCommand = () => panel.stopTests();
+panel.onRerunTests = tests.rerun;
 tests.onBeforeRun = () => editors.saveAll();
 tests.onCoverage = (report) => coverage.set(report);
 tests.onOpenFile = (path, line) => void attempt(() => editors.open(path, { line }));
@@ -403,7 +406,7 @@ async function palette(): Promise<void> {
 }
 
 let lastTask = '';
-const TASK_ICONS = { settings: 'settings-gear', make: 'tools', npm: 'package', script: 'terminal-bash', check: 'checklist' };
+const TASK_ICONS = { settings: 'settings-gear', make: 'tools', npm: 'package', script: 'terminal-bash', check: 'checklist', test: 'beaker' };
 const CONFIGURE = 'configurer';
 async function runTask(): Promise<void> {
   let tasks: Task[] = [];

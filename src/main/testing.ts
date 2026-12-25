@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import type { CoverageReport, Settings, TestEvent, TestItem, TestState } from '../shared/types';
+import type { CoverageReport, Settings, Task, TestEvent, TestItem, TestState } from '../shared/types';
+import { fillCommand } from '../shared/test-command';
 import { testLines } from '../shared/test-lines';
 import { Coverage } from './coverage';
 import { perlIncludes } from './debug';
@@ -44,16 +45,17 @@ export class TestRunner {
 
   /** Lecture du source : immédiate, et fonctionne même si le paquet ne compile pas. */
   private async discoverGo(files: string[]): Promise<TestItem[]> {
-    const { readFile } = await import('node:fs/promises');
     const packages = new Map<string, TestItem[]>();
+    const first = new Map<string, string>();
     for (const file of files.filter((f) => f.endsWith('_test.go'))) {
       const dir = dirname(file);
       if (!packages.has(dir)) packages.set(dir, []);
+      if (!first.has(dir)) first.set(dir, file);
       for (const { name } of testLines('go', await readFile(file, 'utf8'))) {
-        if (name) packages.get(dir)!.push({ id: testId('go', dir, name), language: 'go', target: dir, name });
+        if (name) packages.get(dir)!.push({ id: testId('go', dir, name), language: 'go', target: dir, name, file });
       }
     }
-    return [...packages].flatMap(([dir, tests]) => [{ id: testId('go', dir), language: 'go' as const, target: dir, name: '' }, ...tests]);
+    return [...packages].flatMap(([dir, tests]) => [{ id: testId('go', dir), language: 'go' as const, target: dir, name: '', file: first.get(dir) }, ...tests]);
   }
 
   private async discoverPython(files: string[]): Promise<TestItem[]> {
@@ -212,6 +214,43 @@ export class TestRunner {
     const skipped = /\.\. skipped/.test(r.stdout);
     return { state: r.code !== 0 ? 'failed' : skipped ? 'skipped' : 'passed', ms: Date.now() - started, output: r.stdout + r.stderr };
   }
+}
+
+/** Dossier d'où partent les commandes Go : le dossier ouvert s'il est un module, sinon le module qui contient `dir`. */
+function goBase(root: string, dir: string): string {
+  if (['go.mod', 'go.work'].some((f) => existsSync(join(root, f)))) return root;
+  for (let d = dir; d.startsWith(`${root}/`); d = dirname(d)) if (existsSync(join(d, 'go.mod'))) return d;
+  return root;
+}
+/** Chemin d'import d'un dossier, tel que `go test` l'affiche. */
+async function importPath(dir: string): Promise<string | undefined> {
+  for (let d = dir; ; d = dirname(d)) {
+    const text = await readFile(join(d, 'go.mod'), 'utf8').catch(() => undefined);
+    const module = text && /^module\s+"?([^\s"]+)/m.exec(text)?.[1];
+    if (module) return [module, relative(d, dir)].filter(Boolean).join('/');
+    if (dirname(d) === d) return;
+  }
+}
+
+/**
+ * Tâche qui lance la commande de l'utilisateur pour des tests d'une même cible, ou pour tous (`all`).
+ * `targets` relie les noms affichés par la commande aux cibles.
+ */
+export async function testTask(root: string, settings: Settings, items: TestItem[], all: boolean): Promise<{ task: Task; targets: Record<string, string> }> {
+  const { language, target, name, file = target } = items[0];
+  const config = settings.testCommands[language];
+  const command = typeof config === 'string' ? config : all ? config?.all : config?.command;
+  if (typeof command !== 'string' || !command.trim()) throw new Error(`Réglages : « testCommands.${language} » doit être une commande, ou un objet avec « command »`);
+  const cwd = language === 'go' && !all ? goBase(root, target) : root;
+  // Un paquet Go entier : une expression qui accepte tous les noms, quelle que soit la façon dont la commande l'écrit.
+  const filled = fillCommand(name || language !== 'python' ? command : command.replaceAll('::{TestName}', ''), all ? {} : {
+    File: relative(cwd, file),
+    Dir: relative(cwd, dirname(file)) || '.',
+    TestName: name || (language === 'go' ? '.*' : ''),
+  });
+  const targets: Record<string, string> = {};
+  for (const t of new Set(items.map((i) => i.target))) targets[(language === 'go' && (await importPath(t))) || relative(cwd, t)] = t;
+  return { task: { name: all ? 'Tous les tests' : name || `Tests de ${relative(root, target) || '.'}`, source: 'test', command: filled, cwd }, targets };
 }
 
 /** Dossier temporaire, seulement pour une mesure de couverture. */
