@@ -6,8 +6,8 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 
 - [x] **1. Lancer et déboguer un test depuis le code** : boutons au-dessus de chaque test, avec son dernier résultat.
 - [x] **2. Chercher un symbole dans tout le projet** : aller à une fonction ou à un type sans connaître son fichier.
-- [ ] **3. Relancer les tests à l'enregistrement** : seulement ceux du fichier ou du paquet modifié.
-- [ ] **4. Tâches du projet** : lancer `make`, un linter ou un script depuis la palette, avec les erreurs cliquables.
+- [ ] **3. Relancer les tests à l’enregistrement** : seulement ceux du fichier ou du paquet modifié. *Mis de côté.*
+- [x] **4. Tâches du projet** : lancer `make`, un linter ou un script depuis la palette, avec les erreurs cliquables.
 
 ## Par langage
 
@@ -40,3 +40,4 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - Couverture des tests.
 - Boutons au-dessus des tests.
 - Recherche de symboles dans le projet.
+- Tâches du projet, et emplacements cliquables dans les terminaux.

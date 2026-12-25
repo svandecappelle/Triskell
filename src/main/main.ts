@@ -65,6 +65,7 @@ function menu(window: BrowserWindow): Menu {
       label: 'Exécution',
       submenu: [
         item('Exécuter le fichier', 'run.file', 'Ctrl+F5'),
+        item('Lancer une tâche…', 'task.run', 'Ctrl+Shift+B'),
         item('Déboguer', 'debug.start', 'F5'),
         item('Arrêter le débogage', 'debug.stop', 'Shift+F5'),
         item('Point d’arrêt', 'debug.toggle', 'F9'),

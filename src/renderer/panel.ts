@@ -2,7 +2,10 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import * as monaco from 'monaco-editor';
 import { api, on, relative } from './context';
-import { attempt, h, icon, iconButton } from './ui';
+import type { FileLink } from '../shared/file-links';
+import type { Task } from '../shared/types';
+import { linkFiles } from './terminal-links';
+import { attempt, h, icon, iconButton, toast } from './ui';
 
 type PanelTab = 'problems' | 'terminal' | 'console' | 'output';
 const TITLES: Record<PanelTab, string> = { problems: 'Problèmes', terminal: 'Terminal', console: 'Console de débogage', output: 'Sortie' };
@@ -12,11 +15,16 @@ interface Term {
   xterm: Terminal;
   fit: FitAddon;
   host: HTMLElement;
+  /** Le terminal d'une tâche reste ouvert quand elle se termine. */
+  task?: { task: Task; state: 'running' | 'passed' | 'failed' | 'stopped'; since: number; ended: Promise<void>; end: () => void };
 }
+const TASK_ICONS = { running: 'sync', passed: 'pass', failed: 'error', stopped: 'circle-slash' };
 
 export class Panel {
   readonly element: HTMLElement;
   onOpenProblem: (path: string, line: number, column: number) => void = () => {};
+  onOpenLink: (paths: string[], link: FileLink) => void = () => {};
+  onBeforeTask: () => Promise<void> = async () => {};
   onEvaluate: (expression: string) => void = () => {};
   onProblems: (errors: number, warnings: number) => void = () => {};
   private active: PanelTab = 'problems';
@@ -50,7 +58,7 @@ export class Panel {
     this.console = h('div', { class: 'panel-body console' }, this.consoleText, input);
     this.element = h('section', { class: 'panel' }, this.tabs, this.problems, this.terminals, this.console, this.output);
     on('term-data', ({ id, data }) => this.terms.find((t) => t.id === id)?.xterm.write(data));
-    on('term-exit', ({ id }) => this.removeTerm(id));
+    on('term-exit', ({ id, code, signal }) => this.exited(id, code, signal));
     new ResizeObserver(() => this.fit()).observe(this.terminals);
     this.show('problems');
     this.refreshProblems();
@@ -89,17 +97,21 @@ export class Panel {
         },
       }, TITLES[t] + (t === 'problems' ? this.counts : ''))),
       h('span', { class: 'spacer' }),
-      this.active === 'terminal' && this.terms.length > 1 && h('span', { class: 'term-list' }, ...this.terms.map((t, i) => h('button', { class: t === this.current ? 'active' : '', onclick: () => this.select(t) }, String(i + 1)))),
+      this.active === 'terminal' && (this.terms.length > 1 || this.current?.task) && h('span', { class: 'term-list' }, ...this.terms.map((t, i) => h('button', { class: t === this.current ? 'active' : '', title: t.task?.task.command, onclick: () => this.select(t) },
+        t.task && icon(TASK_ICONS[t.task.state], `task-${t.task.state} ${t.task.state === 'running' ? 'codicon-modifier-spin' : ''}`), t.task?.task.name ?? String(i + 1)))),
+      this.active === 'terminal' && this.current?.task && iconButton('debug-restart', 'Relancer la tâche', () => void attempt(() => this.runTask(this.current!.task!.task))),
+      this.active === 'terminal' && this.current?.task?.state === 'running' && iconButton('debug-stop', 'Arrêter la tâche', () => void api.termKill(this.current!.id)),
       iconButton('add', 'Nouveau terminal', () => void attempt(() => this.newTerminal())),
-      this.active === 'terminal' && this.current && iconButton('trash', 'Fermer ce terminal', () => void api.termKill(this.current!.id)),
+      this.active === 'terminal' && this.current && iconButton('trash', 'Fermer ce terminal', () => this.close(this.current!)),
       iconButton('chevron-down', 'Masquer le panneau (Ctrl+J)', () => this.toggle()),
     ];
     this.tabs.replaceChildren(...parts.filter((p) => !!p));
+    this.tabs.querySelector('.term-list .active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   // ---- terminal ----
-  async newTerminal(): Promise<Term> {
-    const id = await api.termCreate(80, 24);
+  async newTerminal(task?: Task): Promise<Term> {
+    const id = await api.termCreate(80, 24, task);
     const xterm = new Terminal({ fontFamily: "'JetBrains Mono', 'DejaVu Sans Mono', monospace", fontSize: this.fontSize, scrollback: 10_000, theme: termTheme() });
     const fit = new FitAddon();
     xterm.loadAddon(fit);
@@ -117,7 +129,12 @@ export class Panel {
     });
     xterm.onData((data) => void api.termWrite(id, data));
     xterm.onResize(({ cols, rows }) => void api.termResize(id, cols, rows));
-    const term = { id, xterm, fit, host };
+    linkFiles(xterm, (path) => api.termLocate(id, path), (paths, link) => this.onOpenLink(paths, link));
+    const term: Term = { id, xterm, fit, host };
+    if (task) {
+      const { promise: ended, resolve: end } = Promise.withResolvers<void>();
+      term.task = { task, state: 'running', since: Date.now(), ended, end };
+    }
     this.terms.push(term);
     this.select(term);
     return term;
@@ -130,10 +147,46 @@ export class Panel {
   }
 
   async runInTerminal(command: string): Promise<void> {
-    const term = this.current ?? (await this.newTerminal());
+    // Le terminal d'une tâche n'a pas de shell pour recevoir la commande.
+    const term = [this.current, ...this.terms].find((t) => t && !t.task) ?? (await this.newTerminal());
     this.select(term);
     // Ctrl+U : efface une éventuelle saisie en attente.
     await api.termWrite(term.id, `\x15${command}\r`);
+  }
+
+  /** Une tâche relancée reprend sa place ; si elle tourne encore, elle est d'abord arrêtée. */
+  async runTask(task: Task): Promise<void> {
+    const previous = this.terms.find((t) => t.task && t.task.task.name === task.name && t.task.task.command === task.command);
+    if (previous?.task?.state === 'running') {
+      this.select(previous);
+      if ((await api.confirm(`« ${task.name} » est déjà en cours`, 'La relancer arrête d’abord celle qui tourne.', ['Arrêter et relancer', 'Annuler'])) !== 0) return;
+      void api.termKill(previous.id);
+      const late = new Promise((_, reject) => setTimeout(() => reject(new Error(`« ${task.name} » ne s’arrête pas`)), 5000));
+      await Promise.race([previous.task.ended, late]);
+    }
+    await this.onBeforeTask();
+    if (previous) this.removeTerm(previous.id);
+    await this.newTerminal(task);
+  }
+
+  private exited(id: number, code: number, signal: number): void {
+    const term = this.terms.find((t) => t.id === id);
+    if (!term?.task) return this.removeTerm(id);
+    const { task, since, end } = term.task;
+    const state = signal ? 'stopped' : code ? 'failed' : 'passed';
+    term.task.state = state;
+    end();
+    const time = `${((Date.now() - since) / 1000).toFixed(1).replace('.', ',')} s`;
+    const text = { stopped: `Arrêtée après ${time}`, failed: `Échec (code ${code}) après ${time}`, passed: `Terminée en ${time}` }[state];
+    // Curseur masqué : plus rien ne lit le clavier.
+    term.xterm.write(`\r\n\x1b[0;${{ stopped: 33, failed: 31, passed: 32 }[state]}m${text}\x1b[0m\x1b[?25l`);
+    if (term !== this.current || this.active !== 'terminal' || !this.visible) toast(`${task.name} : ${text}`, state === 'failed' ? 'error' : 'info');
+    this.renderTabs();
+  }
+
+  private close(term: Term): void {
+    void api.termKill(term.id);
+    if (term.task) this.removeTerm(term.id);
   }
 
   private removeTerm(id: number): void {

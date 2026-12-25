@@ -37,6 +37,7 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 | Ctrl+Maj+F / Ctrl+Maj+H | rechercher / remplacer dans le projet |
 | F12, Maj+F12, F2 | définition, références, renommer |
 | Ctrl+F5 / F5 | exécuter / déboguer le fichier actif |
+| Ctrl+Maj+B | lancer une tâche du projet |
 | Ctrl+F10 | lancer le test sous le curseur |
 | F9, F10, F11, Maj+F11 | point d'arrêt, pas à pas, entrer, sortir |
 | Ctrl+`+`, Ctrl+`-`, Ctrl+0, Ctrl+molette | taille du texte de la zone active : éditeur, barre latérale (arbre des fichiers) ou panneau inférieur (terminal). La molette agit sur la zone survolée |
@@ -65,6 +66,24 @@ Les sessions sont dans `~/.config/Triskell/sessions`, lisibles par vous seul.
 - **Remplacer** : l'aperçu montre chaque changement, à appliquer ou à écarter un par un. En expression régulière : `$1`, `$<nom>`, `$&`, `\n`, `\t`.
 - Un fichier avec du texte non enregistré est modifié dans l'éditeur seulement. Un fichier changé depuis la recherche n'est pas touché.
 - **Annuler le dernier** rétablit les fichiers, tant que le dossier reste ouvert.
+
+## Tâches du projet
+
+**Ctrl+Maj+B** liste ce que le projet sait faire ; la dernière tâche lancée vient en tête. Les fichiers modifiés sont enregistrés avant.
+
+- **Trouvées toutes seules**, à la racine : cibles du `Makefile` (avec leur commentaire `##`), scripts de `package.json`, fichiers exécutables de la racine et de `bin`, `script`, `scripts`, puis `go build`, `go vet`, golangci-lint, ruff et perlcritic s'ils sont installés.
+- **Ajoutées par vous**, dans les réglages. `command` est lue par `/bin/sh` ; une liste dans les réglages du projet remplace celle de l'utilisateur :
+
+```json
+{
+  "tasks": [
+    { "name": "Serveur de dev", "command": "go run ./cmd/api --dev", "cwd": "${workspace}", "env": { "PORT": "8080" } }
+  ]
+}
+```
+
+Chaque tâche a son terminal, avec son résultat et des boutons pour la relancer ou l'arrêter.
+Dans tous les terminaux, un emplacement comme `main.go:12:3`, `File "app.py", line 3` ou `at lib/Calc.pm line 5` s'ouvre d'un clic (Ctrl+clic dans un programme qui utilise la souris).
 
 ## Tests
 
@@ -149,6 +168,7 @@ npm run dist      # .deb et AppImage dans release/
 
 ## Limites connues
 
+- Tâches : les fichiers inclus par un `Makefile` (`include`) ne sont pas lus ; un chemin avec des espaces n'est cliquable que dans une trace Python.
 - Fichiers UTF-8 uniquement.
 - Perl : les expressions s'évaluent dans la fonction en haut de la pile ; un point d'arrêt ajouté pendant l'exécution prend effet à l'arrêt suivant ; pas de lecture de l'entrée standard en débogage.
 - Go sans gopls : pas d'aide sur les paramètres ni de corrections rapides ; un paquet ne se renomme pas ; les fichiers réservés à une autre plateforme sont signalés, pas modifiés.

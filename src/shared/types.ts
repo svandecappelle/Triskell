@@ -19,6 +19,18 @@ export interface LaunchConfig {
   cwd?: string;
   env?: Record<string, string>;
 }
+/** Tâche décrite dans les réglages ; `command` est lu par /bin/sh. */
+export interface TaskConfig {
+  name: string;
+  command: string;
+  cwd?: string;
+  env?: Record<string, string>;
+}
+export interface Task extends TaskConfig {
+  source: 'settings' | 'make' | 'npm' | 'script' | 'check';
+  cwd: string;
+  description?: string;
+}
 export interface Settings {
   fontSize: number;
   tabSize: number;
@@ -32,6 +44,7 @@ export interface Settings {
   lsp: Record<string, any>;
   perlInclude: string[];
   launch: LaunchConfig[];
+  tasks: TaskConfig[];
 }
 export interface ToolStatus {
   id: string;
@@ -168,7 +181,8 @@ export interface MainEvents {
   'proc-log': { id: number; text: string };
   'proc-exit': { id: number; code: number | null };
   'term-data': { id: number; data: string };
-  'term-exit': { id: number; code: number };
+  /** `signal` : 0 si le programme s'est terminé de lui-même. */
+  'term-exit': { id: number; code: number; signal: number };
   'test-event': TestEvent;
   'install-log': string;
   menu: string;

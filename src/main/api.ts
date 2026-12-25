@@ -1,18 +1,20 @@
 import { dialog, shell, type BrowserWindow } from 'electron';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import * as pty from 'node-pty';
-import type { GitStash, LaunchConfig, LspServer, MainEvents, Session, TestItem } from '../shared/types';
+import type { GitStash, LaunchConfig, LspServer, MainEvents, Session, Task, TestItem } from '../shared/types';
 import { debugPlan, type DebugRequest, expand, perlIncludes, preflight } from './debug';
 import * as files from './files';
 import * as git from './git';
 import type { SearchOptions, SearchResult } from '../shared/search';
+import { quote } from '../shared/text';
 import type { CustomTheme } from '../shared/themes';
 import { Processes } from './processes';
 import { resourcesDir, serverSpecs } from './servers';
 import { Sessions } from './session';
 import { ensureSettingsFile, loadSettings, saveUserSetting, userSettingsPath, workspaceSettingsPath } from './settings';
 import { SymbolIndex } from './symbols';
+import { locate, projectTasks } from './tasks';
 import { TestRunner } from './testing';
 import { installTool, resolveTool, toolStatus } from './tools';
 
@@ -41,6 +43,10 @@ export function createApi(window: BrowserWindow, userData: string) {
   let symbols: SymbolIndex | undefined;
   let nextTerm = 0;
   const terms = new Map<number, pty.IPty>();
+  /** Dossier de départ de chaque terminal, gardé après sa fin : on peut encore cliquer dans sa sortie. */
+  const termFolders = new Map<number, string>();
+  /** Liste des fichiers, pour les liens des terminaux ; relue après un changement sur le disque. */
+  let fileList: Promise<string[]> | undefined;
   const processes = new Processes(emit);
   const sessions = new Sessions(join(userData, 'sessions'));
 
@@ -70,6 +76,8 @@ export function createApi(window: BrowserWindow, userData: string) {
     processes.stopAll();
     for (const t of terms.values()) t.kill();
     terms.clear();
+    termFolders.clear();
+    fileList = undefined;
   };
 
   const api = {
@@ -98,7 +106,10 @@ export function createApi(window: BrowserWindow, userData: string) {
       trusted = state.trusted.includes(real);
       state.recent = [real, ...state.recent.filter((p) => p !== real)].slice(0, 10);
       saveState();
-      unwatch = files.watchTree(real, (paths) => emit('fs-changed', paths));
+      unwatch = files.watchTree(real, (paths) => {
+        fileList = undefined;
+        emit('fs-changed', paths);
+      });
       symbols = new SymbolIndex(real);
       runner = new TestRunner(real, settings, resourcesDir(), (e) => emit('test-event', e));
       window.setTitle(`${basename(real)} — Triskell`);
@@ -168,27 +179,53 @@ export function createApi(window: BrowserWindow, userData: string) {
     installTool: (id: string) => installTool(id, (t) => emit('install-log', t)),
 
     // ---- terminal et exécution ----
-    termCreate(cols: number, rows: number): number {
-      const cwd = trustedRoot();
+    /** Sans tâche : un shell interactif. */
+    termCreate(cols: number, rows: number, task?: Task): number {
+      const r = trustedRoot();
+      const cwd = task?.cwd ?? r;
+      if (!existsSync(cwd)) throw new Error(`Dossier introuvable : ${cwd}`);
       const id = ++nextTerm;
-      const term = pty.spawn(process.env.SHELL || '/bin/bash', [], {
+      const term = pty.spawn(task ? '/bin/sh' : process.env.SHELL || '/bin/bash', task ? ['-c', task.command] : [], {
         name: 'xterm-256color',
         cols,
         rows,
         cwd,
-        env: { ...process.env, TERM_PROGRAM: 'triskell', COLORTERM: 'truecolor' } as Record<string, string>,
+        env: { ...process.env, TERM_PROGRAM: 'triskell', COLORTERM: 'truecolor', ...task?.env } as Record<string, string>,
       });
       terms.set(id, term);
+      termFolders.set(id, cwd);
       term.onData((data) => emit('term-data', { id, data }));
-      term.onExit(({ exitCode }) => {
+      term.onExit(({ exitCode, signal }) => {
         terms.delete(id);
-        emit('term-exit', { id, code: exitCode });
+        emit('term-exit', { id, code: exitCode, signal: signal ?? 0 });
       });
       return id;
     },
     termWrite: (id: number, data: string) => terms.get(id)?.write(data),
-    termResize: (id: number, cols: number, rows: number) => terms.get(id)?.resize(cols, rows),
+    termResize(id: number, cols: number, rows: number): void {
+      try {
+        terms.get(id)?.resize(cols, rows);
+      } catch {
+        // Le programme vient de finir : son terminal est déjà fermé, « term-exit » va suivre.
+      }
+    },
     termKill: (id: number) => terms.get(id)?.kill(),
+    /** Fichiers que peut désigner un chemin affiché dans ce terminal. */
+    termLocate(id: number, path: string): Promise<string[]> {
+      const r = trustedRoot();
+      const folders = [termFolders.get(id) ?? r, r];
+      try {
+        // Le shell a pu changer de dossier.
+        folders.unshift(readlinkSync(`/proc/${terms.get(id)!.pid}/cwd`));
+      } catch {
+        // Terminal fermé, ou système sans /proc.
+      }
+      return locate(path, folders, () => (fileList ??= files.allFiles(r)));
+    },
+    async tasks(): Promise<Task[]> {
+      const r = trustedRoot();
+      return projectTasks(r, settings(), await files.allFiles(r));
+    },
     /** Ligne de commande qui lance une configuration, à saisir dans un terminal. */
     runCommand(config: LaunchConfig): string {
       const r = trustedRoot();
@@ -253,7 +290,5 @@ export function createApi(window: BrowserWindow, userData: string) {
   };
   return { api, dispose: closeWorkspace };
 }
-
-const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
 export type Api = ReturnType<typeof createApi>['api'];

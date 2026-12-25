@@ -4,6 +4,9 @@ export function splitArgs(text: string): string[] {
     m[0].replace(/"((?:\\.|[^"\\])*)"|'([^']*)'/g, (_, d, s) => (d !== undefined ? d.replace(/\\(.)/g, '$1') : s)));
 }
 
+/** Protège un mot pour le shell, si nécessaire. */
+export const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+
 export function fuzzyScore(query: string, text: string): number {
   const t = text.toLowerCase();
   const at = t.indexOf(query);

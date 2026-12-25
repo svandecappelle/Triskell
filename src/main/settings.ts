@@ -16,6 +16,7 @@ export const DEFAULTS: Settings = {
   },
   perlInclude: ['lib', 'local/lib/perl5'],
   launch: [],
+  tasks: [],
 };
 
 export const userSettingsPath = () =>
@@ -59,6 +60,6 @@ export function ensureSettingsFile(path: string): void {
   if (existsSync(path)) return;
   mkdirSync(dirname(path), { recursive: true });
   const { fontSize, tabSize, theme, formatOnSave } = DEFAULTS;
-  const content = path === userSettingsPath() ? { fontSize, tabSize, theme, formatOnSave } : { tools: {}, launch: [] };
+  const content = path === userSettingsPath() ? { fontSize, tabSize, theme, formatOnSave } : { tools: {}, launch: [], tasks: [] };
   writeFileSync(path, `${JSON.stringify(content, null, 2)}\n`);
 }

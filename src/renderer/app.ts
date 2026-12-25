@@ -16,6 +16,7 @@ import { SessionKeeper } from './session';
 import { TestLenses } from './test-lens';
 import { TestsView } from './tests';
 import { BUILTIN } from '../shared/themes';
+import type { Task } from '../shared/types';
 import { applyTheme as setTheme, currentTheme, onSystemTheme } from './theme';
 import { ToolsView } from './tools';
 import { Zoom } from './zoom';
@@ -134,6 +135,11 @@ lsp.onState = (states) => {
   status.servers.replaceChildren(...states.map((s) => h('span', { class: 'server' }, icon(icons[s.state]), s.id)));
 };
 panel.onOpenProblem = (path, line, column) => void attempt(() => editors.open(path, { line, column }));
+panel.onOpenLink = (paths, { line, column }) => void attempt(async () => {
+  const path = paths.length > 1 ? await pick('Plusieurs fichiers portent ce nom', paths.map((p) => ({ label: basename(p), detail: relative(p), value: p }))) : paths[0];
+  if (path) await editors.open(path, { line, column });
+});
+panel.onBeforeTask = () => editors.saveAll();
 panel.onEvaluate = (e) => void debug.evaluate(e);
 panel.onProblems = (errors, warnings) => status.problems.replaceChildren(icon('error'), String(errors), icon('warning'), String(warnings));
 debug.onOutput = (text, category) => panel.log(text, category);
@@ -200,6 +206,7 @@ async function openFolder(path?: string | null): Promise<void> {
     session.pause();
     editors.closeAll();
     panel.closeTerminals();
+    lastTask = '';
     tests.reset();
     git.reset();
     search.reset();
@@ -266,6 +273,7 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'editor.definition': { label: 'Aller à la définition', run: () => editors.action('editor.action.revealDefinition') },
   'editor.references': { label: 'Trouver les références', run: () => editors.action('editor.action.goToReferences') },
   'run.file': { label: 'Exécuter le fichier', keys: 'ctrl+f5', run: runFile },
+  'task.run': { label: 'Lancer une tâche du projet (make, linter, script)…', keys: 'ctrl+shift+b', run: runTask },
   'debug.start': { label: 'Déboguer / continuer', keys: 'f5', run: () => debug.startOrContinue() },
   'debug.stop': { label: 'Arrêter le débogage', keys: 'shift+f5', run: () => debug.stop() },
   'debug.toggle': { label: 'Ajouter ou retirer un point d’arrêt', keys: 'f9', run: () => editors.toggleBreakpoint() },
@@ -357,6 +365,28 @@ async function goToSymbol(): Promise<void> {
 async function palette(): Promise<void> {
   const id = await pick('Commande', Object.entries(commands).map(([value, c]) => ({ value, label: c.label, detail: c.keys?.replace('shift', 'maj') })));
   if (id) runCommand(id);
+}
+
+let lastTask = '';
+const TASK_ICONS = { settings: 'settings-gear', make: 'tools', npm: 'package', script: 'terminal-bash', check: 'checklist' };
+const CONFIGURE = 'configurer';
+async function runTask(): Promise<void> {
+  let tasks: Task[] = [];
+  const key = (t: Task) => `${t.source} ${t.name}`;
+  const items = api.tasks().then((list) => {
+    // La dernière lancée en tête : Entrée suffit pour la relancer.
+    tasks = list.sort((a, b) => Number(key(b) === lastTask) - Number(key(a) === lastTask));
+    return [
+      ...tasks.map((t, i) => ({ label: t.name, detail: t.description || (t.command === t.name ? '' : t.command), icon: TASK_ICONS[t.source], value: String(i) })),
+      { label: 'Ajouter ou modifier des tâches…', detail: 'réglages du projet, « tasks »', icon: 'edit', value: CONFIGURE },
+    ];
+  });
+  const choice = await pick('Tâche à lancer', items);
+  if (choice === null) return;
+  if (choice === CONFIGURE) return runCommand('settings.workspace');
+  const task = tasks[Number(choice)];
+  lastTask = key(task);
+  await panel.runTask(task);
 }
 
 async function runFile(): Promise<void> {

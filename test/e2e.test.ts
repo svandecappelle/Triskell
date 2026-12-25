@@ -1073,6 +1073,9 @@ describe.concurrent('application', () => {
     await page.keyboard.press('Control+j');
     await cursor(page, 1);
     await page.keyboard.press('Control+F10');
+    // L'échec rouvre le panneau, qui cache le dernier test dans cette petite fenêtre.
+    await page.waitForSelector('.output:has-text("test_app.py : en échec")');
+    await page.keyboard.press('Control+j');
     await until(async () => (await lens('En échec').count()) === 2 && (await lens('Réussi').count()) === 2, 'fichier entier');
     expect(errors).toEqual([]);
   });
@@ -1142,6 +1145,88 @@ describe.concurrent('application', () => {
     expect(errors).toEqual([]);
   });
 
+  test('tâches : lancer, cliquer sur une erreur, relancer, arrêter', async (ctx) => {
+    const root = project();
+    mkdirSync(join(root, '.triskell'));
+    writeFileSync(join(root, '.triskell', 'settings.json'), JSON.stringify({ tasks: [{ name: 'Attendre', command: 'echo pid $$; echo x >> lancements; sleep 60' }] }));
+    writeFileSync(join(root, 'Makefile'), 'verifier: ## Vérifier le code\n\t@echo "$(LONG)lib/Calc.pm:7:5: à revoir"; cat app.py | head -1; false\nrapide:\n\t@echo ok\nLONG = 日本 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 \n');
+    const { page, errors, shot } = await launch(ctx, root);
+    const run = async (name: string) => {
+      await page.keyboard.press('Control+Shift+B');
+      await page.fill('.pick input', name);
+      await page.waitForSelector(`.pick-item.active:has-text("${name}")`);
+      await page.keyboard.press('Enter');
+    };
+    const screen = () => page.locator('.term:not([hidden]) .xterm-rows').innerText();
+    // Le texte modifié est enregistré avant de lancer.
+    await openFile(page, 'app.py');
+    await cursor(page, 1);
+    await page.keyboard.type('modifié = 1 #');
+    await page.keyboard.press('Control+Shift+B');
+    await page.waitForSelector('.pick-item:has-text("Vérifier le code")');
+    await shot('taches-liste');
+    await page.keyboard.press('Escape');
+    await run('make verifier');
+    await until(async () => /Échec \(code 2\)/.test(await screen()), 'fin de la tâche');
+    expect(await screen()).toContain('modifié = 1');
+    expect(await page.locator('.term-list .task-failed').count()).toBe(1);
+    await shot('taches-echec');
+    // Clic sur « lib/Calc.pm:7:5 », après des caractères larges et peut-être coupé par le bord.
+    const link = await page.evaluate(() => {
+      const row = [...document.querySelectorAll('.term:not([hidden]) .xterm-rows > div')].find((r) => r.textContent!.includes('à revoir'))!;
+      const range = document.createRange();
+      const nodes = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      for (let n = nodes.nextNode(); n; n = nodes.nextNode()) {
+        const at = n.textContent!.indexOf('7:5');
+        if (at < 0) continue;
+        range.setStart(n, at);
+        range.setEnd(n, at + 1);
+      }
+      const { x, y, width, height } = range.getBoundingClientRect();
+      return { x: x + width / 2, y: y + height / 2 };
+    });
+    await page.mouse.move(link.x - 3, link.y);
+    await page.mouse.move(link.x, link.y);
+    await page.waitForSelector('.xterm-cursor-pointer');
+    await shot('taches-lien');
+    await page.mouse.click(link.x, link.y);
+    await page.waitForSelector('.tab.active:has-text("Calc.pm")');
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.getPosition())).toMatchObject({ lineNumber: 7, column: 5 });
+    // Relancer reprend la même place ; une tâche très courte n'est pas perdue.
+    await page.click('[title="Relancer la tâche"]');
+    await until(async () => /Échec/.test(await screen()), 'tâche relancée');
+    expect(await page.locator('.term').count()).toBe(1);
+    for (let i = 0; i < 5; i++) {
+      await run('make rapide');
+      await until(async () => /ok[^]*Terminée/.test(await screen()), 'tâche courte');
+    }
+    expect(await page.locator('.term').count()).toBe(2);
+    // Une tâche en cours est arrêtée avant d'être relancée, puis par le bouton.
+    await run('Attendre');
+    const pid = async () => /pid (\d+)/.exec(await screen())?.[1];
+    const first = await until(pid, 'tâche longue');
+    // La dernière tâche est en tête de liste.
+    await page.keyboard.press('Control+Shift+B');
+    await page.waitForSelector('.pick-item.active:has-text("Attendre")');
+    await page.keyboard.press('Enter');
+    const second = await until(async () => ((await pid()) !== first ? pid() : undefined), 'tâche longue relancée');
+    expect(existsSync(`/proc/${first}`)).toBe(false);
+    expect(readFileSync(join(root, 'lancements'), 'utf8')).toBe('x\nx\n');
+    await page.click('[title="Arrêter la tâche"]');
+    await until(async () => /Arrêtée/.test(await screen()), 'tâche arrêtée');
+    expect(existsSync(`/proc/${second}`)).toBe(false);
+    // Exécuter un fichier ouvre un vrai terminal, pas celui d'une tâche.
+    await openFile(page, 'main.pl');
+    await page.keyboard.press('Control+F5');
+    await until(async () => (await screen()).includes('perl 15'), 'exécution à côté des tâches');
+    expect(await page.locator('.term').count()).toBe(4);
+    await shot('taches-onglets');
+    await page.click('.term-list button:has-text("Attendre")');
+    await page.click('[title="Fermer ce terminal"]');
+    await until(async () => (await page.locator('.term').count()) === 3, 'terminal fermé');
+    expect(errors).toEqual([]);
+  });
+
   test.for(['dark', 'light'])('menus contextuels opaques et lisibles (%s)', async (theme, ctx) => {
     const { page, shot } = await launch(ctx, project(), { theme });
     // Le fond peut être peint par un parent, mais sans sortir du menu (parentElement s'arrête au shadow DOM).
@@ -1183,6 +1268,8 @@ describe.concurrent('application', () => {
     expect(await page.locator('.server').count()).toBe(0);
     const call = (method: string, ...args: unknown[]) => page.evaluate(([m, a]) => (window as any).triskell.call(m, a).then(() => 'ok', (e: Error) => e.message), [method, args] as const);
     expect(await call('termCreate', 80, 24)).toContain('non approuvé');
+    expect(await call('tasks')).toContain('non approuvé');
+    expect(await call('termLocate', 1, '/etc/passwd')).toContain('non approuvé');
     expect(await call('writeFile', '/tmp/evasion.txt', 'x')).toContain('Écriture refusée');
     expect(await call('writeFile', `${root}/../evasion.txt`, 'x')).toContain('Écriture refusée');
     expect(await call('constructor')).toContain('Méthode inconnue');
