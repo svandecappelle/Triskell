@@ -78,6 +78,8 @@ La liste vient du texte des fichiers, y compris non enregistré : aucun serveur 
 Le panneau **Problèmes** montre pour Go les erreurs de tout le projet, fichiers fermés compris, à l'ouverture du dossier puis après chaque enregistrement ou changement sur le disque.
 Python et Perl ne sont vérifiés que dans les fichiers ouverts. Pour tout le projet en Python, au prix d'une analyse plus lourde : `"lsp": { "basedpyright": { "analysis": { "diagnosticMode": "workspace" } } }`.
 
+Triskell ne télécharge aucune dépendance Go de lui-même. S'il en manque, il propose de les télécharger ; la commande est aussi dans la palette, « Go : télécharger les dépendances ». Elle lance `go mod download` dans un terminal, avec votre `GOPROXY` : un proxy d'entreprise peut demander le VPN.
+
 Si `go` est introuvable, Triskell l'indique ; donnez son chemin avec `"tools": { "go": "/chemin/vers/go" }`.
 
 ## Reprise de session

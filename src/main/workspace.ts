@@ -11,7 +11,7 @@ import { Processes } from './processes';
 import { missingServers, resourcesDir, serverSpecs } from './servers';
 import { ensureSettingsFile, loadSettings, workspaceSettingsPath } from './settings';
 import { SymbolIndex } from './symbols';
-import { locate, projectTasks } from './tasks';
+import { locate, projectTasks, goDownload } from './tasks';
 import { TestRunner } from './testing';
 import { installTool, resolveTool, toolStatus } from './tools';
 
@@ -128,6 +128,10 @@ export function createWorkspace(host: WorkspaceHost) {
     async tasks(): Promise<Task[]> {
       const r = trustedRoot();
       return projectTasks(r, settings(), await files.allFiles(r));
+    },
+    async goDownload(): Promise<Task> {
+      const r = trustedRoot();
+      return goDownload(r, settings(), await files.allFiles(r));
     },
     /** Ligne de commande qui lance une configuration, à saisir dans un terminal. */
     runCommand(config: LaunchConfig): string {

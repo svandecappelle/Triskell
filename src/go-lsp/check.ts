@@ -72,18 +72,28 @@ export function gofmt(go: string): string {
   return existsSync(own) ? own : 'gofmt';
 }
 
+/** Réponse de `go` quand un module cité dans go.mod manque sur la machine : GOPROXY=off vient de goOptions, pas de l'utilisateur. */
+const NOT_DOWNLOADED = /(?:module lookup|checksum database lookup) disabled by GOPROXY=off/;
+export const MISSING_MODULE = 'Module pas encore téléchargé : lancez la commande « Go : télécharger les dépendances »';
+
 /** Erreurs placées dans un fichier, et celles qui concernent tout le paquet ou le module. */
-function readErrors(results: ExecResult[], original: (text: string) => string, dir: string) {
+function readErrors(results: ExecResult[], original: (text: string) => string, dir: string, onMissing?: () => void) {
   const errors: GoError[] = [];
   const general = new Set<string>();
+  const clear = (text: string) => {
+    if (!NOT_DOWNLOADED.test(text)) return text;
+    onMissing?.();
+    return MISSING_MODULE;
+  };
   for (const r of results) {
-    if (r.code !== 0 && !r.stdout.trim()) general.add(original(r.stderr).trim());
+    if (r.code !== 0 && !r.stdout.trim()) general.add(clear(original(r.stderr).trim()));
     for (const p of parseStream(r.stdout)) {
       for (const e of [p.Error, ...(p.DepsErrors ?? [])]) {
         if (!e) continue;
-        const found = parseErrors(original(e.Pos ? `${e.Pos}: ${e.Err}` : e.Err), dir);
+        const text = clear(e.Err);
+        const found = parseErrors(original(e.Pos ? `${e.Pos}: ${text}` : text), dir);
         if (found.length) errors.push(...found);
-        else general.add(original(e.Err).trim());
+        else general.add(original(text).trim());
       }
     }
   }
@@ -93,8 +103,9 @@ function readErrors(results: ExecResult[], original: (text: string) => string, d
 /**
  * Vérifie tous les paquets des modules du dossier ouvert, tests compris.
  * Rend les diagnostics par fichier ; ce qui n'a pas de place précise va au go.mod.
+ * `onMissing` : des modules restent à télécharger.
  */
-export async function checkProject(go: string, root: string, open: Map<string, string>, signal?: AbortSignal): Promise<Map<string, Diagnostic[]>> {
+export async function checkProject(go: string, root: string, open: Map<string, string>, signal?: AbortSignal, onMissing?: () => void): Promise<Map<string, Diagnostic[]>> {
   const modules: string[] = [];
   for await (const f of walk(root)) if (basename(f) === 'go.mod') modules.push(dirname(f));
   // Dossier ouvert à l'intérieur d'un module.
@@ -109,7 +120,7 @@ export async function checkProject(go: string, root: string, open: Map<string, s
       const original = (text: string) => Object.entries(Replace).reduce((t, [file, copy]) => t.replaceAll(copy, file).replaceAll(relative(dir, copy), relative(dir, file)), text);
       const r = await exec(go, ['list', '-e', '-test', '-export', '-gcflags=-e', '-overlay', overlay, '-json=Error,DepsErrors', './...'], goOptions(dir, signal));
       if (signal?.aborted) return;
-      const { errors, general } = readErrors([r], original, dir);
+      const { errors, general } = readErrors([r], original, dir, onMissing);
       const texts = new Map<string, string>();
       for (const e of errors) {
         if (!e.file.startsWith(`${root}/`)) continue;

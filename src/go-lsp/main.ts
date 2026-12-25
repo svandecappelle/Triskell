@@ -46,6 +46,8 @@ let reported = new Set<string>();
 let projectTimer: NodeJS.Timeout | undefined;
 let projectRun = false;
 let projectAgain = false;
+/** Proposé une fois, et de nouveau si d'autres modules viennent à manquer. */
+let missingTold = false;
 /** Tout le projet, à l'ouverture puis après chaque changement sur le disque. Les fichiers ouverts ont leur propre vérification, au fil de la frappe. */
 function scheduleProject(delay: number): void {
   clearTimeout(projectTimer);
@@ -55,12 +57,15 @@ async function runProject(): Promise<void> {
   if (projectRun) return void (projectAgain = true);
   projectRun = true;
   try {
-    const found = await checkProject(go, root, texts(), stopping.signal);
+    let missing = false;
+    const found = await checkProject(go, root, texts(), stopping.signal, () => (missing = true));
     if (stopping.signal.aborted) return;
     for (const file of new Set([...reported, ...found.keys()])) {
       if (!docs.has(file)) rpc.notify('textDocument/publishDiagnostics', { uri: pathToFileURL(file).toString(), diagnostics: found.get(file) ?? [] });
     }
     reported = new Set(found.keys());
+    if (missing && !missingTold) rpc.notify('triskell/goModulesMissing', {});
+    missingTold = missing;
   } catch (e) {
     if (!stopping.signal.aborted) rpc.notify('window/logMessage', { type: 1, message: String(e) });
   } finally {

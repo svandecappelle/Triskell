@@ -146,6 +146,15 @@ panel.onOpenLink = (paths, { line, column }) => void attempt(async () => {
   if (path) await editors.open(path, { line, column });
 });
 panel.onBeforeTask = () => editors.saveAll();
+/** Dernier téléchargement des modules Go ; à la fin, les serveurs relisent le projet. */
+let goDownload = '';
+panel.onTaskEnd = (task) => task.command === goDownload && lsp.filesChanged([`${workspace.root}/go.mod`]);
+async function downloadGo(): Promise<void> {
+  const task = await api.goDownload();
+  goDownload = task.command;
+  await panel.runTask(task);
+}
+lsp.onGoModulesMissing = () => toast('Des dépendances Go de ce projet ne sont pas téléchargées : erreurs et complétion sont incomplètes.', 'error', { label: 'Télécharger', run: () => runCommand('go.download') });
 panel.onEvaluate = (e) => void debug.evaluate(e);
 panel.onProblems = (errors, warnings) => status.problems.replaceChildren(icon('error'), String(errors), icon('warning'), String(warnings));
 debug.onOutput = (text, category) => panel.log(text, category);
@@ -261,6 +270,7 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
     const folder = await remote.choose();
     if (folder) await openFolder(folder);
   } },
+  'go.download': { label: 'Go : télécharger les dépendances', run: downloadGo },
   'folder.reconnect': { label: 'Rétablir la connexion SSH', run: () => workspace.remote && openFolder(remoteUri(workspace.remote, workspace.root)) },
   'file.new': { label: 'Nouveau fichier…', keys: 'ctrl+n', run: () => explorer.create(false) },
   'file.save': { label: 'Enregistrer', keys: 'ctrl+s', run: () => editors.save() },

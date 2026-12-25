@@ -90,6 +90,8 @@ export type ServerState = { id: string; language: string; state: 'starting' | 'r
 export class LanguageClients {
   onState: (states: ServerState[]) => void = () => {};
   onMarkers: () => void = () => {};
+  /** Des modules Go du projet ne sont pas sur la machine. */
+  onGoModulesMissing: () => void = () => {};
   log = '';
   private clients: Client[] = [];
   private crashes = new Map<string, number>();
@@ -226,6 +228,7 @@ export class LanguageClients {
     rpc.on('workspace/applyEdit', async (p: lsp.ApplyWorkspaceEditParams) => ({ applied: await this.applyEdit(p.edit) }));
     for (const m of ['client/registerCapability', 'client/unregisterCapability', 'window/workDoneProgress/create', 'workspace/diagnostic/refresh', 'workspace/semanticTokens/refresh', 'workspace/inlayHint/refresh', 'workspace/codeLens/refresh']) rpc.on(m, () => null);
     rpc.on('window/showMessage', (p: lsp.ShowMessageParams) => p.type <= (server.id.startsWith('triskell-') ? 2 : 1) && toast(`${server.id} : ${p.message}`, 'error'));
+    rpc.on('triskell/goModulesMissing', () => this.onGoModulesMissing());
     rpc.on('window/showMessageRequest', () => null);
     rpc.on('window/logMessage', (p: lsp.LogMessageParams) => (this.log = `${this.log}[${server.id}] ${p.message}\n`.slice(-100_000)));
   }

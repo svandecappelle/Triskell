@@ -32,11 +32,11 @@ export function iconButton(name: string, title: string, onClick: (e: MouseEvent)
 }
 
 const toasts = h('div', { class: 'toasts', role: 'status' });
-export function toast(message: string, kind: 'info' | 'error' = 'info'): void {
+export function toast(message: string, kind: 'info' | 'error' = 'info', action?: { label: string; run: () => void }): void {
   if (!toasts.isConnected) document.body.append(toasts);
-  const el = h('div', { class: `toast ${kind}` }, h('span', {}, message), iconButton('close', 'Fermer', () => el.remove()));
+  const el = h('div', { class: `toast ${kind}` }, h('span', {}, message), action && h('button', { onclick: () => (el.remove(), action.run()) }, action.label), iconButton('close', 'Fermer', () => el.remove()));
   toasts.append(el);
-  setTimeout(() => el.remove(), kind === 'error' ? 10_000 : 4000);
+  setTimeout(() => el.remove(), action ? 30_000 : kind === 'error' ? 10_000 : 4000);
 }
 
 /** Exécute une action et signale son échec. */

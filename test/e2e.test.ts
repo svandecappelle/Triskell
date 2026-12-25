@@ -150,6 +150,38 @@ describe.concurrent('application', () => {
     expect(errors).toEqual([]);
   });
 
+  test.skipIf(has('gopls'))('dépendances Go manquantes : message clair et téléchargement', async (ctx) => {
+    const root = project();
+    const dir = tempDir('triskell-proxy-');
+    // Proxy Go réduit à des fichiers, avec un seul module.
+    sh(dir, 'python3', '-c', `
+import os, zipfile
+os.makedirs('proxy/exemple.org/lib/@v'); os.chdir('proxy/exemple.org/lib/@v')
+mod = 'module exemple.org/lib\\n'
+open('list','w').write('v1.0.0\\n'); open('v1.0.0.mod','w').write(mod); open('v1.0.0.info','w').write('{"Version":"v1.0.0"}')
+with zipfile.ZipFile('v1.0.0.zip','w') as z:
+    z.writestr('exemple.org/lib@v1.0.0/go.mod', mod); z.writestr('exemple.org/lib@v1.0.0/lib.go', 'package lib\\n\\nfunc Bonjour() {}\\n')
+`);
+    const env = { GOPROXY: `file://${dir}/proxy`, GOSUMDB: 'off', GOFLAGS: '-modcacherw', GOMODCACHE: join(dir, 'cache') };
+    mkdirSync(join(root, 'outil'));
+    writeFileSync(join(root, 'outil', 'outil.go'), 'package outil\n\nimport "exemple.org/lib"\n\nfunc F() { lib.Bonjour() }\n');
+    // go.sum est rempli avec un autre cache : celui de l'application reste vide.
+    sh(root, 'env', ...Object.entries({ ...env, GOMODCACHE: join(dir, 'autre') }).map(([k, v]) => `${k}=${v}`), 'go', 'get', 'exemple.org/lib@v1.0.0');
+    const { page, errors, shot } = await launch(ctx, root, { env });
+    const row = page.locator('.panel .row:has-text("Module pas encore téléchargé")');
+    await row.waitFor({ timeout: 20_000 });
+    expect(await page.locator('.panel .row:has-text("GOPROXY")').count()).toBe(0);
+    await page.waitForSelector('.toast:has-text("dépendances Go")');
+    await shot('go-dependances');
+    await page.click('.toast button:has-text("Télécharger")');
+    await page.waitForSelector('.term-list .active, .term .xterm-rows');
+    await until(() => existsSync(join(env.GOMODCACHE, 'exemple.org', 'lib@v1.0.0', 'lib.go')), 'module téléchargé');
+    // Les erreurs s'effacent sans rien relancer.
+    await row.waitFor({ state: 'detached', timeout: 20_000 });
+    await shot('go-dependances-apres');
+    expect(errors).toEqual([]);
+  });
+
   test('champs et méthodes proposés en tapant : Go, Python et Perl', async (ctx) => {
     const root = project();
     const { page, errors, shot } = await launch(ctx, root);

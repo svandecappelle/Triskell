@@ -1,7 +1,7 @@
 /** Commandes proposées pour un projet : réglages, Makefile, package.json, scripts et vérifications usuelles. */
 import { existsSync } from 'node:fs';
 import { open, readdir, readFile, stat } from 'node:fs/promises';
-import { basename, join, normalize } from 'node:path';
+import { basename, dirname, join, normalize } from 'node:path';
 import { makeTargets } from '../shared/makefile';
 import { quote } from '../shared/text';
 import type { Settings, Task } from '../shared/types';
@@ -14,6 +14,16 @@ export async function projectTasks(root: string, settings: Settings, files: stri
   const own = settingsTasks(root, settings);
   const found = await Promise.all([make(root), npm(root), ...SCRIPT_DIRS.map((d) => scripts(root, d))]);
   return [...own, ...found.flat(), ...checks(root, settings, files)];
+}
+
+/** Télécharge les modules de chaque go.mod du projet, avec le proxy et les accès de l'utilisateur. */
+export function goDownload(root: string, settings: Settings, files: string[]): Task {
+  const go = resolveTool('go', settings, root);
+  if (!go) throw new Error('La commande « go » est introuvable');
+  const modules = files.filter((f) => basename(f) === 'go.mod' && !/\/(vendor|testdata)\//.test(f.slice(root.length))).map((f) => dirname(f)).sort();
+  // -x montre chaque adresse demandée : un proxy qui ne répond pas se voit tout de suite.
+  const command = (modules.length ? modules : [root]).map((dir) => `(cd ${quote(dir)} && ${quote(go)} mod download -x)`).join(' && ');
+  return { name: 'Dépendances Go', source: 'check', command, cwd: root };
 }
 
 function settingsTasks(root: string, settings: Settings): Task[] {

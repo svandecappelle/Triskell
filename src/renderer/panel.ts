@@ -25,6 +25,7 @@ export class Panel {
   readonly element: HTMLElement;
   onOpenProblem: (path: string, line: number, column: number) => void = () => {};
   onOpenLink: (paths: string[], link: FileLink) => void = () => {};
+  onTaskEnd: (task: Task) => void = () => {};
   onBeforeTask: () => Promise<void> = async () => {};
   onEvaluate: (expression: string) => void = () => {};
   /** Problèmes des fichiers fermés. */
@@ -179,6 +180,7 @@ export class Panel {
     const state = signal ? 'stopped' : code ? 'failed' : 'passed';
     term.task.state = state;
     end();
+    this.onTaskEnd(task);
     const time = `${((Date.now() - since) / 1000).toFixed(1).replace('.', ',')} s`;
     const text = { stopped: `Arrêtée après ${time}`, failed: `Échec (code ${code}) après ${time}`, passed: `Terminée en ${time}` }[state];
     // Curseur masqué : plus rien ne lit le clavier.
