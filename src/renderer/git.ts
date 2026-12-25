@@ -1,5 +1,5 @@
 import { graph } from '../shared/git-graph';
-import type { GitBlameCommit, GitBranch, GitChange, GitCommit, GitFile, GitHunk, GitStash, GitStatus } from '../shared/types';
+import type { GitBlameCommit, GitBranch, GitChange, GitCommit, GitFile, GitHunk, GitOperation, GitStash, GitStatus } from '../shared/types';
 import { api, basename, dirname, workspace } from './context';
 import type { EditorArea } from './editor';
 import { drawRow } from './git-graph';
@@ -7,6 +7,14 @@ import { ask, attempt, cleanError, contextMenu, h, icon, iconButton, pick, toast
 
 const LABELS: Record<string, string> = { M: 'Modifié', A: 'Ajouté', D: 'Supprimé', R: 'Renommé', C: 'Copié', T: 'Type modifié', U: 'Conflit', '?': 'Non suivi' };
 const OPERATIONS = { merge: 'Fusion', rebase: 'Rebasage', 'cherry-pick': 'Report de commit', revert: 'Annulation de commit' };
+/** Titres des deux volets d'un conflit : lors d'un rebasage, « actuelle » désigne la branche d'arrivée. */
+const SIDES: Record<GitOperation | 'stash', [string, string]> = {
+  merge: ['Votre version', 'Version fusionnée'], rebase: ['Branche d’arrivée', 'Votre commit'], 'cherry-pick': ['Votre version', 'Commit reporté'],
+  revert: ['Votre version', 'Avant le commit annulé'], stash: ['Votre version', 'Remise'],
+};
+const DELETED: Record<string, string> = { UD: 'supprimé dans la version entrante', DU: 'supprimé dans la version actuelle', DD: 'supprimé des deux côtés' };
+/** Les deux versions existent : il y a quelque chose à comparer. */
+const hasSides = (f: GitFile) => f.conflict?.kind === 'UU' || f.conflict?.kind === 'AA';
 const PAGE = 50;
 
 const relativeFormat = new Intl.RelativeTimeFormat('fr', { numeric: 'auto' });
@@ -101,6 +109,7 @@ export class GitView {
     this.onStatus(status);
     this.render();
     if (interrupted) this.body.scrollTop = 0;
+    await this.refreshMerges();
     await this.refreshDiff();
   }
 
@@ -215,7 +224,7 @@ export class GitView {
         { label: 'Historique du fichier', run: () => void this.showHistory(this.full(f.path)) },
       ]) }, () => void attempt(() => this.diff(f)),
         h('span', { class: `git-status s-${f.status === '?' ? 'new' : f.status}` }, f.status),
-        h('span', {}, basename(f.path)), h('small', {}, f.path.includes('/') ? dirname(f.path) : ''),
+        h('span', {}, basename(f.path)), h('small', {}, [DELETED[f.conflict?.kind ?? ''], f.path.includes('/') ? dirname(f.path) : ''].filter(Boolean).join(' · ')),
         h('span', { class: 'row-actions' },
           conflict && iconButton('arrow-left', 'Garder la version actuelle (HEAD)', () => void this.resolve(f, 'current')),
           conflict && iconButton('arrow-right', 'Prendre la version entrante', () => void this.resolve(f, 'incoming')),
@@ -232,7 +241,9 @@ export class GitView {
       h('div', { class: 'pair' },
         h('button', { class: 'primary', disabled: conflicts > 0, onclick: () => void this.act('fin de l’opération', () => api.gitFinish('continue'), `${what} : étape terminée`) }, 'Continuer'),
         h('button', { onclick: async () => {
-          if ((await api.confirm(`Abandonner : ${what.toLowerCase()} ?`, 'Le dépôt reviendra à son état d’avant ; les conflits déjà réglés seront perdus.', ['Abandonner', 'Continuer'])) === 0) await this.act('abandon', () => api.gitFinish('abort'));
+          if ((await api.confirm(`Abandonner : ${what.toLowerCase()} ?`, 'Le dépôt reviendra à son état d’avant ; les conflits déjà réglés seront perdus.', ['Abandonner', 'Continuer'])) !== 0) return;
+          const paths = s.files.filter((f) => f.conflict).map((f) => this.full(f.path));
+          if (await this.act('abandon', () => api.gitFinish('abort'))) for (const p of paths) await this.editors.discardEdits(p);
         } }, 'Abandonner')));
   }
 
@@ -241,6 +252,7 @@ export class GitView {
 
   private async diff(f: GitFile, refresh = false): Promise<void> {
     const full = this.full(f.path);
+    if (hasSides(f)) return this.threeWay(f);
     if (f.status === '?' || f.status === 'U') return this.editors.open(full);
     const [original, modified, hunks] = await Promise.all([
       api.gitContent(f.staged ? 'HEAD' : '', f.from ?? f.path),
@@ -250,6 +262,21 @@ export class GitView {
     const key = this.editors.openDiff(full, `${basename(f.path)} (${f.staged ? 'indexé' : 'modifications'})`, original, modified, hunks.length ? this.toolbar : undefined, refresh);
     this.diffOpen = { key, file: f, hunks };
     this.updateToolbar();
+  }
+
+  /** Conflit en trois volets. */
+  private async threeWay(f: GitFile, refresh = false): Promise<void> {
+    const texts = await api.gitVersions(f.path);
+    const titles = SIDES[this.status!.operation ?? 'stash'];
+    await this.editors.openMerge(this.full(f.path), f.conflict!.versions, texts.map((text, i) => ({ title: titles[i], text })), () => void this.markResolved(f), refresh);
+  }
+  /** Suit ce que Git dit des conflits affichés : réglés ailleurs, abandonnés, ou remplacés par d'autres. */
+  private async refreshMerges(): Promise<void> {
+    for (const { path, id } of this.editors.merging) {
+      const file = this.status!.files.find((f) => hasSides(f) && this.full(f.path) === path);
+      if (!file) this.editors.endMerge(path);
+      else if (file.conflict!.versions !== id) await attempt(() => this.threeWay(file, true));
+    }
   }
 
   private readonly toolbar = h('div', { class: 'diff-tools' });
@@ -311,9 +338,10 @@ export class GitView {
 
   private async resolve(f: GitFile, side: 'current' | 'incoming'): Promise<void> {
     const choice = await api.confirm(`Garder la version ${side === 'current' ? 'actuelle' : 'entrante'} de « ${f.path} » ?`, 'L’autre version et vos retouches dans ce fichier seront écartées.', ['Garder cette version', 'Annuler']);
-    if (choice === 0) await this.act('résolution', () => api.gitResolve(f.path, side));
+    if (choice === 0 && (await this.act('résolution', () => api.gitResolve(f.path, side)))) await this.editors.discardEdits(this.full(f.path));
   }
   private async markResolved(f: GitFile): Promise<void> {
+    if (!(await this.editors.saved(this.full(f.path)))) return;
     const text = await api.readFile(this.full(f.path)).then((r) => r.text, () => '');
     if (/^(<{7}|>{7}) /m.test(text) && (await api.confirm(`« ${f.path} » contient encore des marques de conflit`, 'Des lignes <<<<<<< ou >>>>>>> restent dans le fichier enregistré.', ['Marquer quand même', 'Annuler'])) !== 0) return;
     await this.act('résolution', () => api.gitStage([f.path]));

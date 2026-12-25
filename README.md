@@ -127,7 +127,11 @@ Vue **Tests**, bouton « avec la couverture » : pour tout le projet, un fichier
 - **Valider** : fichier par fichier, bloc par bloc (barre au-dessus d'une comparaison), corriger ou annuler le dernier commit.
 - **Historique** : graphe des branches, détail d'un commit au clic, report et annulation au clic droit, historique d'un seul fichier.
 - **Branches** : créer, renommer, supprimer, fusionner, suivre une branche distante. **Remises** : mettre de côté et reprendre.
-- **Conflits** : garder une version, marquer comme résolu, continuer ou abandonner une fusion ou un rebasage.
+- **Conflits** : cliquer sur un fichier en conflit l'ouvre en trois volets, la version actuelle à gauche, le résultat au centre, la version entrante à droite.
+  - Pour chaque conflit : garder la gauche, la droite ou les deux, avec les flèches de la marge ou la barre du haut. Le résultat se retouche aussi à la main et Ctrl+Z annule. Alt+F5 va au conflit suivant.
+  - « Marquer comme résolu » enregistre et indexe le fichier ; il reste ensuite à continuer ou à abandonner l'opération.
+  - Pendant un rebasage, la gauche est la branche d'arrivée et la droite votre commit : les titres le rappellent.
+  - Fichier binaire, ou supprimé d'un côté : garder une version entière avec les flèches de la liste.
 
 - **Dans l'éditeur** : lignes ajoutées, modifiées et supprimées dans la marge (cliquer pour comparer, Alt+F5 pour la suivante), auteur de la ligne courante. Clic droit pour voir son commit ou l'auteur de chaque ligne.
 

@@ -105,6 +105,10 @@ test.concurrent('conflits : garder une version, même supprimée, continuer et a
   expect((await git.status(root)).operation).toBe('cherry-pick');
   await git.finish(root, 'abort');
   await expect(git.merge(root, 'autre')).rejects.toThrow();
+  const { files } = await git.status(root);
+  expect(files.map((f) => f.conflict?.kind)).toEqual(['UU', 'UD']);
+  expect(await git.versions(root, 'a')).toEqual(['ici\n', 'autre\n']);
+  await expect(git.versions(root, 'b')).rejects.toThrow();
   await git.resolve(root, 'a', 'current');
   await git.resolve(root, 'b', 'incoming');
   await git.finish(root, 'continue');

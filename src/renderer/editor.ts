@@ -1,10 +1,12 @@
 import * as monaco from 'monaco-editor';
 import type { Breakpoints } from '../shared/dap';
 import { BUILTIN, COLOR_KEYS, SYNTAX_KEYS } from '../shared/themes';
+import { parseConflicts } from '../shared/conflicts';
 import type { Edit } from '../shared/search';
 import type { Session } from '../shared/types';
 import { api, basename, languageOf, workspace } from './context';
 import { type Doc, Group, isReadOnly, type Tab } from './editor-group';
+import { disposeMerge, type Merge } from './merge';
 import { ask, attempt, cleanError, h, resizable, toast } from './ui';
 
 (self as any).MonacoEnvironment = { getWorker: (_: string, label: string) => new Worker(label === 'json' ? 'json.worker.js' : 'editor.worker.js') };
@@ -142,8 +144,7 @@ export class EditorArea {
     this.spare = undefined;
     if (!group) {
       group = new Group(this);
-      group.editor.updateOptions(this.fontOptions);
-      group.diffEditor.updateOptions(this.fontOptions);
+      group.setFont(this.fontOptions);
       for (const watch of this.watchers) watch(group);
     }
     this.groups.push(group);
@@ -220,10 +221,7 @@ export class EditorArea {
 
   setFontSize(fontSize: number): void {
     this.fontOptions = { fontSize, fontFamily: "'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace" };
-    for (const g of [...this.groups, ...(this.spare ? [this.spare] : [])]) {
-      g.editor.updateOptions(this.fontOptions);
-      g.diffEditor.updateOptions(this.fontOptions);
-    }
+    for (const g of [...this.groups, ...(this.spare ? [this.spare] : [])]) g.setFont(this.fontOptions);
   }
 
   applySettings(): void {
@@ -410,11 +408,69 @@ export class EditorArea {
     return key;
   }
 
+  // ---- conflits ----
+  /** Fichiers montrés en trois volets. */
+  get merging(): { path: string; id: string }[] {
+    return this.groups.flatMap((g) => g.tabs).flatMap((t) => (t.merge ? [{ path: t.path, id: t.merge.id }] : []));
+  }
+
+  /** Montre un fichier en conflit entre ses deux versions. `refresh` : les versions ont changé, rien d'autre ne bouge. */
+  async openMerge(path: string, id: string, sides: { title: string; text: string }[], onResolve: () => void, refresh = false): Promise<void> {
+    const doc = await this.document(path);
+    const holder = this.groups.find((g) => g.tabs.some((t) => t.merge && t.path === path));
+    if (refresh && !holder) return this.release(doc); // fermé entre-temps
+    if (doc.readOnly) return this.open(path);
+    const group = holder ?? this.current;
+    const tab = group.add({ key: path, path, doc });
+    const old = tab.merge;
+    const merge: Merge = { id, onResolve, sides: sides.map(({ title, text }) => ({ title, model: monaco.editor.createModel(text, doc.model.getLanguageId()) })) };
+    tab.merge = merge;
+    if (!refresh || group.active === tab) group.show(tab);
+    disposeMerge(old);
+    if (refresh) return;
+    this.focus(group);
+    if (!old) group.panes.first();
+    group.editor.focus();
+  }
+
+  /** Le conflit est réglé ou abandonné : le fichier reste ouvert, seul. */
+  endMerge(path: string): void {
+    for (const g of this.groups) {
+      const tab = g.tabs.find((t) => t.merge && t.path === path);
+      if (!tab) continue;
+      const old = tab.merge;
+      tab.merge = undefined;
+      if (g.active === tab) g.show(tab);
+      else g.renderTabs();
+      disposeMerge(old);
+    }
+  }
+
+  /** Va au conflit voisin ; faux si l'onglet actif n'en montre pas. */
+  goToConflict(step: number): boolean {
+    if (!this.current.active?.merge) return false;
+    this.current.panes.go(step);
+    return true;
+  }
+
+  /** Enregistre le fichier s'il est ouvert et modifié ; faux s'il ne l'est toujours pas. */
+  async saved(path: string): Promise<boolean> {
+    const doc = this.docs.get(path);
+    if (doc && this.isDirty(doc)) await this.save(doc);
+    return !doc || !this.isDirty(doc);
+  }
+  /** Reprend le texte du disque, retouches comprises. */
+  async discardEdits(path: string): Promise<void> {
+    const doc = this.docs.get(path);
+    if (doc) await this.reload(doc).catch(() => {}); // supprimé du disque
+  }
+
   // ---- enregistrer et fermer ----
   async save(doc = this.current.active?.doc): Promise<void> {
     if (!doc || doc.readOnly) return;
     const { model } = doc;
-    if (workspace.settings.formatOnSave) await this.formatter(model).catch((e) => toast(cleanError(e), 'error'));
+    // Aucun outil de mise en forme ne lit des marques de conflit.
+    if (workspace.settings.formatOnSave && !parseConflicts(model.getLinesContent()).length) await this.formatter(model).catch((e) => toast(cleanError(e), 'error'));
     const version = model.getAlternativeVersionId();
     try {
       doc.mtime = await api.writeFile(doc.path, model.getValue(), doc.mtime);
@@ -460,6 +516,7 @@ export class EditorArea {
     if (tab.doc) this.release(tab.doc);
     tab.diff?.original.dispose();
     tab.diff?.modified.dispose();
+    disposeMerge(tab.merge);
     this.settle();
     this.changed();
   }
@@ -493,6 +550,7 @@ export class EditorArea {
         g.remove(tab, false);
         const added = g.add({ key: path, path, doc: next, view: tab.view }, at);
         if (wasActive) g.show(added);
+        disposeMerge(tab.merge);
       }
       this.release(doc);
     }

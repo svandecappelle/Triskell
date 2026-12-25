@@ -34,7 +34,10 @@ export function parseStatus(raw: string): Omit<GitStatus, 'repo' | 'root'> {
       out.ahead = Number(m[1]);
       out.behind = Number(m[2]);
     } else if (r[0] === '?') out.files.push({ path: r.slice(2), status: '?', staged: false });
-    else if (r[0] === 'u') out.files.push({ path: r.split(' ').slice(10).join(' '), status: 'U', staged: false });
+    else if (r[0] === 'u') {
+      const fields = r.split(' ');
+      out.files.push({ path: fields.slice(10).join(' '), status: 'U', staged: false, conflict: { kind: fields[1], versions: fields.slice(8, 10).join(' ') } });
+    }
     else if (r[0] === '1' || r[0] === '2') {
       const fields = r.split(' ');
       const path = fields.slice(r[0] === '1' ? 8 : 9).join(' ');
@@ -165,6 +168,12 @@ export async function finish(root: string, action: 'continue' | 'abort'): Promis
   if (!operation) throw new Error('Aucune opération en cours');
   if (operation === 'merge' && action === 'continue') return void (await git(root, ['commit', '--no-edit']));
   await git(root, [operation, `--${action}`]);
+}
+/** Textes de la version actuelle et de la version entrante d'un fichier en conflit. */
+export async function versions(root: string, path: string): Promise<[string, string]> {
+  const [current, incoming] = await Promise.all([2, 3].map((n) => git(root, ['show', `:${n}:${path}`])));
+  if (`${current}${incoming}`.includes('\0')) throw new Error('Fichier binaire : gardez une des deux versions avec les flèches');
+  return [current, incoming];
 }
 /** Garde entièrement une des deux versions d'un fichier en conflit, y compris si elle l'a supprimé. */
 export async function resolve(root: string, path: string, side: 'current' | 'incoming'): Promise<void> {

@@ -61,6 +61,8 @@ export interface GitFile {
   staged: boolean;
   /** Ancien nom d'un fichier renommé. */
   from?: string;
+  /** Fichier en conflit : lettres de Git pour chaque version (UU, AA, UD…), et empreintes des deux textes. */
+  conflict?: { kind: string; versions: string };
 }
 export type GitOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert';
 export interface GitCommit {

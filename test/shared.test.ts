@@ -59,7 +59,7 @@ test('statut Git : espaces, renommage, conflit', () => {
       { path: 'un fichier.go', status: 'M', staged: true },
       { path: 'un fichier.go', status: 'M', staged: false },
       { path: 'neuf.py', from: 'vieux.py', status: 'R', staged: true },
-      { path: 'conflit.pl', status: 'U', staged: false },
+      { path: 'conflit.pl', status: 'U', staged: false, conflict: { kind: 'UU', versions: 'b c' } },
       { path: 'nouveau.t', status: '?', staged: false },
     ],
   });

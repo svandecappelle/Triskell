@@ -2,6 +2,7 @@
 import * as monaco from 'monaco-editor';
 import { basename, languageOf, relative, workspace } from './context';
 import type { EditorArea } from './editor';
+import { type Merge, MergePanes } from './merge';
 import { contextMenu, h, icon, iconButton } from './ui';
 
 /** Fichier ouvert, partagé par tous ses onglets. */
@@ -17,6 +18,8 @@ export interface Tab {
   path: string;
   doc?: Doc;
   diff?: { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel; title: string; toolbar?: HTMLElement };
+  /** Fichier en conflit, montré entre ses deux versions. */
+  merge?: Merge;
   /** Curseur et défilement, propres à chaque côté. */
   view?: monaco.editor.ICodeEditorViewState | null;
 }
@@ -25,6 +28,7 @@ export class Group {
   readonly element: HTMLElement;
   readonly editor: monaco.editor.IStandaloneCodeEditor;
   readonly diffEditor: monaco.editor.IStandaloneDiffEditor;
+  readonly panes: MergePanes;
   tabs: Tab[] = [];
   active?: Tab;
   private readonly tabBar = h('div', { class: 'tabs', role: 'tablist' });
@@ -52,10 +56,11 @@ export class Group {
       dropIntoEditor: { enabled: false },
     };
     this.editor = monaco.editor.create(this.codeHost, { ...options, model: null });
+    this.panes = new MergePanes(this.editor, this.codeHost, options);
     this.diffEditor = monaco.editor.createDiffEditor(this.diffHost, { ...options, readOnly: true, originalEditable: false });
     this.bpDecorations = this.editor.createDecorationsCollection();
     this.currentLine = this.editor.createDecorationsCollection();
-    this.element = h('div', { class: 'editor-group' }, h('div', { class: 'tab-row' }, this.tabBar, this.splitButton), this.codeHost, this.diffBar, this.diffHost, this.empty);
+    this.element = h('div', { class: 'editor-group' }, h('div', { class: 'tab-row' }, this.tabBar, this.splitButton), this.diffBar, this.panes.element, this.diffHost, this.empty);
 
     const focus = () => area.focus(this);
     this.element.addEventListener('pointerdown', focus, true);
@@ -74,6 +79,12 @@ export class Group {
     });
     this.editor.onDidScrollChange(() => area.onSession());
     this.acceptDrops();
+  }
+
+  setFont(options: monaco.editor.IEditorOptions): void {
+    this.editor.updateOptions(options);
+    this.diffEditor.updateOptions(options);
+    this.panes.setFont(options);
   }
 
   get path(): string | null {
@@ -97,6 +108,7 @@ export class Group {
     this.saveView();
     this.active = tab;
     this.codeHost.hidden = !tab?.doc;
+    this.panes.element.hidden = !tab?.doc;
     this.diffHost.hidden = !tab?.diff;
     this.empty.hidden = !!tab;
     this.splitButton.hidden = !tab;
@@ -107,6 +119,7 @@ export class Group {
       this.editor.updateOptions({ readOnly: tab.doc.readOnly });
       if (tab.view) this.editor.restoreViewState(tab.view);
     }
+    this.panes.show(tab?.merge);
     this.renderTabs();
     this.renderBreakpoints();
     this.renderStopped();
@@ -122,6 +135,7 @@ export class Group {
     this.tabs.splice(i, 1);
     if (tab === this.active) {
       this.active = undefined;
+      this.panes.show(undefined);
       this.editor.setModel(null);
       this.diffEditor.setModel(null);
       if (showNext) this.show(this.tabs[Math.min(i, this.tabs.length - 1)]);
@@ -129,7 +143,7 @@ export class Group {
   }
 
   renderDiffBar(): void {
-    const toolbar = this.active?.diff?.toolbar;
+    const toolbar = this.active?.merge ? this.panes.toolbar : this.active?.diff?.toolbar;
     this.diffBar.hidden = !toolbar;
     this.diffBar.replaceChildren(...(toolbar ? [toolbar] : []));
   }
@@ -154,7 +168,7 @@ export class Group {
           ondragend: () => (this.area.dragged = undefined),
         },
           t.doc?.readOnly && icon('lock'),
-          h('span', {}, t.diff?.title ?? basename(t.path)),
+          h('span', {}, t.diff?.title ?? `${basename(t.path)}${t.merge ? ' (conflit)' : ''}`),
           h('span', { class: 'dot', title: 'Non enregistré' }),
           iconButton('close', 'Fermer', () => void this.area.requestClose(t, this)),
         ),

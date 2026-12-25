@@ -887,6 +887,85 @@ describe.concurrent('application', () => {
     expect(errors).toEqual([]);
   });
 
+  test('Git : conflit en trois volets', async (ctx) => {
+    const root = project();
+    const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    const file = join(root, 'texte.txt');
+    const lines = (change: Record<number, string | null> = {}) => Array.from({ length: 200 }, (_, i) => (i + 1 in change ? change[i + 1] : `ligne ${i + 1}`)).filter((l) => l !== null).join('\n') + '\n';
+    const commit = (text: string, message: string) => (writeFileSync(file, text), git('add', '-A'), git('commit', '-qm', message));
+    for (const args of [['init', '-q', '-b', 'master'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false']]) git(...args);
+    commit(lines(), 'départ');
+    git('switch', '-qc', 'autre');
+    // Un ajout sans conflit en tête décale les lignes de droite.
+    commit(`neuf 1\nneuf 2\n${lines({ 20: 'droite 20', 100: 'droite 100', 180: null })}`, 'côté droit');
+    git('switch', '-q', 'master');
+    commit(lines({ 20: 'gauche 20', 100: 'gauche 100', 180: 'gauche 180' }), 'côté gauche');
+    expect(() => git('merge', 'autre')).toThrow();
+
+    const { app, page, errors, shot } = await launch(ctx, root);
+    await page.click('.activity [title="Git"]');
+    await page.click('.git-conflicts .row:has-text("texte.txt")');
+    const bar = page.locator('.merge-tools');
+    const panes = page.locator('.merging .merge-pane');
+    await bar.locator('text=Conflit 1 sur 3').waitFor();
+    expect(await page.locator('.merge-title').allInnerTexts()).toEqual([expect.stringMatching(/^Votre version\s*HEAD$/), 'Résultat', expect.stringMatching(/^Version fusionnée\s*autre$/)]);
+    for (const [i, text] of ['gauche 20', 'gauche 20', 'droite 20'].entries()) await panes.nth(i).locator(`.view-line:has-text("${text.replace(' ', '\u00a0')}")`).waitFor();
+    await shot('conflit-trois-volets');
+
+    // Bouton de la marge droite, puis barre d'outils ; les volets suivent le conflit suivant.
+    await panes.nth(2).locator('.merge-take').first().click();
+    await bar.locator('text=Conflit 1 sur 2').waitFor();
+    for (const [i, text] of ['gauche 100', 'gauche 100', 'droite 100'].entries()) await panes.nth(i).locator(`.view-line:has-text("${text.replace(' ', '\u00a0')}")`).waitFor();
+    const tops = await Promise.all([0, 2].map((i) => panes.nth(i).locator(`.view-line:has-text("${i ? 'droite' : 'gauche'}\u00a0100")`).boundingBox()));
+    expect(Math.abs(tops[0]!.y - tops[1]!.y)).toBeLessThan(80);
+    // Le texte et les numéros de ligne de chaque volet restent alignés.
+    for (const i of [0, 1, 2]) {
+      const [text, margin] = await panes.nth(i).evaluate((p) => ['.lines-content', '.margin'].map((q) => p.querySelector(q)!.getBoundingClientRect().top));
+      expect(text).toBe(margin);
+    }
+    await shot('conflit-suivant');
+    await bar.locator('text=Garder les deux').click();
+    await bar.locator('text=Conflit 1 sur 1').waitFor();
+    // Ctrl+Z rend le conflit.
+    await page.evaluate(() => (window as any).__triskell.editors.editor.focus());
+    await page.keyboard.press('Control+z');
+    await bar.locator('text=sur 2').waitFor();
+    await page.keyboard.press('Control+Shift+z');
+    await bar.locator('text=Conflit 1 sur 1').waitFor();
+    await bar.locator('text=Garder la droite').click();
+    await bar.locator('text=Aucun conflit restant').waitFor();
+    await shot('conflit-regle');
+    await bar.locator('text=Marquer comme résolu').click();
+
+    // Le fichier est enregistré, indexé, et reste ouvert seul.
+    await page.waitForSelector('.notice:has-text("Tous les conflits sont réglés")');
+    await page.waitForSelector('.merging', { state: 'detached' });
+    await page.waitForSelector('.tab.active span:text-is("texte.txt")');
+    const expected = `neuf 1\nneuf 2\n${lines({ 20: 'droite 20', 100: 'gauche 100\ndroite 100', 180: null })}`;
+    expect(readFileSync(file, 'utf8')).toBe(expected);
+    expect(git('--no-optional-locks', 'diff', '--name-only')).toBe('');
+
+    // Autre conflit, réglé en dehors de Triskell puis abandonné : les volets suivent Git.
+    git('commit', '-qm', 'fusion');
+    git('switch', '-qc', 'encore', 'HEAD~1');
+    commit(lines({ 20: 'encore 20' }), 'encore');
+    expect(() => git('rebase', 'master')).toThrow();
+    await page.click('.view:not([hidden]) [title="Actualiser"]');
+    await page.click('.git-conflicts .row:has-text("texte.txt")');
+    await page.locator('.merge-title:has-text("Branche d’arrivée")').waitFor();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800));
+    await until(() => page.evaluate(() => innerWidth > 1300), 'fenêtre agrandie');
+    await page.waitForTimeout(300);
+    await shot('conflit-large');
+    await bar.locator('text=Garder la gauche').click();
+    git('rebase', '--abort');
+    await page.click('.view:not([hidden]) [title="Actualiser"]');
+    await page.waitForSelector('.merging', { state: 'detached' });
+    // La retouche pas encore enregistrée n'est pas perdue.
+    expect(await page.locator('.tab.dirty').count()).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
   test('Git dans l’éditeur : marques de la marge, blame, commit d’une ligne', async (ctx) => {
     const root = project();
     const git = (...args: string[]) => sh(root, 'git', ...args).trim();

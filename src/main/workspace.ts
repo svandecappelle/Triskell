@@ -176,6 +176,7 @@ export function createWorkspace(host: WorkspaceHost) {
     gitPush: async () => git.push(await gitRoot()),
     gitFinish: async (action: 'continue' | 'abort') => git.finish(await gitRoot(), action),
     gitResolve: async (path: string, side: 'current' | 'incoming') => git.resolve(await gitRoot(), path, side),
+    gitVersions: async (path: string) => git.versions(await gitRoot(), path),
     gitStashes: async () => git.stashes(await gitRoot()),
     gitStashPush: async (message: string) => git.stashPush(await gitRoot(), message),
     gitStashDo: async (action: 'apply' | 'pop' | 'drop', stash: GitStash) => git.stashDo(await gitRoot(), action, stash),
