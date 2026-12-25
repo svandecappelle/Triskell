@@ -46,3 +46,4 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - Go sans gopls : aide sur les paramètres, imports.
 - Tâches du projet, et emplacements cliquables dans les terminaux.
 - Dossier distant par SSH.
+- Dossiers et fichiers récents dans le menu Fichier.

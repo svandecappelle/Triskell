@@ -47,6 +47,10 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 | Ctrl+`+`, Ctrl+`-`, Ctrl+0, Ctrl+molette | taille du texte de la zone active : éditeur, barre latérale (arbre des fichiers) ou panneau inférieur (terminal). La molette agit sur la zone survolée |
 | Maj+clic dans la marge | point d'arrêt conditionnel |
 
+## Dossiers et fichiers récents
+
+Menu **Fichier**, « Dossiers récents » et « Fichiers récents », y compris ceux des serveurs SSH. Un fichier d'un autre dossier ouvre d'abord ce dossier ; le texte non enregistré de l'ancien est gardé avec sa session.
+
 ## Aller à un symbole
 
 **Ctrl+T** cherche une fonction, un type, une classe, une constante ou un paquet par son nom (`readall`), quelques lettres (`sh` pour `ServeurHttp`) ou avec son conteneur (`Calc.add`, `Calc::add`).

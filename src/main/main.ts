@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { parseRemote } from '../shared/remote';
 import { createApi } from './api';
 import { loadShellEnv } from './env';
+import type { RecentItem } from './recent';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'triskell', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 if (process.env.TRISKELL_USER_DATA) app.setPath('userData', process.env.TRISKELL_USER_DATA);
@@ -12,7 +13,9 @@ if (process.env.TRISKELL_USER_DATA) app.setPath('userData', process.env.TRISKELL
 const ORIGIN = 'triskell://app';
 let dirty = 0;
 
-function menu(window: BrowserWindow): Menu {
+type Recents = ReturnType<typeof createApi>['recents'];
+
+function menu(window: BrowserWindow, recents?: Recents): Menu {
   const item = (label: string, id: string, accelerator?: string): MenuItemConstructorOptions => ({
     label,
     accelerator,
@@ -21,6 +24,16 @@ function menu(window: BrowserWindow): Menu {
     click: () => window.webContents.send('menu', id),
   });
   const sep: MenuItemConstructorOptions = { type: 'separator' };
+  const recent = (label: string, items: RecentItem[] = [], clear?: () => void): MenuItemConstructorOptions => ({
+    label,
+    enabled: items.length > 0,
+    submenu: [
+      ...items.map((i) => ({ label: i.label, click: () => window.webContents.send('open-recent', i.target) })),
+      sep,
+      { label: 'Effacer cette liste', click: clear },
+    ],
+  });
+  const { folders, files } = recents?.items() ?? {};
   return Menu.buildFromTemplate([
     {
       label: 'Fichier',
@@ -28,6 +41,9 @@ function menu(window: BrowserWindow): Menu {
         item('Ouvrir un dossier…', 'folder.open', 'Ctrl+O'),
         item('Ouvrir un dossier distant (SSH)…', 'folder.openRemote', 'Ctrl+Shift+R'),
         item('Nouveau fichier…', 'file.new', 'Ctrl+N'),
+        sep,
+        recent('Dossiers récents', folders, recents?.clearFolders),
+        recent('Fichiers récents', files, recents?.clearFiles),
         sep,
         item('Enregistrer', 'file.save', 'Ctrl+S'),
         item('Tout enregistrer', 'file.saveAll', 'Ctrl+Shift+S'),
@@ -126,7 +142,8 @@ async function start(): Promise<void> {
   Menu.setApplicationMenu(menu(window));
   await envReady;
 
-  const { api, dispose } = createApi(window, app.getPath('userData'));
+  const { api, dispose, recents } = createApi(window, app.getPath('userData'), () => Menu.setApplicationMenu(menu(window, recents)));
+  Menu.setApplicationMenu(menu(window, recents));
   ipcMain.handle('call', async (event, method: string, args: unknown[]) => {
     if (!event.senderFrame?.url.startsWith(`${ORIGIN}/`)) throw new Error('Origine refusée');
     if (method === 'setDirty') return void (dirty = Number(args[0]));

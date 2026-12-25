@@ -8,22 +8,23 @@ import { parseRemote, remoteUri, sshTarget } from '../shared/remote';
 import type { FileData, MainEvents, Session, Settings, Task } from '../shared/types';
 import type { CustomTheme } from '../shared/themes';
 import * as files from './files';
+import { addFile, addFolder, recentFolders, recentItems, type RecentState } from './recent';
 import { knownHosts, RemoteHost } from './remote';
 import { Sessions } from './session';
 import { ensureSettingsFile, loadSettings, saveUserSetting, userSettings, userSettingsPath } from './settings';
 import { createWorkspace, type Workspace } from './workspace';
 
-interface State {
+interface State extends RecentState {
   trusted: string[];
-  recent: string[];
 }
 
-export function createApi(window: BrowserWindow, userData: string) {
+/** `onRecent` : les dossiers ou fichiers récents ont changé. */
+export function createApi(window: BrowserWindow, userData: string, onRecent: () => void) {
   const emit = <K extends keyof MainEvents>(event: K, payload: MainEvents[K]) => {
     if (!window.isDestroyed()) window.webContents.send(event, payload);
   };
   const statePath = join(userData, 'state.json');
-  const state: State = { trusted: [], recent: [] };
+  const state: State = { trusted: [], recent: [], recentFiles: [] };
   try {
     Object.assign(state, JSON.parse(readFileSync(statePath, 'utf8')));
   } catch {
@@ -153,8 +154,9 @@ export function createApi(window: BrowserWindow, userData: string) {
         await host.call('open', real, trusted);
       } else local.control.open(real, trusted);
       root = real;
-      state.recent = [key, ...state.recent.filter((p) => p !== key)].slice(0, 10);
+      addFolder(state, key);
       saveState();
+      onRecent();
       const name = basename(real) || real;
       window.setTitle(`${name}${host ? ` [SSH : ${host.host}]` : ''} — Triskell`);
       return { root: real, name, trusted, remote: host?.host ?? null };
@@ -166,7 +168,13 @@ export function createApi(window: BrowserWindow, userData: string) {
       if (path !== root) throw new Error('La session ne correspond pas au dossier ouvert');
       return sessions.save(address(path), session);
     },
-    recent: () => state.recent.filter((p) => parseRemote(p) || existsSync(p)),
+    recent: () => recentFolders(state),
+    /** L'éditeur montre ce fichier. Ceux des bibliothèques et les réglages, hors du dossier, ne sont pas retenus. */
+    fileShown(path: string): void {
+      if (!root || !files.isInside(root, path) || !addFile(state, address(root), path)) return;
+      saveState();
+      onRecent();
+    },
 
     // ---- serveur distant ----
     /** Hôtes à proposer : ceux des dossiers récents, puis de ~/.ssh/config. */
@@ -262,7 +270,21 @@ export function createApi(window: BrowserWindow, userData: string) {
     candidate?.close();
     remote?.close();
   };
-  return { api, dispose };
+  const recents = {
+    items: () => recentItems(state, root && address(root)),
+    clearFolders(): void {
+      // Le premier est le dossier ouvert, celui que rouvre le prochain lancement.
+      state.recent = state.recent.slice(0, 1);
+      saveState();
+      onRecent();
+    },
+    clearFiles(): void {
+      state.recentFiles = [];
+      saveState();
+      onRecent();
+    },
+  };
+  return { api, dispose, recents };
 }
 
 export type Api = ReturnType<typeof createApi>['api'];

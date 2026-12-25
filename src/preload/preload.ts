@@ -1,12 +1,27 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { MainEvents } from '../shared/types';
 
-const events = new Set([
-  'fs-changed', 'proc-message', 'proc-log', 'proc-exit', 'term-data', 'term-exit', 'test-event', 'install-log', 'remote-progress', 'remote-ask', 'remote-lost', 'menu', 'closing',
-]);
+/** Le type impose de n'en oublier aucun : un événement absent n'arriverait jamais à l'interface. */
+const events: Record<keyof MainEvents, true> = {
+  'fs-changed': true,
+  'proc-message': true,
+  'proc-log': true,
+  'proc-exit': true,
+  'term-data': true,
+  'term-exit': true,
+  'test-event': true,
+  'install-log': true,
+  'remote-progress': true,
+  'remote-ask': true,
+  'remote-lost': true,
+  menu: true,
+  closing: true,
+  'open-recent': true,
+};
 
 contextBridge.exposeInMainWorld('triskell', {
   call: (method: string, args: unknown[]) => ipcRenderer.invoke('call', method, args),
   on: (event: string, callback: (payload: unknown) => void) => {
-    if (events.has(event)) ipcRenderer.on(event, (_e, payload) => callback(payload));
+    if (Object.hasOwn(events, event)) ipcRenderer.on(event, (_e, payload) => callback(payload));
   },
 });

@@ -177,6 +177,11 @@ export interface Session {
   split?: { active?: string; focused: boolean; ratio: number };
   breakpoints: { path: string; line: number; condition?: string }[];
 }
+/** Lien du menu Fichier : un dossier, ou un fichier de ce dossier. */
+export interface RecentTarget {
+  folder: string;
+  file?: string;
+}
 export interface MainEvents {
   'fs-changed': string[];
   'proc-message': { id: number; msg: any };
@@ -193,6 +198,7 @@ export interface MainEvents {
   'remote-ask': { id: number; host: string; question: string };
   'remote-lost': { host: string; reason: string };
   menu: string;
+  'open-recent': RecentTarget;
   /** La fenêtre va se fermer : enregistrer la session puis appeler readyToClose. */
   closing: null;
 }

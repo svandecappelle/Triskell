@@ -1,5 +1,6 @@
 /** Parcours dans l'application réelle, sans affichage. Captures dans $TRISKELL_SHOTS ; $TRISKELL_BINARY teste un paquet construit. */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, test, type TestContext } from 'vitest';
@@ -887,6 +888,45 @@ describe.concurrent('application', () => {
     expect(errors).toEqual([]);
   });
 
+  test('menu Fichier : dossiers et fichiers récents', async (ctx) => {
+    const [root, other] = [project(), project()];
+    writeFileSync(join(other, 'a & b.txt'), 'autre dossier\n');
+    const home = tempDir('triskell-home-');
+    writeFileSync(join(home, 'state.json'), JSON.stringify({ trusted: [root, other], recent: [other, '/dossier/disparu'] }));
+    const { app, page, errors } = await launch(ctx, root, { home });
+    const list = (label: string) => app.evaluate(({ Menu }, l) => {
+      const item = Menu.getApplicationMenu()!.items[0].submenu!.items.find((i) => i.label === l)!;
+      return item.enabled ? item.submenu!.items.map((i) => i.label).filter(Boolean) : [];
+    }, label);
+    const click = (label: string, entry: string) => app.evaluate(({ Menu }, [l, e]) => Menu.getApplicationMenu()!.items[0].submenu!.items.find((i) => i.label === l)!.submenu!.items.find((i) => i.label === e)!.click(), [label, entry]);
+    const CLEAR = 'Effacer cette liste';
+    const short = (path: string) => path.replace(`${homedir()}/`, '~/');
+    expect(await list('Dossiers récents')).toEqual([short(other), CLEAR]);
+    expect(await list('Fichiers récents')).toEqual([]);
+    await openFile(page, 'app.py');
+    await openFile(page, 'main.go');
+    await until(async () => (await list('Fichiers récents')).join() === `main.go,app.py,${CLEAR}`, 'fichiers récents');
+
+    await click('Fichiers récents', 'app.py');
+    await page.waitForSelector('.tab.active:has-text("app.py")');
+    await page.evaluate(() => (window as any).__triskell.editors.editor.getModel().setValue('pas enregistré\n'));
+    await click('Dossiers récents', short(other));
+    await until(async () => (await list('Dossiers récents')).join() === `${short(root)},${CLEAR}`, 'autre dossier');
+    await openFile(page, 'a & b.txt');
+    await until(async () => (await list('Fichiers récents'))[0] === 'a && b.txt', 'nom avec &');
+    // Un fichier de l'autre dossier : on y retourne, texte non enregistré compris.
+    await click('Fichiers récents', `app.py — ${root.split('/').pop()}`);
+    await page.waitForSelector('.tab.active.dirty:has-text("app.py")');
+    expect(await value(page)).toBe('pas enregistré\n');
+    expect(await list('Fichiers récents')).toContain(`a && b.txt — ${other.split('/').pop()}`);
+
+    await click('Fichiers récents', CLEAR);
+    await click('Dossiers récents', CLEAR);
+    expect([await list('Fichiers récents'), await list('Dossiers récents')]).toEqual([[], []]);
+    expect(JSON.parse(readFileSync(join(home, 'state.json'), 'utf8'))).toMatchObject({ recent: [root], recentFiles: [] });
+    expect(errors).toEqual([]);
+  });
+
   test('Git : conflit en trois volets', async (ctx) => {
     const root = project();
     const git = (...args: string[]) => sh(root, 'git', ...args).trim();
@@ -1580,7 +1620,7 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     commit(lines({ 20: 'gauche é', 80: 'gauche 80' }), 'côté gauche');
     expect(() => git('merge', 'autre')).toThrow();
 
-    const { page, errors, shot } = await launch(ctx, `ssh://essai${root}`, { env: server.env, wait: false });
+    const { page, errors, shot, home } = await launch(ctx, `ssh://essai${root}`, { env: server.env, wait: false });
     await connected(page);
     await page.click('.activity [title="Git"]');
     const row = page.locator('.git-conflicts .row:has-text("texte.txt")');
@@ -1589,6 +1629,7 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     await row.click();
     await bar.locator('text=Conflit 1 sur 2').waitFor();
     for (const [i, text] of ['gauche', 'gauche', 'droite'].entries()) await panes.nth(i).locator(`.view-line:has-text("${text}\u00a0é")`).waitFor();
+    expect(JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')).recentFiles).toEqual([{ folder: `ssh://essai${root}`, path: file }]);
     await shot('ssh-conflit');
     await panes.nth(2).locator('.merge-take').first().click();
     await bar.locator('text=Conflit 1 sur 1').waitFor();

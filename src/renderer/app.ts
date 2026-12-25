@@ -18,7 +18,7 @@ import { TestLenses } from './test-lens';
 import { TestsView } from './tests';
 import { BUILTIN } from '../shared/themes';
 import { remoteUri } from '../shared/remote';
-import type { Task } from '../shared/types';
+import type { RecentTarget, Task } from '../shared/types';
 import { applyTheme as setTheme, currentTheme, onSystemTheme } from './theme';
 import { ToolsView } from './tools';
 import { Zoom } from './zoom';
@@ -124,6 +124,7 @@ search.onOpen = (path, hit) => void attempt(() => editors.open(path, { line: hit
 editors.onActive = (path) => {
   void explorer.reveal(path);
   updateCursor();
+  if (path) void api.fileShown(path);
 };
 editors.onSaved = (path) => {
   lsp.saved(path);
@@ -230,6 +231,13 @@ async function openFolder(path?: string | null): Promise<void> {
     void git.refresh();
     await lsp.restart();
   });
+}
+
+/** Un fichier récent s'ouvre dans son dossier, qui peut être un autre que celui affiché. */
+async function openRecent({ folder, file }: RecentTarget): Promise<void> {
+  const current = () => (workspace.remote ? remoteUri(workspace.remote, workspace.root) : workspace.root);
+  if (current() !== folder) await openFolder(folder);
+  if (file && current() === folder) await attempt(() => editors.open(file));
 }
 
 async function renderWelcome(): Promise<void> {
@@ -425,6 +433,7 @@ addEventListener('keydown', (e) => {
   runCommand(id);
 }, true);
 on('menu', runCommand);
+on('open-recent', (target) => void openRecent(target));
 on('closing', () => void session.save().then((saved) => api.readyToClose(saved)));
 
 // ---- démarrage ----
