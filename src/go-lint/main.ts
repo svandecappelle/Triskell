@@ -24,6 +24,7 @@ try {
 
 let timer: NodeJS.Timeout | undefined;
 let running = false;
+let runs = 0;
 let again = false;
 function schedule(delay: number): void {
   clearTimeout(timer);
@@ -32,6 +33,8 @@ function schedule(delay: number): void {
 async function run(): Promise<void> {
   if (running) return void (again = true);
   running = true;
+  const token = `lint-${++runs}`;
+  rpc.notify('$/progress', { token, value: { kind: 'begin', title: 'Vérification du projet' } });
   try {
     const { files, skipped, problems } = await lint(tool, { PATH: `${goDir}:${process.env.PATH}` }, root, extra, stopping.signal);
     if (stopping.signal.aborted) return;
@@ -56,6 +59,7 @@ async function run(): Promise<void> {
   } catch (e) {
     if (!stopping.signal.aborted) rpc.notify('window/logMessage', { type: 1, message: String(e) });
   } finally {
+    rpc.notify('$/progress', { token, value: { kind: 'end' } });
     running = false;
     if (again) {
       again = false;

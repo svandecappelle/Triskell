@@ -234,3 +234,5 @@ button.group:hover { background: var(--hover); }
 .search-hit .code { white-space: pre; }
 .search-file { font-weight: 600; }
 .replace-bar { display: flex; gap: 6px; } .replace-bar button { flex: 1; }
+
+.server.busy { color: var(--accent); }

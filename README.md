@@ -90,6 +90,7 @@ Si `go` est introuvable, Triskell l'indique ; donnez son chemin avec `"tools": {
 
 S'il est installé (version 2.1 au moins), ses remarques s'ajoutent à **Problèmes**, avec la configuration du projet (`.golangci.yml`). Il vérifie tous les modules à l'ouverture, puis après chaque enregistrement, avec une priorité basse. Par SSH, c'est celui du serveur qui travaille.
 
+- Pendant l'analyse, son icône tourne dans la barre d'état ; ensuite, la bulle donne l'heure et la durée.
 - **Ctrl+.** sur une remarque propose la correction du linter quand il en a une. Rien n'est modifié sans vous, même avec `fix: true` dans la configuration.
 - Tant que le projet ne compile pas, golangci-lint ne dit rien d'autre : les remarques précédentes restent affichées.
 - « golangci-lint : trop ancien pour votre version de Go » : il doit être compilé avec un Go au moins aussi récent que celui du projet. Mettez-le à jour, ou installez-le depuis la vue **Outils de langage**.

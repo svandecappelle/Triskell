@@ -141,8 +141,9 @@ editors.formatter = async (model) => {
 lsp.onMarkers = () => panel.refreshProblems();
 panel.closedProblems = () => lsp.closedProblems();
 lsp.onState = (states) => {
-  const icons = { ready: 'pass', starting: 'sync', stopped: 'error' };
-  status.servers.replaceChildren(...states.map((s) => h('span', { class: 'server' }, icon(icons[s.state]), s.id)));
+  const icons = { ready: 'pass', starting: 'loading', busy: 'loading', stopped: 'error' };
+  const words = { ready: 'prêt', starting: 'démarrage…', busy: 'en cours…', stopped: 'arrêté' };
+  status.servers.replaceChildren(...states.map((s) => h('span', { class: `server ${s.state}`, title: `${s.id} : ${words[s.state]}${s.detail ? ` (${s.detail})` : ''}` }, icon(icons[s.state], icons[s.state] === 'loading' ? 'codicon-modifier-spin' : ''), s.id)));
 };
 panel.onOpenProblem = (path, line, column) => void attempt(() => editors.open(path, { line, column }));
 panel.onOpenLink = (paths, { line, column }) => void attempt(async () => {

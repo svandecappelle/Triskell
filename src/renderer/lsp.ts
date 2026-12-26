@@ -79,13 +79,17 @@ class Client {
   restarts = 0;
   versions = new Map<string, number>();
   diagnostics = new Map<string, lsp.Diagnostic[]>();
+  /** Travaux en cours annoncés par le serveur, avec leur titre. */
+  readonly work = new Map<lsp.ProgressToken, string>();
+  workStart = 0;
+  lastWork = '';
 
   constructor(readonly server: LspServer, readonly procId: number) {
     this.rpc = new RpcClient((msg) => void api.procSend(procId, msg));
   }
 }
 
-export type ServerState = { id: string; language: string; state: 'starting' | 'ready' | 'stopped' };
+export type ServerState = { id: string; language: string; state: 'starting' | 'ready' | 'busy' | 'stopped'; detail: string };
 
 export class LanguageClients {
   onState: (states: ServerState[]) => void = () => {};
@@ -164,7 +168,7 @@ export class LanguageClients {
   }
 
   private publishState(): void {
-    this.onState(this.clients.map((c) => ({ id: c.server.id, language: c.server.language, state: c.stopped ? 'stopped' : c.ready ? 'ready' : 'starting' })));
+    this.onState(this.clients.map((c) => ({ id: c.server.id, language: c.server.language, state: c.stopped ? 'stopped' : !c.ready ? 'starting' : c.work.size ? 'busy' : 'ready', detail: [...c.work.values()].pop() ?? c.lastWork })));
   }
 
   private async start(server: LspServer): Promise<void> {
@@ -230,6 +234,15 @@ export class LanguageClients {
     rpc.on('workspace/applyEdit', async (p: lsp.ApplyWorkspaceEditParams) => ({ applied: await this.applyEdit(p.edit) }));
     for (const m of ['client/registerCapability', 'client/unregisterCapability', 'window/workDoneProgress/create', 'workspace/diagnostic/refresh', 'workspace/semanticTokens/refresh', 'workspace/inlayHint/refresh', 'workspace/codeLens/refresh']) rpc.on(m, () => null);
     rpc.on('window/showMessage', (p: lsp.ShowMessageParams) => p.type <= (server.id.startsWith('triskell-') ? 2 : 1) && toast(`${server.id} : ${p.message}`, 'error'));
+    rpc.on('$/progress', ({ token, value }: { token: lsp.ProgressToken; value?: lsp.WorkDoneProgressBegin | lsp.WorkDoneProgressReport | lsp.WorkDoneProgressEnd }) => {
+      if (value?.kind === 'begin') {
+        if (!client.work.size) client.workStart = Date.now();
+        client.work.set(token, value.title);
+      } else if (value?.kind === 'end' && client.work.delete(token)) {
+        client.lastWork = `terminé à ${new Date().toLocaleTimeString('fr')}, en ${Math.max(1, Math.round((Date.now() - client.workStart) / 1000))} s`;
+      } else return;
+      this.publishState();
+    });
     rpc.on('triskell/goModulesMissing', () => this.onGoModulesMissing());
     rpc.on('window/showMessageRequest', () => null);
     rpc.on('window/logMessage', (p: lsp.LogMessageParams) => (this.log = `${this.log}[${server.id}] ${p.message}\n`.slice(-100_000)));

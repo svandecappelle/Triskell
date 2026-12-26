@@ -1423,6 +1423,7 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
     writeFileSync(join(bin, 'golangci-lint'), `#!${process.execPath}
 const { readFileSync, readdirSync, existsSync } = require('node:fs');
 const Issues = [];
+while (existsSync('${bin}/lent')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
 if (existsSync('${bin}/ancien')) Issues.push({ FromLinter: 'typecheck', Text: 'export data version 5 is greater than maximum supported version 4', Pos: { Filename: 'main.go', Line: 1, Column: 0 } });
 else for (const f of readdirSync('.').filter((f) => f.endsWith('.go'))) readFileSync(f, 'utf8').split('\\n').reduce((offset, l, i) => {
   const at = l.indexOf('recieve');
@@ -1448,7 +1449,16 @@ console.log(JSON.stringify({ Issues }));
     await shot('golangci-lint');
     await page.keyboard.press('Enter');
     await until(async () => (await value(page)).startsWith('// receive\n'), 'correction appliquée');
+    // L'analyse en cours se voit, puis sa durée.
+    writeFileSync(join(bin, 'lent'), '');
     await page.keyboard.press('Control+s');
+    const server = page.locator('.server', { hasText: 'golangci-lint' });
+    await page.locator('.server.busy', { hasText: 'golangci-lint' }).waitFor();
+    expect(await server.getAttribute('title')).toBe('golangci-lint : en cours… (Vérification du projet)');
+    await shot('golangci-lint-en-cours');
+    rmSync(join(bin, 'lent'));
+    await ready(page, 'golangci-lint');
+    expect(await server.getAttribute('title')).toMatch(/prêt \(terminé à .*, en \d+ s\)/);
     await until(async () => (await rows.count()) === 1, 'remarque effacée');
 
     // Déjà signalé par le serveur Go : montré une seule fois, fichier fermé ou ouvert.
