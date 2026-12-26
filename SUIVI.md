@@ -60,3 +60,4 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - Commande de test personnalisée par langage ; en Go, aussi pour déboguer et mesurer la couverture, conteneur compris.
 - Journal des erreurs, gardé d'un lancement à l'autre.
 - Raccourcis Neovim ou Emacs au choix.
+- Réglages globaux, y compris les commandes de test, que chaque projet peut redéfinir.

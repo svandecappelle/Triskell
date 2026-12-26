@@ -51,11 +51,11 @@ describe('réglage', () => {
   test('valeur inconnue', () => {
     expect([keymapOf('emacs'), keymapOf('vim'), keymapOf(undefined), keymapOf('toString')]).toEqual(['emacs', 'default', 'default', 'default']);
   });
-  test('un projet ne l’impose pas', () => {
+  test('celui du projet, sinon le global', () => {
     const root = tempDir('triskell-keymap-');
     mkdirSync(join(root, '.triskell'));
-    writeFileSync(join(root, '.triskell', 'settings.json'), JSON.stringify({ keymap: 'neovim', tabSize: 3 }));
-    expect(loadSettings(root, true, {})).toMatchObject({ keymap: 'default', tabSize: 3 });
-    expect(loadSettings(root, true, { keymap: 'emacs' }).keymap).toBe('emacs');
+    writeFileSync(join(root, '.triskell', 'settings.json'), JSON.stringify({ keymap: 'neovim' }));
+    expect(loadSettings(root, true, { keymap: 'emacs', tabSize: 3 })).toMatchObject({ keymap: 'neovim', tabSize: 3 });
+    expect(loadSettings(root, false, { keymap: 'emacs' }).keymap).toBe('emacs');
   });
 });

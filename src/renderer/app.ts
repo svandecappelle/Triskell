@@ -359,7 +359,7 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'test.hideCoverage': { label: 'Masquer la couverture', run: () => tests.showCoverage() },
   'terminal.new': { label: 'Nouveau terminal', keys: 'ctrl+shift+t', run: () => panel.newTerminal() },
   'lsp.restart': { label: 'Redémarrer les serveurs de langage', run: () => lsp.restart() },
-  'settings.user': { label: 'Réglages utilisateur', keys: 'ctrl+,', run: async () => editors.open(await api.settingsFile('user')) },
+  'settings.user': { label: 'Réglages globaux (tous les projets)', keys: 'ctrl+,', run: async () => editors.open(await api.settingsFile('user')) },
   'settings.workspace': { label: 'Réglages du projet', run: async () => editors.open(await api.settingsFile('workspace')) },
   'theme.pick': { label: 'Choisir un thème de couleurs…', run: pickTheme },
   'keymap.pick': { label: 'Raccourcis clavier : par défaut, Neovim ou Emacs…', run: pickKeymap },
@@ -400,6 +400,7 @@ async function pickKeymap(): Promise<void> {
   await api.chooseKeymap(id as Keymap);
   await loadSettings();
   if (editors.path) editors.editor.focus();
+  if (workspace.settings.keymap !== id) toast('Les réglages de ce projet imposent d’autres raccourcis.');
 }
 
 /** Copie toutes les couleurs du thème affiché dans les réglages, prêtes à être modifiées. */
@@ -452,6 +453,7 @@ async function palette(): Promise<void> {
 let lastTask = '';
 const TASK_ICONS = { settings: 'settings-gear', make: 'tools', npm: 'package', script: 'terminal-bash', check: 'checklist', test: 'beaker' };
 const CONFIGURE = 'configurer';
+const CONFIGURE_ALL = 'configurer partout';
 async function runTask(): Promise<void> {
   let tasks: Task[] = [];
   const key = (t: Task) => `${t.source} ${t.name}`;
@@ -461,11 +463,13 @@ async function runTask(): Promise<void> {
     return [
       ...tasks.map((t, i) => ({ label: t.name, detail: t.description || (t.command === t.name ? '' : t.command), icon: TASK_ICONS[t.source], value: String(i) })),
       { label: 'Ajouter ou modifier des tâches…', detail: 'réglages du projet, « tasks »', icon: 'edit', value: CONFIGURE },
+      { label: 'Ajouter ou modifier des tâches pour tous les projets…', detail: 'réglages globaux, « tasks »', icon: 'edit', value: CONFIGURE_ALL },
     ];
   });
   const choice = await pick('Tâche à lancer', items);
   if (choice === null) return;
   if (choice === CONFIGURE) return runCommand('settings.workspace');
+  if (choice === CONFIGURE_ALL) return runCommand('settings.user');
   const task = tasks[Number(choice)];
   lastTask = key(task);
   await panel.runTask(task);

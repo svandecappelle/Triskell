@@ -51,7 +51,7 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 
 ### Neovim et Emacs
 
-**Affichage > Raccourcis clavier** (ou le nom du mode dans la barre d'état) choisit entre les raccourcis par défaut, Neovim et Emacs. Le choix s'applique aussitôt et s'enregistre dans les réglages utilisateur (`"keymap": "default"`, `"neovim"` ou `"emacs"`) ; un projet ne peut pas l'imposer.
+**Affichage > Raccourcis clavier** (ou le nom du mode dans la barre d'état) choisit entre les raccourcis par défaut, Neovim et Emacs. Le choix s'applique aussitôt et s'enregistre dans les réglages globaux (`"keymap": "default"`, `"neovim"` ou `"emacs"`).
 Il vaut pour le texte des fichiers. Ailleurs (arbre, terminal, comparaisons), les raccourcis ne changent pas ; dans les listes, Ctrl+N, Ctrl+P et Ctrl+G fonctionnent aussi.
 
 **Neovim** est une émulation de Vim ([monaco-vim](https://github.com/brijeshb42/monaco-vim)) : ni `init.lua`, ni greffons.
@@ -170,7 +170,7 @@ Les sessions sont dans `~/.config/Triskell/sessions`, lisibles par vous seul.
 **Ctrl+Maj+B** liste ce que le projet sait faire ; la dernière tâche lancée vient en tête. Les fichiers modifiés sont enregistrés avant.
 
 - **Trouvées toutes seules**, à la racine : cibles du `Makefile` (avec leur commentaire `##`), scripts de `package.json`, fichiers exécutables de la racine et de `bin`, `script`, `scripts`, puis `go build`, `go vet`, golangci-lint, ruff et perlcritic s'ils sont installés.
-- **Ajoutées par vous**, dans les réglages. `command` est lue par `/bin/sh` ; une liste dans les réglages du projet remplace celle de l'utilisateur :
+- **Ajoutées par vous**, dans les réglages. `command` est lue par `/bin/sh` ; globaux ou du projet. La liste du projet, si elle n'est pas vide, remplace la liste globale :
 
 ```json
 {
@@ -192,7 +192,7 @@ Les fichiers modifiés sont enregistrés avant chaque lancement.
 
 ### Commande de test personnalisée
 
-**L'assistant** (roue dentée de la vue Tests, ou **Configurer les commandes de test** dans la palette) écrit ces réglages pour vous. Il remplit les cases vides à partir d'un modèle : les commandes habituelles (`go test`, `dlv`, pytest, `prove`), ou les vôtres, voir plus bas.
+**L'assistant** (roue dentée de la vue Tests, ou **Configurer les commandes de test** dans la palette) écrit ces réglages pour vous. **Pour** choisit où : ce projet, ou tous les projets. Il remplit les cases vides à partir d'un modèle : les commandes habituelles (`go test`, `dlv`, pytest, `prove`), ou les vôtres, voir plus bas.
 La vue Tests indique, pour chaque langage, si c'est votre commande ou le lanceur intégré qui servira ; les bulles des boutons au-dessus des tests aussi.
 
 `testCommands` remplace le lanceur d'un langage (`go`, `python`, `perl`) par votre commande, lue par `/bin/sh`. Par exemple :
@@ -272,7 +272,12 @@ Triskell ne force jamais un envoi (`push --force`).
 
 ## Réglages
 
-Utilisateur : `~/.config/triskell/settings.json`. Projet, à partager avec l'équipe dans Git : `.triskell/settings.json`.
+Deux fichiers, avec les mêmes clés :
+
+- **globaux**, pour tous les projets : `~/.config/triskell/settings.json` (Ctrl+,) ;
+- **du projet**, à partager avec l'équipe dans Git : `.triskell/settings.json`.
+
+Ce que le projet redéfinit l'emporte ; le reste vient des réglages globaux. Les objets (`tools`, `lsp`, `testCommands`, `themes`…) se complètent clé par clé ; les listes (`launch`, `tasks`, `perlInclude`) se remplacent en entier. Une liste `launch` ou `tasks` vide ne redéfinit rien, et `null` annule une clé globale de `testCommands`.
 
 ```json
 {

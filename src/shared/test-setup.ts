@@ -71,7 +71,7 @@ export function writeCommands(config: Config, remote: boolean, c: TestCommands):
   if (separate(config, remote)) return { ...(config as object), remote: c.command ? fill((config as { remote: unknown }).remote) : false } as Config;
   if (!c.command) {
     // Des commandes propres au serveur : les effacer depuis le poste les perdrait sans le dire.
-    if (separate(config, true) && (config as { remote: unknown }).remote) throw new Error('Le serveur a ses propres commandes (« remote ») : modifiez les réglages du projet à la main');
+    if (separate(config, true) && (config as { remote: unknown }).remote) throw new Error('Le serveur a ses propres commandes (« remote ») : modifiez les réglages à la main');
     return undefined;
   }
   return fill(config) as Config;

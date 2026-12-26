@@ -11,7 +11,7 @@ import { quote } from '../shared/text';
 import { Processes } from './processes';
 import { Analyzer, byteOffset, type Generated, type GoInterface } from '../go-lsp/analyze';
 import { missingServers, resourcesDir, serverSpecs } from './servers';
-import { ensureSettingsFile, loadSettings, saveTestCommands, workspaceSettingsPath } from './settings';
+import { ensureSettingsFile, loadSettings, saveTestCommands, testCommandScopes, workspaceSettingsPath } from './settings';
 import { SymbolIndex } from './symbols';
 import { locate, projectTasks, goDownload } from './tasks';
 import { commandCoverage, testTask, TestRunner } from './testing';
@@ -21,7 +21,7 @@ export type Emit = <K extends keyof MainEvents>(event: K, payload: MainEvents[K]
 export interface WorkspaceHost {
   emit: Emit;
   trash(path: string): Promise<void>;
-  /** Réglages utilisateur, avant ceux du projet. */
+  /** Réglages globaux, avant ceux du projet. */
   userSettings(): Partial<Settings>;
   /** Dossier privé où déposer le script de départ d'un terminal ; seulement sur un serveur. */
   runDir?: string;
@@ -173,10 +173,17 @@ export function createWorkspace(host: WorkspaceHost) {
     // ---- tests ----
     testDiscover: () => (trustedRoot(), runner!.discover()),
     testRun: (items: TestItem[], coverage?: 'some' | 'all') => (trustedRoot(), runner!.run(items, coverage)),
+    testCommandScopes: () => testCommandScopes(trustedRoot(), host.userSettings()),
     saveTestCommands(language: Language, value: unknown): void {
       const r = trustedRoot();
       writable(workspaceSettingsPath(r));
       saveTestCommands(r, language, value, host.userSettings());
+    },
+    /** Oublie les commandes de test du projet : les globales reprennent. */
+    inheritTestCommands(language: Language): void {
+      const r = trustedRoot();
+      writable(workspaceSettingsPath(r));
+      saveTestCommands(r, language, host.userSettings().testCommands?.[language], host.userSettings());
     },
     testStop: () => runner?.stop(),
     testTask: (items: TestItem[], all: boolean, purpose?: TestPurpose) => testTask(trustedRoot(), settings(), items, all, !!host.runDir, purpose),

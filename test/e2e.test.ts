@@ -1594,7 +1594,7 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
     mkdirSync(join(root, '.triskell'));
     const file = join(root, '.triskell', 'settings.json');
     writeFileSync(file, JSON.stringify({ tabSize: 2, testTemplates: { Equipe: { go: { command: 'mes_tests.sh {Dir}', debug: 'mes_tests.sh {Port}' } } }, testCommands: { go: { command: 'exit 7 # {Dir}', remote: true } } }));
-    const { page, errors, shot } = await launch(ctx, root, { env: { PATH: `${bin}:${process.env.PATH}` } });
+    const { page, errors, shot, home } = await launch(ctx, root, { env: { PATH: `${bin}:${process.env.PATH}` } });
     const runner = page.locator('.runners button', { hasText: 'Go' });
     await page.click('.activity [title="Tests"]');
     await runner.waitFor();
@@ -1615,7 +1615,7 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
     expect(await area('Déboguer').inputValue()).toBe('mes_tests.sh {Port}');
     expect(await area('Lancer tous').inputValue()).toBe('');
     await area('Déboguer').fill('');
-    await dialog.locator('.setup-script select').selectOption({ label: 'Commandes habituelles' });
+    await dialog.locator('select[aria-label="Modèle de commandes"]').selectOption({ label: 'Commandes habituelles' });
     await fill.click();
     expect(await area('Déboguer').inputValue()).toContain('dlv test ./{Dir} --headless --listen=127.0.0.1:{Port}');
     expect(await area('Couverture d’un test').inputValue()).toContain('{Profile}');
@@ -1642,6 +1642,38 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
     await dialog.locator('button[type=submit]').click();
     await until(async () => (await runner.innerText()) === 'Go : lanceur intégré', 'lanceur intégré');
     expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ tabSize: 2, testCommands: {} });
+    expect(JSON.parse(readFileSync(file, 'utf8')).testCommands).toEqual({});
+
+    // Pour tous les projets : le projet les suit, les redéfinit, puis les reprend.
+    const scope = dialog.locator('select[aria-label="Portée"]');
+    const submit = async () => (await dialog.locator('button[type=submit]').click(), await dialog.waitFor({ state: 'detached' }));
+    const globalFile = join(home, 'config', 'triskell', 'settings.json');
+    await runner.click();
+    expect(await scope.inputValue()).toBe('project');
+    await scope.selectOption('global');
+    await area('Lancer un test').fill('partout.sh {Dir}');
+    await submit();
+    await until(async () => (await runner.innerText()).startsWith('Go : partout.sh'), 'commande globale');
+    expect(JSON.parse(readFileSync(globalFile, 'utf8'))).toMatchObject({ theme: 'dark', testCommands: { go: { command: 'partout.sh {Dir}' } } });
+    expect(JSON.parse(readFileSync(file, 'utf8')).testCommands).toEqual({});
+    await runner.click();
+    expect(await scope.inputValue()).toBe('global');
+    await scope.selectOption('project');
+    await dialog.locator('text=ne changera que ce projet').waitFor();
+    expect(await area('Lancer un test').inputValue()).toBe('partout.sh {Dir}');
+    await area('Lancer un test').fill('ici.sh {Dir}');
+    await submit();
+    await until(async () => (await runner.innerText()).startsWith('Go : ici.sh'), 'commande du projet');
+    await runner.click();
+    expect(await scope.inputValue()).toBe('project');
+    await scope.selectOption('global');
+    await dialog.locator('text=restent prioritaires').waitFor();
+    expect(await area('Lancer un test').inputValue()).toBe('partout.sh {Dir}');
+    await scope.selectOption('project');
+    await shot('assistant-portee');
+    await dialog.locator('button:has-text("Reprendre les commandes globales")').click();
+    await dialog.waitFor({ state: 'detached' });
+    await until(async () => (await runner.innerText()).startsWith('Go : partout.sh'), 'retour aux globales');
     expect(JSON.parse(readFileSync(file, 'utf8')).testCommands).toEqual({});
     await runner.click();
     await page.keyboard.press('Escape');

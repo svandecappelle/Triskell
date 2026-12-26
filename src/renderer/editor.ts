@@ -50,7 +50,7 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
       type: 'object',
       properties: {
         fontSize: { type: 'number' }, tabSize: { type: 'number' }, formatOnSave: { type: 'boolean' },
-        keymap: { enum: Object.keys(KEYMAPS), description: 'Raccourcis de l’éditeur : par défaut, Neovim ou Emacs (réglages utilisateur seulement)' },
+        keymap: { enum: Object.keys(KEYMAPS), description: 'Raccourcis de l’éditeur : par défaut, Neovim ou Emacs' },
         theme: { type: 'string', description: '« auto », un thème intégré ou une clé de « themes »', examples: ['auto', ...Object.keys(BUILTIN)] },
         themes: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { label: { type: 'string' }, extends: { type: 'string', examples: Object.keys(BUILTIN) }, colors: colors(COLOR_KEYS), syntax: colors(SYNTAX_KEYS) } } },
         tools: { type: 'object' }, lsp: { type: 'object' }, perlInclude: { type: 'array', items: { type: 'string' } }, launch: { type: 'array' }, tasks: { type: 'array' },

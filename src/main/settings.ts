@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { Language, Settings } from '../shared/types';
 
 export const DEFAULTS: Settings = {
@@ -44,17 +45,24 @@ export function merge<T>(base: T, over: any): T {
   return out as T;
 }
 
-/** Réglages écrits par l'utilisateur, sans les défauts. */
+/** Réglages globaux écrits par l'utilisateur, sans les défauts. */
 export const userSettings = () => read(userSettingsPath());
 
-/** Défauts < réglages utilisateur < réglages du projet (dossier approuvé uniquement). */
-export function loadSettings(root: string | null, trusted: boolean, own = userSettings()): Settings {
-  const user = merge(DEFAULTS, own);
-  return root && trusted ? { ...merge(user, read(workspaceSettingsPath(root))), keymap: user.keymap } : user;
+/** Réglages écrits dans le projet. Une liste vide n'y redéfinit rien : Triskell en écrivait à la création du fichier. */
+function projectSettings(root: string): Partial<Settings> {
+  const own = read(workspaceSettingsPath(root));
+  for (const key of ['launch', 'tasks'] as const) if (Array.isArray(own[key]) && !own[key].length) delete own[key];
+  return own;
 }
 
-/** Change une valeur des réglages utilisateur en gardant les autres. */
-export const saveUserSetting = (key: 'theme' | 'themes' | 'keymap', value: unknown) => saveSetting(userSettingsPath(), key, value);
+/** Défauts < réglages globaux < réglages du projet (dossier approuvé uniquement). */
+export function loadSettings(root: string | null, trusted: boolean, own = userSettings()): Settings {
+  const user = merge(DEFAULTS, own);
+  return root && trusted ? merge(user, projectSettings(root)) : user;
+}
+
+/** Change une valeur des réglages globaux en gardant les autres. */
+export const saveUserSetting = (key: 'theme' | 'themes' | 'keymap' | 'testCommands', value: unknown) => saveSetting(userSettingsPath(), key, value);
 
 function saveSetting(path: string, key: keyof Settings, value: unknown): void {
   ensureSettingsFile(path);
@@ -63,11 +71,22 @@ function saveSetting(path: string, key: keyof Settings, value: unknown): void {
   renameSync(temp, realpathSync(path));
 }
 
-/** Commandes de test d'un langage, dans les réglages du projet ; `value` absent : lanceur intégré. `own` : réglages utilisateur. */
+/** Commandes de test écrites dans les réglages globaux (`own`) et dans ceux du projet. */
+export const testCommandScopes = (root: string, own: Partial<Settings>) => ({ global: own.testCommands ?? {}, project: read(workspaceSettingsPath(root)).testCommands ?? {} });
+
+/** Commandes de test d'un langage pour tous les projets ; `value` absent : lanceur intégré. */
+export function saveGlobalTestCommands(language: Language, value: unknown): void {
+  const { [language]: _old, ...others } = userSettings().testCommands ?? {};
+  saveUserSetting('testCommands', value ? { ...others, [language]: value } : others);
+}
+
+/** Commandes de test d'un langage, dans les réglages du projet ; `value` absent : lanceur intégré. `own` : réglages globaux. */
 export function saveTestCommands(root: string, language: Language, value: unknown, own: Partial<Settings>): void {
   const path = workspaceSettingsPath(root);
   const { [language]: _old, ...others } = read(path).testCommands ?? {};
-  const next = hide(value, own.testCommands?.[language]);
+  const global = own.testCommands?.[language];
+  // Les mêmes que les globales : le projet continue de les suivre.
+  const next = isDeepStrictEqual(value ?? undefined, global ?? undefined) ? undefined : hide(value, global);
   saveSetting(path, 'testCommands', next === undefined ? others : { ...others, [language]: next });
 }
 /** Les réglages du projet s'ajoutent à ceux de l'utilisateur : ce qui a été retiré doit y être annulé par `null`. */
@@ -81,6 +100,6 @@ export function ensureSettingsFile(path: string): void {
   if (existsSync(path)) return;
   mkdirSync(dirname(path), { recursive: true });
   const { fontSize, tabSize, theme, formatOnSave, keymap } = DEFAULTS;
-  const content = path === userSettingsPath() ? { fontSize, tabSize, theme, formatOnSave, keymap } : { tools: {}, launch: [], tasks: [] };
+  const content = path === userSettingsPath() ? { fontSize, tabSize, theme, formatOnSave, keymap } : {};
   writeFileSync(path, `${JSON.stringify(content, null, 2)}\n`);
 }

@@ -50,7 +50,7 @@ export interface Settings {
   theme: string;
   themes: Record<string, CustomTheme>;
   formatOnSave: boolean;
-  /** Raccourcis de l'éditeur ; choix personnel, qu'un projet ne peut pas imposer. */
+  /** Raccourcis de l'éditeur. */
   keymap: Keymap;
   /** Chemins explicites vers les outils : { gopls: "/opt/gopls", python: "…" } */
   tools: Record<string, string>;

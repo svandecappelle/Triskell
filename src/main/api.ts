@@ -5,14 +5,14 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import * as pty from 'node-pty';
 import { parseRemote, remoteUri, sshTarget } from '../shared/remote';
-import type { FileData, Forward, MainEvents, ServerPort, Session, Settings, Task } from '../shared/types';
+import type { Language, FileData, Forward, MainEvents, ServerPort, Session, Settings, Task } from '../shared/types';
 import type { Keymap } from '../shared/keymap';
 import type { CustomTheme } from '../shared/themes';
 import * as files from './files';
 import { addFile, addFolder, recentFolders, recentItems, type RecentState } from './recent';
 import { answers, knownHosts, RemoteHost } from './remote';
 import { Sessions } from './session';
-import { ensureSettingsFile, loadSettings, saveUserSetting, userSettings, userSettingsPath } from './settings';
+import { ensureSettingsFile, loadSettings, saveGlobalTestCommands, saveUserSetting, userSettings, userSettingsPath } from './settings';
 import { createWorkspace, type Workspace } from './workspace';
 
 interface State extends RecentState {
@@ -230,6 +230,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
       return remote.call('settings');
     },
     chooseTheme: (id: string) => saveUserSetting('theme', id),
+    saveGlobalTestCommands: (language: Language, value: unknown) => saveGlobalTestCommands(language, value),
     chooseKeymap: (id: Keymap) => saveUserSetting('keymap', id),
     /** Ajoute un thème aux réglages utilisateur et le choisit. */
     createTheme(id: string, theme: CustomTheme): void {

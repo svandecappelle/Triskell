@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { loadSettings, saveTestCommands } from '../src/main/settings';
+import { loadSettings, saveTestCommands, testCommandScopes } from '../src/main/settings';
 import { checkCommands, currentCommands, EMPTY, runnerName, templates, writeCommands } from '../src/shared/test-setup';
 import type { Settings } from '../src/shared/types';
 import { project, settings, tempDir } from './fixture';
@@ -84,6 +84,30 @@ test('fichier du projet : autres réglages intacts, valeurs de l’utilisateur a
   writeFileSync(path, '{ pas du json');
   expect(() => saveTestCommands(root, 'go', 'x', {})).toThrow('illisibles');
   expect(readFileSync(path, 'utf8')).toBe('{ pas du json');
+});
+
+test('réglages globaux : suivis par le projet, sauf ce qu’il redéfinit', () => {
+  const root = tempDir('triskell-reglages-');
+  const path = join(root, '.triskell', 'settings.json');
+  const own = { tasks: [{ name: 'g', command: 'g' }], launch: [{ name: 'l', language: 'go' as const, program: '.' }], tools: { go: '/g', ruff: '/r' }, testCommands: { go: { command: 'g {Dir}', debug: 'd {Port}' }, perl: 'p {File}' } };
+  const now = () => loadSettings(root, true, own);
+  expect(now()).toMatchObject(own);
+  mkdirSync(join(root, '.triskell'));
+  // Fichier tel que Triskell le créait : ses listes vides n'effacent pas les globales.
+  writeFileSync(path, JSON.stringify({ tools: {}, launch: [], tasks: [] }));
+  expect(now()).toMatchObject(own);
+  writeFileSync(path, JSON.stringify({ tools: { go: '/p' }, tasks: [{ name: 'p', command: 'p' }] }));
+  expect(now()).toMatchObject({ tools: { go: '/p', ruff: '/r' }, tasks: [{ name: 'p' }], launch: own.launch });
+  expect(now().tasks).toHaveLength(1);
+  // Redéfinies, puis de nouveau semblables : le projet ne garde rien.
+  saveTestCommands(root, 'go', { command: 'n {Dir}' }, own);
+  expect(currentCommands(now(), 'go', false)).toEqual(c({ command: 'n {Dir}' }));
+  expect(currentCommands(now(), 'perl', false).command).toBe('p {File}');
+  expect(Object.keys(testCommandScopes(root, own).project)).toEqual(['go']);
+  saveTestCommands(root, 'go', { ...own.testCommands.go }, own);
+  expect(testCommandScopes(root, own)).toEqual({ global: own.testCommands, project: {} });
+  // Dossier non approuvé : seuls les réglages globaux comptent.
+  expect(loadSettings(root, false, own).tools.go).toBe('/g');
 });
 
 test('programme annoncé, sans les variables qui le précèdent', () => {

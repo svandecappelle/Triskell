@@ -50,7 +50,7 @@ function menu(window: BrowserWindow, recents?: Recents): Menu {
         item('Tout enregistrer', 'file.saveAll', 'Ctrl+Shift+S'),
         item('Fermer l’onglet', 'file.close', 'Ctrl+W'),
         sep,
-        item('Réglages utilisateur', 'settings.user', 'Ctrl+,'),
+        item('Réglages globaux (tous les projets)', 'settings.user', 'Ctrl+,'),
         item('Réglages du projet', 'settings.workspace'),
         item('Outils de langage', 'tools.show'),
         sep,
