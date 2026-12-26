@@ -75,6 +75,8 @@ export class EditorArea {
   onDiffCursor: () => void = () => {};
   onBreakpoints: (path: string) => void = () => {};
   onSaved: (path: string) => void = () => {};
+  /** Génération de Go demandée au clic droit. */
+  onGenerate: (what: 'test' | 'implement') => void = () => {};
   /** Onglets, curseur, défilement, texte ou points d'arrêt : la session a changé. */
   onSession: () => void = () => {};
   formatter: (model: monaco.editor.ITextModel) => Promise<void> = async () => {};

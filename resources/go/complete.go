@@ -40,6 +40,8 @@ type request struct {
 	Add        []string // chemins à importer
 	Remove     []string // imports à retirer, voir importKey
 
+	Type string // type à compléter, si ce n'est pas celui du curseur (generate.go)
+
 	// Navigation (navigate.go) ; Action est vide pour la complétion.
 	Action  string
 	NewName string
@@ -541,6 +543,10 @@ func main() {
 	req.File = filepath.Clean(req.File)
 	if slices.Contains([]string{"signature", "organize", "imports"}, req.Action) {
 		json.NewEncoder(os.Stdout).Encode(assist(req))
+		return
+	}
+	if slices.Contains([]string{"test", "interfaces", "implement"}, req.Action) {
+		json.NewEncoder(os.Stdout).Encode(generate(req))
 		return
 	}
 	if req.Action != "" {

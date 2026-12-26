@@ -7,7 +7,7 @@ import type { CompletionItem, DocumentSymbol, Range, SignatureHelp, TextEdit } f
 import { exec } from '../main/exec';
 import { diffLines } from '../shared/line-diff';
 import { gofmt, goOptions, parseStream, targets, withOverlay } from './check';
-import { type Importable, ImportIndex } from './imports';
+import { type Importable, ImportIndex, visible } from './imports';
 
 interface Listed {
   Dir: string;
@@ -19,6 +19,7 @@ interface Listed {
   TestGoFiles?: string[];
   XTestGoFiles?: string[];
   ImportMap?: Record<string, string>;
+  Imports?: string[];
   IgnoredGoFiles?: string[];
   Module?: { Main?: boolean };
 }
@@ -30,6 +31,24 @@ export interface Answer {
   warnings?: string[];
   error?: string;
 }
+
+/** Interface que l'on peut implémenter ; `path` vide : dans le paquet du fichier, ou prédéfinie. */
+export interface GoInterface {
+  name: string;
+  path: string;
+  methods: number;
+}
+export interface Generated {
+  file?: string;
+  /** Contenu d'un nouveau fichier ; sinon, `edit` change un fichier existant. */
+  text?: string;
+  edit?: TextEdit;
+  line?: number;
+  note?: string;
+  error?: string;
+}
+/** Proposées même si le projet ne s'en sert pas encore. */
+const USUAL_PACKAGES = ['context', 'database/sql', 'database/sql/driver', 'encoding', 'encoding/json', 'flag', 'fmt', 'io', 'io/fs', 'log/slog', 'net/http', 'sort'];
 
 const cacheDir = () => join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'triskell');
 
@@ -97,7 +116,7 @@ export class Analyzer {
       if (this.packages.size > 10) this.packages.clear();
       found = withOverlay(open, async (overlay) => {
         const r = await exec(this.go, ['list', '-e', '-deps', '-test', '-export', '-overlay', overlay,
-          '-json=Dir,ImportPath,ForTest,Export,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles,ImportMap,IgnoredGoFiles,Module', ...patterns], goOptions(dir, this.signal));
+          '-json=Dir,ImportPath,ForTest,Export,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles,ImportMap,Imports,IgnoredGoFiles,Module', ...patterns], goOptions(dir, this.signal));
         return parseStream(r.stdout) as Listed[];
       });
       this.packages.set(key, found);
@@ -107,9 +126,9 @@ export class Analyzer {
   }
 
   /** Question sur le paquet d'un fichier ouvert, vu tel qu'il est en cours d'écriture. */
-  private async ask<T>(file: string, open: Map<string, string>, question: object): Promise<T> {
+  private async ask<T>(file: string, open: Map<string, string>, question: object, extra: string[] = []): Promise<T> {
     const dir = dirname(file);
-    const [helper, listed] = await Promise.all([this.helper(dir), this.list(dir, targets(dir, [file]), open)]);
+    const [helper, listed] = await Promise.all([this.helper(dir), this.list(dir, [...targets(dir, [file]), ...extra], open)]);
     const self = listed.findLast((p) => p.Dir === dir && !p.ForTest && !p.ImportPath.endsWith('.test'));
     const external = !!self?.XTestGoFiles?.includes(file.slice(dir.length + 1));
     const Files = !self ? [] : external ? abs(self, [self.XTestGoFiles]) : abs(self, [self.GoFiles, self.CgoFiles, file.endsWith('_test.go') ? self.TestGoFiles : []]);
@@ -204,6 +223,33 @@ export class Analyzer {
     }
     if (!add.length && !need.unused?.length) return { doubts };
     return { edit: (await this.edits(file, open, { Add: add.map((p) => p.Path), Remove: need.unused, Importable: list.map(brief) })).edit, doubts };
+  }
+
+  // ---- génération ----
+  /** Squelette de test de la fonction sous le curseur. */
+  generateTest(file: string, offset: number, open: Map<string, string>): Promise<Generated> {
+    return this.ask(file, open, { Action: 'test', Offset: offset });
+  }
+
+  /** Interfaces du projet, des paquets importés par le fichier et des paquets courants. */
+  async interfaces(file: string, open: Map<string, string>): Promise<GoInterface[]> {
+    const dir = dirname(file);
+    const own = await this.list(dir, targets(dir, [file]), open);
+    const self = own.findLast((p) => p.Dir === dir && !p.ForTest && !p.ImportPath.endsWith('.test'));
+    if (!self) return [];
+    const whole = self.Module ? await this.everything(dir) : [];
+    const project = whole.length ? (await this.list(dir, whole, new Map())).filter((p) => p.Module?.Main && !p.ForTest && !/\.test$|_test$/.test(p.ImportPath)).map((p) => p.ImportPath) : [];
+    const imported = (self.Imports ?? []).filter((p) => p !== 'C' && p !== 'unsafe').map((p) => self.ImportMap?.[p] ?? p);
+    const paths = [...new Set([...project, ...imported, ...USUAL_PACKAGES])].filter((p) => p !== self.ImportPath && visible(p, self.ImportPath));
+    const { interfaces, error } = await this.ask<{ interfaces?: GoInterface[]; error?: string }>(file, open, { Action: 'interfaces', Add: paths }, [...whole, ...USUAL_PACKAGES]);
+    if (error) throw new Error(error);
+    return interfaces ?? [];
+  }
+
+  /** Ajoute au type sous le curseur, ou à `type`, les méthodes qui lui manquent. */
+  implement(file: string, target: { offset?: number; type?: string }, wanted: { name: string; path: string }, open: Map<string, string>): Promise<Generated> {
+    const path = wanted.path ? [wanted.path] : [];
+    return this.ask(file, open, { Action: 'implement', Offset: target.offset ?? 0, Type: target.type, NewName: wanted.name, Add: path }, path);
   }
 
   /** `root` : dossier ouvert. Références et renommage portent sur tous ses modules, tests compris. */

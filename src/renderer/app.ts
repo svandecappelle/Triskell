@@ -9,6 +9,7 @@ import { Explorer } from './explorer';
 import { Annotations } from './annotations';
 import { CoverageMarks } from './coverage';
 import { GitView } from './git';
+import { GoGenerator } from './go-generate';
 import { LanguageClients } from './lsp';
 import { Panel } from './panel';
 import { Ports } from './ports';
@@ -35,6 +36,7 @@ const coverage = new CoverageMarks(editors);
 const debug = new DebugView(editors);
 const tests = new TestsView();
 const testLenses = new TestLenses(editors, tests);
+const goGenerator = new GoGenerator(editors);
 const tools = new ToolsView();
 const panel = new Panel();
 const session = new SessionKeeper(editors);
@@ -327,6 +329,8 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'editor.rename': { label: 'Renommer le symbole', run: () => editors.action('editor.action.rename') },
   'editor.definition': { label: 'Aller à la définition', run: () => editors.action('editor.action.revealDefinition') },
   'editor.references': { label: 'Trouver les références', run: () => editors.action('editor.action.goToReferences') },
+  'generate.test': { label: 'Go : générer un test de la fonction', run: () => goGenerator.test() },
+  'generate.implement': { label: 'Go : implémenter une interface…', run: () => goGenerator.implement() },
   'run.file': { label: 'Exécuter le fichier', keys: 'ctrl+f5', run: runFile },
   'task.run': { label: 'Lancer une tâche du projet (make, linter, script)…', keys: 'ctrl+shift+b', run: runTask },
   'debug.start': { label: 'Déboguer / continuer', keys: 'f5', run: () => debug.startOrContinue() },

@@ -93,6 +93,8 @@ function menu(window: BrowserWindow, recents?: Recents): Menu {
         item('Point d’arrêt', 'debug.toggle', 'F9'),
         sep,
         item('Lancer le test sous le curseur', 'test.cursor', 'Ctrl+F10'),
+        item('Go : générer un test de la fonction', 'generate.test'),
+        item('Go : implémenter une interface…', 'generate.implement'),
         item('Lancer tous les tests', 'test.all'),
         item('Configurer les commandes de test…', 'test.configure'),
         item('Relancer les tests en échec', 'test.failed', 'Ctrl+Shift+F10'),

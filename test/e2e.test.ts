@@ -1488,6 +1488,59 @@ console.log(JSON.stringify({ Issues }));
     expect(errors).toEqual([]);
   });
 
+  test('générer du Go : test d’une fonction, méthodes d’une interface, depuis une erreur', async (ctx) => {
+    const root = project();
+    writeFileSync(join(root, 'depot.go'), 'package main\n\nimport "io"\n\ntype Depot struct{}\n\n// Chercher é.\nfunc (d *Depot) Chercher(id int) (string, error) { return "", nil }\n\nvar lecteur io.Reader = &Depot{}\n');
+    const { page, errors, shot } = await launch(ctx, root);
+    const run = (id: string) => page.evaluate((i) => (window as any).__triskell.runCommand(i), id);
+    await openFile(page, 'depot.go');
+    // Nouveau fichier de test, par l'ampoule.
+    await cursor(page, 8, 20);
+    await page.keyboard.press('Control+.');
+    await page.locator('.action-widget').locator('text=Générer un test de Chercher').waitFor();
+    await shot('generer-menu');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await run('generate.test');
+    await page.waitForSelector('.tab.active:has-text("depot_test.go")', { timeout: 30_000 });
+    expect(readFileSync(join(root, 'depot_test.go'), 'utf8')).toContain('func TestDepot_Chercher(t *testing.T) {');
+    await shot('generer-test');
+    // Fichier de test existant : modifié dans l'éditeur, pas sur le disque.
+    await openFile(page, 'main.go');
+    await cursor(page, 6);
+    const before = readFileSync(join(root, 'main_test.go'), 'utf8');
+    await run('generate.test');
+    await page.locator('.toast', { hasText: '« TestAdd » existe déjà' }).waitFor();
+    await page.waitForSelector('.tab.active:has-text("main_test.go")');
+    expect(readFileSync(join(root, 'main_test.go'), 'utf8')).toBe(before);
+
+    // L'interface se choisit dans une liste ; Ctrl+Z annule.
+    await openFile(page, 'depot.go');
+    const start = await value(page);
+    await cursor(page, 5, 8);
+    await run('generate.implement');
+    await page.fill('.pick input', 'http.Handler');
+    await page.waitForSelector('.pick-item.active:has-text("http.Handler")');
+    await shot('generer-interface');
+    await page.keyboard.press('Enter');
+    await until(async () => (await value(page)).includes('func (d *Depot) ServeHTTP(arg1 http.ResponseWriter, arg2 *http.Request) {') || (await value(page)).includes('ServeHTTP('), 'méthode ajoutée');
+    expect(await value(page)).toMatch(/import \(\n\t"io"\n\t"net\/http"\n\)/);
+    await page.evaluate(() => (window as any).__triskell.editors.editor.trigger('test', 'undo'));
+    expect(await value(page)).toBe(start);
+
+    // Depuis l'erreur du compilateur.
+    if (!has('gopls')) {
+      await until(async () => (await markers(page, 'depot.go')).some((m) => m.includes('does not implement io.Reader')), 'erreur');
+      const [m] = await page.evaluate(() => (window as any).__triskell.monaco.editor.getModelMarkers({}).filter((x: any) => x.message.includes('does not implement')));
+      await cursor(page, m.startLineNumber, m.startColumn);
+      await page.keyboard.press('Control+.');
+      await page.locator('.action-widget').locator('text=Ajouter à Depot les méthodes de io.Reader').click();
+      await until(async () => (await value(page)).includes('func (d *Depot) Read(p []byte) (n int, err error) {'), 'méthode ajoutée');
+      await until(async () => (await markers(page, 'depot.go')).length === 0, 'erreur corrigée');
+    }
+    expect(errors).toEqual([]);
+  });
+
   test('vue SQL : conteneur du projet, tables suivies en direct, requêtes', async (ctx) => {
     const root = project();
     const bin = tempDir('triskell-docker-');
@@ -2230,6 +2283,11 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     expect((await call('gitStatus')).files.map((f: any) => f.path)).toContain('app.py');
     await call('trashEntry', join(root, 'venu-d-ailleurs.txt'));
     expect(existsSync(join(server.home, '.local/share/Trash/files/venu-d-ailleurs.txt'))).toBe(true);
+
+    // Génération de Go sur le serveur, texte non enregistré compris.
+    const generated = await call('goTest', join(root, 'neuf.go'), { line: 2, character: 6 }, { [join(root, 'neuf.go')]: 'package main\n\nfunc Neuf() int { return 9 }\n' });
+    expect(generated).toMatchObject({ file: join(root, 'neuf_test.go'), text: expect.stringContaining('func TestNeuf(') });
+    expect((await call('goInterfaces', join(root, 'main.go'), {})).map((i: any) => i.name)).toContain('io.Reader');
 
     // Débogage sur le serveur. Dans le terminal, Ctrl+P appartient au shell.
     await page.click('.tab.active');

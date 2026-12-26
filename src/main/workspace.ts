@@ -9,6 +9,7 @@ import * as git from './git';
 import type { SearchOptions, SearchResult } from '../shared/search';
 import { quote } from '../shared/text';
 import { Processes } from './processes';
+import { Analyzer, byteOffset, type Generated, type GoInterface } from '../go-lsp/analyze';
 import { missingServers, resourcesDir, serverSpecs } from './servers';
 import { ensureSettingsFile, loadSettings, saveTestCommands, workspaceSettingsPath } from './settings';
 import { SymbolIndex } from './symbols';
@@ -64,6 +65,16 @@ export function createWorkspace(host: WorkspaceHost) {
     if (root && files.isInside(root, realpathSync(base)) && files.isInside(root, p)) return p;
     throw new Error('Écriture refusée : fichier hors du dossier ouvert');
   };
+
+  async function goHelper<T>(path: string, unsaved: Record<string, string>, use: (analyzer: Analyzer, open: Map<string, string>) => Promise<T>): Promise<T> {
+    const r = trustedRoot();
+    if (!files.isInside(r, path)) throw new Error('Ce fichier est hors du dossier ouvert');
+    const go = resolveTool('go', settings(), r);
+    if (!go) throw new Error(missingServers(r, settings()).go ?? 'Go est introuvable');
+    const open = new Map(Object.entries(unsaved).filter(([f]) => f.endsWith('.go')));
+    if (!open.has(path)) open.set(path, readFileSync(path, 'utf8'));
+    return use(new Analyzer(go, join(resourcesDir(), 'go')), open);
+  }
 
   /** Appelables par l'interface. */
   const methods = {
@@ -135,6 +146,11 @@ export function createWorkspace(host: WorkspaceHost) {
       const r = trustedRoot();
       return projectTasks(r, settings(), await files.allFiles(r));
     },
+    // ---- génération de code Go, avec ou sans gopls ----
+    goTest: (path: string, at: { line: number; character: number }, unsaved: Record<string, string>): Promise<Generated> => goHelper(path, unsaved, (a, open) => a.generateTest(path, byteOffset(open.get(path)!, at), open)),
+    goInterfaces: (path: string, unsaved: Record<string, string>): Promise<GoInterface[]> => goHelper(path, unsaved, (a, open) => a.interfaces(path, open)),
+    goImplement: (path: string, target: { at?: { line: number; character: number }; type?: string }, wanted: { name: string; path: string }, unsaved: Record<string, string>): Promise<Generated> =>
+      goHelper(path, unsaved, (a, open) => a.implement(path, { type: target.type, offset: target.at && byteOffset(open.get(path)!, target.at) }, wanted, open)),
     async goDownload(): Promise<Task> {
       const r = trustedRoot();
       return goDownload(r, settings(), await files.allFiles(r));
