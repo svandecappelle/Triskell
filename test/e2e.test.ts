@@ -64,6 +64,12 @@ const cursor = (page: Page, line: number, column = 1) =>
     e.setPosition({ lineNumber: l, column: c });
     e.focus();
   }, [line, column]);
+/** Dossier limité à ces fichiers. */
+const small = (files: Record<string, string>) => {
+  const root = tempDir('triskell-e2e-');
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
+  return root;
+};
 const value = (page: Page) => page.evaluate(() => (window as any).__triskell.editors.editor.getValue() as string);
 
 describe.concurrent('application', () => {
@@ -441,6 +447,226 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.waitForSelector('.workbench:not([hidden]) .tree .row');
     await until(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor === 'rgb(32, 48, 64)'), 'thème du projet');
     expect(app.windows()).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('raccourcis Neovim : modes, commandes, presse-papiers, sauts, éditeur partagé', async (ctx) => {
+    const { expect } = ctx;
+    const root = small({ 'go.mod': 'module exemple\n\ngo 1.22\n', 'main.go': 'package main\n\nfunc main() {\n\tprintln(aide(1))\n\tprintln("fin")\n}\n', 'aide.go': 'package main\n\n// aide ajoute un.\nfunc aide(n int) int {\n\treturn n + 1\n}\n' });
+    const { page, errors, shot, home } = await launch(ctx, root);
+    const line = page.locator('.editor-group.focused .mode-line');
+    const mode = (name: string) => page.waitForSelector(`.editor-group.focused .mode-name:text-is("${name}")`);
+    const type = (keys: string) => page.keyboard.type(keys);
+    const ex = async (command: string) => (await type(`:${command}`), await page.keyboard.press('Enter'));
+    await openFile(page, 'main.go');
+    expect(await page.locator('.mode-line:visible').count()).toBe(0);
+    await page.keyboard.press('Control+Shift+p');
+    await page.fill('.pick input', 'neovim');
+    await page.keyboard.press('Enter');
+    await page.click('.pick-item:has-text("Neovim")');
+    await mode('NORMAL');
+    expect(JSON.parse(readFileSync(join(home, 'config', 'triskell', 'settings.json'), 'utf8')).keymap).toBe('neovim');
+    await page.waitForSelector('.status button:text-is("Neovim")');
+
+    // Une lettre n'écrit rien en mode normal ; elle écrit en insertion.
+    await cursor(page, 5);
+    await type('zq');
+    await type('yyp');
+    await type('f"ci"');
+    await mode('INSERTION');
+    await type('deux');
+    await shot('neovim-insertion');
+    await page.keyboard.press('Escape');
+    await mode('NORMAL');
+    await expect.poll(() => value(page)).toContain('\tprintln("fin")\n\tprintln("deux")\n');
+    await type('u');
+    await type('Vj');
+    await mode('VISUEL LIGNE');
+    await page.keyboard.press('Escape');
+    await ex('%s/fin/FIN/g');
+    await expect.poll(() => value(page)).toContain('println("FIN")');
+    await ex('w');
+    await expect.poll(() => readFileSync(join(root, 'main.go'), 'utf8')).toContain('println("FIN")');
+    await ex('nexistepas');
+    await expect.poll(() => line.textContent()).toContain('Commande inconnue : nexistepas');
+    await shot('neovim-inconnue');
+
+    // Commentaire, presse-papiers dans les deux sens.
+    await cursor(page, 5);
+    await type('gcc');
+    await expect.poll(() => value(page)).toContain('\t// println("FIN")');
+    await type('gcc');
+    await type('"+yy');
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('\tprintln("FIN")\n');
+    await page.evaluate(() => navigator.clipboard.writeText('\t// dehors\n'));
+    await type('"');
+    await page.waitForTimeout(150);
+    await type('+p');
+    await expect.poll(() => value(page)).toContain('println("FIN")\n\t// dehors\n');
+    await ex('w');
+
+    // Définition dans un autre fichier, puis retour et aller ; Ctrl+O n'ouvre pas de dossier.
+    await ready(page, 'go');
+    await cursor(page, 4, 10);
+    await type('gd');
+    await page.waitForSelector('.tab.active:has-text("aide.go")');
+    await mode('NORMAL');
+    await page.keyboard.press('Control+o');
+    await page.waitForSelector('.tab.active:has-text("main.go")');
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.getPosition().lineNumber)).toBe(4);
+    await page.keyboard.press('Control+i');
+    await page.waitForSelector('.tab.active:has-text("aide.go")');
+    await type('gg');
+    await type('/ajoute');
+    await page.keyboard.press('Enter');
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.getPosition().lineNumber)).toBe(3);
+    await type('gT');
+    await page.waitForSelector('.tab.active:has-text("main.go")');
+
+    // Côtés : Ctrl+W ne ferme pas l'onglet ; :only garde les onglets.
+    await page.keyboard.press('Control+w');
+    await type('v');
+    await page.waitForSelector('.split .editor-group:nth-of-type(1)');
+    expect(await page.locator('.mode-line:visible').count()).toBe(2);
+    await shot('neovim-partage');
+    await page.keyboard.press('Control+w');
+    await type('h');
+    await page.waitForSelector('.editor-group.focused .tab:has-text("aide.go")');
+    await ex('e aide.go');
+    await page.waitForSelector('.editor-group.focused .tab.active:has-text("aide.go")');
+    await ex('only');
+    await expect.poll(() => page.locator('.split').count()).toBe(0);
+    expect(await page.locator('.tab').count()).toBe(2);
+
+    // Complétion en insertion, et liste refermée par Échap.
+    await type('Go');
+    await type('func b() { ai');
+    await page.keyboard.press('Control+n');
+    await page.waitForSelector('.suggest-widget.visible');
+    await page.keyboard.press('Escape');
+    await mode('NORMAL');
+    await expect.poll(() => page.locator('.suggest-widget.visible').count()).toBe(0);
+    // :q! abandonne, Ctrl+P reste à l'application.
+    await ex('q!');
+    await page.waitForSelector('.tab.active:has-text("main.go")');
+    expect(readFileSync(join(root, 'aide.go'), 'utf8')).not.toContain('func b');
+    await openFile(page, 'aide.go');
+    await expect.poll(() => value(page)).not.toContain('func b');
+    await type('ix');
+    await page.keyboard.press('Escape');
+    await ex('wq');
+    await expect.poll(() => readFileSync(join(root, 'aide.go'), 'utf8')).toMatch(/^xpackage/);
+    await expect.poll(() => page.locator('.tab').count()).toBe(1);
+
+    // Retour aux raccourcis par défaut, sans relancer.
+    await page.click('.status button:text-is("Neovim")');
+    await page.click('.pick-item:has-text("Par défaut")');
+    await expect.poll(() => page.locator('.mode-line:visible').count()).toBe(0);
+    await cursor(page, 1);
+    await type('dd');
+    await expect.poll(() => value(page)).toMatch(/^ddpackage/);
+    expect(errors).toEqual([]);
+  });
+
+  test('raccourcis Emacs : région, anneau, préfixes, recherche, sauts', async (ctx) => {
+    const { expect } = ctx;
+    const root = small({ 'go.mod': 'module exemple\n\ngo 1.22\n', 'main.go': 'package main\n\nfunc main() {\n\tprintln(aide(1))\n}\n', 'aide.go': 'package main\n\nfunc aide(n int) int {\n\treturn n + 1\n}\n', 'notes.txt': 'un deux trois\nquatre cinq\nsix\n' });
+    const { page, errors, shot } = await launch(ctx, root);
+    const press = async (...keys: string[]) => { for (const k of keys) await page.keyboard.press(k); };
+    const text = () => value(page);
+    const at = () => page.evaluate(() => { const p = (window as any).__triskell.editors.editor.getPosition(); return [p.lineNumber, p.column]; });
+    const note = () => page.locator('.editor-group.focused .mode-note').textContent();
+    await openFile(page, 'notes.txt');
+    await page.evaluate(() => (window as any).__triskell.runCommand('keymap.pick'));
+    await page.click('.pick-item:has-text("Emacs")');
+    await page.waitForSelector('.mode-name:text-is("EMACS")');
+    await cursor(page, 1);
+    // Ctrl+N, Ctrl+P, Ctrl+B et Ctrl+W ne vont pas à l'application.
+    await press('Control+n', 'Control+e', 'Control+b');
+    expect(await at()).toEqual([2, 11]);
+    await press('Control+p', 'Control+a', 'Alt+f');
+    expect(await at()).toEqual([1, 3]);
+    await press('Control+Space', 'Alt+f', 'Control+w');
+    expect(await text()).toBe('un trois\nquatre cinq\nsix\n');
+    // Deux C-k qui se suivent se collent ensemble.
+    await press('Control+a', 'Control+k', 'Control+k');
+    expect(await text()).toBe('quatre cinq\nsix\n');
+    await press('Control+n', 'Control+y');
+    expect(await text()).toBe('quatre cinq\nun trois\nsix\n');
+    expect(await at()).toEqual([3, 1]);
+    await press('Alt+y');
+    expect(await text()).toBe('quatre cinq\n deuxsix\n');
+    await press('Alt+y');
+    expect(await text()).toBe('quatre cinq\nun trois\nsix\n');
+    await page.evaluate(() => navigator.clipboard.writeText('dehors '));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForTimeout(150);
+    await press('Control+y');
+    expect(await text()).toBe('quatre cinq\nun trois\ndehors six\n');
+    await press('Control+/');
+    expect(await text()).toBe('quatre cinq\nun trois\nsix\n');
+    // Argument numérique, marque et flèches, abandon.
+    await press('Alt+Shift+<');
+    expect(await at()).toEqual([1, 1]);
+    await press('Control+u', '3', 'Control+f');
+    expect(await at()).toEqual([1, 4]);
+    await press('Control+Space', 'ArrowRight', 'ArrowRight');
+    expect(await page.evaluate(() => { const s = (window as any).__triskell.editors.editor.getSelection(); return s.endColumn - s.startColumn; })).toBe(2);
+    await press('Control+g');
+    expect(await note()).toBe('Abandon');
+    await press('Control+x');
+    expect(await note()).toBe('C-x-');
+    await press('q');
+    expect(await note()).toBe('C-x q n’est pas défini');
+    await shot('emacs');
+    expect(await text()).toBe('quatre cinq\nun trois\nsix\n');
+    await press('Alt+u');
+    expect(await text()).toBe('quatrE cinq\nun trois\nsix\n');
+    // Recherche : Entrée s'arrête sur le résultat, C-g revient au départ.
+    await press('Alt+Shift+<', 'Control+s');
+    await page.waitForSelector('.find-widget.visible');
+    await page.keyboard.type('i');
+    await expect.poll(async () => (await at())[0]).toBe(1);
+    await press('Control+s');
+    await expect.poll(async () => (await at())[0]).toBe(2);
+    await press('Enter');
+    await expect.poll(() => page.locator('.find-widget.visible').count()).toBe(0);
+    expect((await at())[0]).toBe(2);
+    await press('Control+s', 'Control+s');
+    await press('Control+g');
+    expect((await at())[0]).toBe(2);
+    await press('Control+x', 'Control+s');
+    await expect.poll(() => readFileSync(join(root, 'notes.txt'), 'utf8')).toBe('quatrE cinq\nun trois\nsix\n');
+
+    // Fichiers, listes parcourues avec C-n, côtés, définition et retour.
+    await press('Control+x', 'Control+f');
+    await page.fill('.pick input', 'main.go');
+    await page.waitForSelector('.pick-item.active:has-text("main.go")');
+    await press('Enter');
+    await page.waitForSelector('.tab.active:has-text("main.go")');
+    await ready(page, 'go');
+    await cursor(page, 4, 10);
+    await press('Alt+.');
+    await page.waitForSelector('.tab.active:has-text("aide.go")');
+    await press('Alt+,');
+    await page.waitForSelector('.tab.active:has-text("main.go")');
+    expect(await at()).toEqual([4, 10]);
+    await press('Control+x', 'b');
+    await page.waitForSelector('.pick-item.active');
+    const first = await page.locator('.pick-item.active').textContent();
+    await press('Control+n');
+    expect(await page.locator('.pick-item.active').textContent()).not.toBe(first);
+    await press('Control+g');
+    await expect.poll(() => page.locator('.pick').count()).toBe(0);
+    await press('Control+x', '3');
+    await page.waitForSelector('.split');
+    await press('Control+x', 'o', 'Control+x', '1');
+    await expect.poll(() => page.locator('.split').count()).toBe(0);
+    await page.waitForSelector('.tab.active:has-text("main.go")');
+    await press('Alt+x');
+    await page.waitForSelector('.pick input');
+    await press('Escape', 'Control+x', 'k');
+    await expect.poll(() => page.locator('.tab').count()).toBe(2);
     expect(errors).toEqual([]);
   });
 

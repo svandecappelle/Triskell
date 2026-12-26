@@ -9,6 +9,7 @@ export const DEFAULTS: Settings = {
   theme: 'auto',
   themes: {},
   formatOnSave: false,
+  keymap: 'default',
   tools: {},
   lsp: {
     basedpyright: { analysis: { typeCheckingMode: 'standard', autoImportCompletions: true, diagnosticMode: 'openFilesOnly' } },
@@ -49,11 +50,11 @@ export const userSettings = () => read(userSettingsPath());
 /** Défauts < réglages utilisateur < réglages du projet (dossier approuvé uniquement). */
 export function loadSettings(root: string | null, trusted: boolean, own = userSettings()): Settings {
   const user = merge(DEFAULTS, own);
-  return root && trusted ? merge(user, read(workspaceSettingsPath(root))) : user;
+  return root && trusted ? { ...merge(user, read(workspaceSettingsPath(root))), keymap: user.keymap } : user;
 }
 
 /** Change une valeur des réglages utilisateur en gardant les autres. */
-export const saveUserSetting = (key: 'theme' | 'themes', value: unknown) => saveSetting(userSettingsPath(), key, value);
+export const saveUserSetting = (key: 'theme' | 'themes' | 'keymap', value: unknown) => saveSetting(userSettingsPath(), key, value);
 
 function saveSetting(path: string, key: keyof Settings, value: unknown): void {
   ensureSettingsFile(path);
@@ -79,7 +80,7 @@ function hide(value: unknown, own: unknown): unknown {
 export function ensureSettingsFile(path: string): void {
   if (existsSync(path)) return;
   mkdirSync(dirname(path), { recursive: true });
-  const { fontSize, tabSize, theme, formatOnSave } = DEFAULTS;
-  const content = path === userSettingsPath() ? { fontSize, tabSize, theme, formatOnSave } : { tools: {}, launch: [], tasks: [] };
+  const { fontSize, tabSize, theme, formatOnSave, keymap } = DEFAULTS;
+  const content = path === userSettingsPath() ? { fontSize, tabSize, theme, formatOnSave, keymap } : { tools: {}, launch: [], tasks: [] };
   writeFileSync(path, `${JSON.stringify(content, null, 2)}\n`);
 }

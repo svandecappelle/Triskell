@@ -129,6 +129,10 @@ button.group:hover { background: var(--hover); }
 .tab-row > .icon-button { margin: 0 6px; flex-shrink: 0; }
 .split .editor-group:not(.focused) .tab.active { box-shadow: inset 0 2px var(--line); }
 .editor-host { flex: 1; min-height: 0; }
+.mode-line { height: 24px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 10px; overflow: hidden; background: var(--side); border-top: 1px solid var(--line); font: 12px 'JetBrains Mono', 'DejaVu Sans Mono', monospace; white-space: pre; }
+.mode-line[hidden] { display: none; } .mode-line .spacer { flex: 1; } .mode-name { font-weight: 600; color: var(--accent); }
+.mode-prompt { display: flex; align-items: center; gap: 12px; min-width: 0; } .mode-prompt:empty { display: none; }
+.mode-prompt input { width: 32em; max-width: 50vw; padding: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
 .code-row { flex: 1; display: flex; min-height: 0; }
 .merge-pane { flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; }
 .merging .merge-pane:nth-child(2) { flex-grow: 1.25; border: solid var(--line); border-width: 0 1px; }

@@ -1,4 +1,5 @@
 import * as monaco from 'monaco-editor';
+import { KEYMAPS } from '../shared/keymap';
 import type { Breakpoints } from '../shared/dap';
 import { BUILTIN, COLOR_KEYS, SYNTAX_KEYS } from '../shared/themes';
 import { parseConflicts } from '../shared/conflicts';
@@ -49,6 +50,7 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
       type: 'object',
       properties: {
         fontSize: { type: 'number' }, tabSize: { type: 'number' }, formatOnSave: { type: 'boolean' },
+        keymap: { enum: Object.keys(KEYMAPS), description: 'Raccourcis de l’éditeur : par défaut, Neovim ou Emacs (réglages utilisateur seulement)' },
         theme: { type: 'string', description: '« auto », un thème intégré ou une clé de « themes »', examples: ['auto', ...Object.keys(BUILTIN)] },
         themes: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { label: { type: 'string' }, extends: { type: 'string', examples: Object.keys(BUILTIN) }, colors: colors(COLOR_KEYS), syntax: colors(SYNTAX_KEYS) } } },
         tools: { type: 'object' }, lsp: { type: 'object' }, perlInclude: { type: 'array', items: { type: 'string' } }, launch: { type: 'array' }, tasks: { type: 'array' },
@@ -82,7 +84,7 @@ export class EditorArea {
   formatter: (model: monaco.editor.ITextModel) => Promise<void> = async () => {};
 
   /** Côtés visibles, de gauche à droite. */
-  private groups: Group[] = [];
+  groups: Group[] = [];
   /** Dernier côté utilisé : il reçoit les fichiers ouverts et les commandes. */
   private current: Group;
   /** Second côté refermé, gardé pour le prochain partage. */
@@ -205,6 +207,29 @@ export class EditorArea {
     const copy = to.add({ key: tab.key, path: tab.path, doc: tab.doc, view: tab.view });
     to.show(copy);
     this.focusSide(this.groups.indexOf(to));
+  }
+
+  showTab(tab: Tab, group = this.current): void {
+    group.show(tab);
+    this.focusSide(this.groups.indexOf(group));
+  }
+
+  /** Onglet voisin du même côté, en boucle. */
+  stepTab(step: number): void {
+    const { tabs, active } = this.current;
+    if (active && tabs.length > 1) this.showTab(tabs[(tabs.indexOf(active) + step + tabs.length) % tabs.length]);
+  }
+
+  /** Referme un côté ; ses onglets rejoignent l'autre, qui garde le sien affiché. */
+  closeSide(gone = this.current): void {
+    const to = this.groups.find((g) => g !== gone);
+    const shown = to?.active;
+    if (!to || !shown) return;
+    for (const tab of [...gone.tabs]) {
+      if (to.tabs.some((t) => t.key === tab.key)) this.close(tab, gone);
+      else this.move(tab, gone, to);
+    }
+    this.showTab(shown, to);
   }
 
   async openAside(path: string): Promise<void> {
@@ -516,12 +541,12 @@ export class EditorArea {
     for (const d of [...this.docs.values()].filter((d) => this.isDirty(d))) await this.save(d);
   }
 
-  async requestClose(tab = this.current.active, group = this.current): Promise<void> {
+  async requestClose(tab = this.current.active, group = this.current, discard = false): Promise<void> {
     if (!tab) return;
     const { doc } = tab;
     // Encore visible de l'autre côté : rien n'est perdu.
     const last = !!doc && this.groups.flatMap((g) => g.tabs).filter((t) => t.doc === doc).length === 1;
-    if (last && this.isDirty(doc)) {
+    if (last && !discard && this.isDirty(doc)) {
       const choice = await api.confirm(`Enregistrer « ${basename(tab.path)} » ?`, 'Ses modifications seront perdues sinon.', ['Enregistrer', 'Ne pas enregistrer', 'Annuler']);
       if (choice === 2) return;
       if (choice === 0) {

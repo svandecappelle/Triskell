@@ -111,6 +111,7 @@ function menu(window: BrowserWindow, recents?: Recents): Menu {
         sep,
         item('Choisir un thème…', 'theme.pick'),
         item('Personnaliser le thème…', 'theme.create'),
+        item('Raccourcis clavier : par défaut, Neovim, Emacs…', 'keymap.pick'),
         sep,
         item('Agrandir le texte (zone active)', 'zoom.in', 'Ctrl+='),
         item('Réduire le texte (zone active)', 'zoom.out', 'Ctrl+-'),

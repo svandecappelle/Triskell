@@ -1,3 +1,4 @@
+import type { Keymap } from './keymap';
 import type { CustomTheme } from './themes';
 
 export type Language = 'go' | 'python' | 'perl';
@@ -49,6 +50,8 @@ export interface Settings {
   theme: string;
   themes: Record<string, CustomTheme>;
   formatOnSave: boolean;
+  /** Raccourcis de l'éditeur ; choix personnel, qu'un projet ne peut pas imposer. */
+  keymap: Keymap;
   /** Chemins explicites vers les outils : { gopls: "/opt/gopls", python: "…" } */
   tools: Record<string, string>;
   /** Réglages transmis aux serveurs de langage, par section. */

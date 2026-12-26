@@ -10,6 +10,7 @@ import { Annotations } from './annotations';
 import { CoverageMarks } from './coverage';
 import { GitView } from './git';
 import { GoGenerator } from './go-generate';
+import { Keymaps } from './keymap';
 import { LanguageClients } from './lsp';
 import { Panel } from './panel';
 import { Ports } from './ports';
@@ -18,6 +19,7 @@ import { SearchView } from './search';
 import { SessionKeeper } from './session';
 import { TestLenses } from './test-lens';
 import { TestsView } from './tests';
+import { type Keymap, keymapOf, KEYMAPS } from '../shared/keymap';
 import { BUILTIN } from '../shared/themes';
 import { remoteUri } from '../shared/remote';
 import type { RecentTarget, Task } from '../shared/types';
@@ -41,6 +43,7 @@ const tools = new ToolsView();
 const panel = new Panel();
 const session = new SessionKeeper(editors);
 const remote = new RemoteAccess();
+const keymaps = new Keymaps(editors, (id) => runCommand(id));
 
 // ---- disposition ----
 const views = {
@@ -65,6 +68,7 @@ const status = {
   debug: h('span', {}),
   spacer: h('span', { class: 'spacer' }),
   zoom: h('span', { class: 'zooms' }),
+  keymap: h('button', { title: 'Raccourcis de l’éditeur', onclick: () => runCommand('keymap.pick') }),
   cursor: h('span', {}),
   language: h('span', {}),
   servers: h('button', { title: 'Journal des serveurs de langage', onclick: () => (panel.setOutput(lsp.log || 'Journal vide.'), panel.show('output')) }),
@@ -116,6 +120,9 @@ async function loadSettings(): Promise<void> {
   workspace.settings = settings;
   applyTheme();
   editors.applySettings();
+  const keymap = keymapOf(settings.keymap);
+  keymaps.set(keymap);
+  status.keymap.textContent = keymap === 'default' ? '' : KEYMAPS[keymap].label;
   zoom.refresh();
   debug.applySettings();
   tests.refresh();
@@ -320,6 +327,9 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'editor.left': { label: 'Aller à l’éditeur de gauche', keys: 'ctrl+1', run: () => editors.focusSide(0) },
   'editor.right': { label: 'Aller à l’éditeur de droite', keys: 'ctrl+2', run: () => editors.focusSide(1) },
   'editor.moveAside': { label: 'Déplacer l’onglet de l’autre côté', run: () => editors.focused.active && editors.moveAside(editors.focused.active, editors.focused) },
+  'editor.single': { label: 'Refermer l’autre côté de l’éditeur', run: () => editors.closeSide(editors.groups.find((g) => g !== editors.focused)) },
+  'editor.nextTab': { label: 'Onglet suivant', run: () => editors.stepTab(1) },
+  'editor.previousTab': { label: 'Onglet précédent', run: () => editors.stepTab(-1) },
   'view.panel': { label: 'Panneau inférieur', keys: 'ctrl+j', run: () => panel.toggle() },
   'zoom.in': { label: 'Agrandir le texte de la zone active', keys: 'ctrl+=', run: () => zoom.change(1) },
   'zoom.out': { label: 'Réduire le texte de la zone active', keys: 'ctrl+-', run: () => zoom.change(-1) },
@@ -352,12 +362,13 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'settings.user': { label: 'Réglages utilisateur', keys: 'ctrl+,', run: async () => editors.open(await api.settingsFile('user')) },
   'settings.workspace': { label: 'Réglages du projet', run: async () => editors.open(await api.settingsFile('workspace')) },
   'theme.pick': { label: 'Choisir un thème de couleurs…', run: pickTheme },
+  'keymap.pick': { label: 'Raccourcis clavier : par défaut, Neovim ou Emacs…', run: pickKeymap },
   'theme.create': { label: 'Personnaliser le thème de couleurs…', run: createTheme },
   'tools.show': { label: 'Outils de langage', run: () => showView('tools') },
 };
 // « + » demande Maj sur la rangée du haut, pas sur le pavé numérique ; en AZERTY, les chiffres se tapent avec Maj et « \ » avec AltGr.
 const ALIASES = { 'ctrl++': 'zoom.in', 'ctrl+shift++': 'zoom.in', 'ctrl+à': 'zoom.reset', 'ctrl+shift+0': 'zoom.reset', 'ctrl+*': 'editor.split', 'ctrl+&': 'editor.left', 'ctrl+é': 'editor.right' };
-const NEEDS_NO_FOLDER = new Set(['folder.open', 'folder.openRemote', 'view.panel', 'theme.pick']);
+const NEEDS_NO_FOLDER = new Set(['folder.open', 'folder.openRemote', 'view.panel', 'theme.pick', 'keymap.pick']);
 
 function runCommand(id: string): void {
   if (!workspace.root && !NEEDS_NO_FOLDER.has(id)) return;
@@ -381,6 +392,14 @@ async function pickTheme(): Promise<void> {
   if (id) await attempt(() => api.chooseTheme(id));
   await loadSettings();
   if (id && workspace.settings.theme !== id) toast('Les réglages de ce projet imposent un autre thème.');
+}
+
+async function pickKeymap(): Promise<void> {
+  const id = await pick('Raccourcis de l’éditeur', Object.entries(KEYMAPS).map(([value, k]) => ({ value, ...k })), { selected: keymapOf(workspace.settings.keymap) });
+  if (!id) return;
+  await api.chooseKeymap(id as Keymap);
+  await loadSettings();
+  if (editors.path) editors.editor.focus();
 }
 
 /** Copie toutes les couleurs du thème affiché dans les réglages, prêtes à être modifiées. */
@@ -461,6 +480,7 @@ async function runFile(): Promise<void> {
 
 const shortcuts = new Map([...Object.entries(commands).filter(([, c]) => c.keys).map(([id, c]) => [c.keys!, id] as const), ...Object.entries(ALIASES)]);
 addEventListener('keydown', (e) => {
+  if (keymaps.takes(e)) return;
   const key = `${e.ctrlKey ? 'ctrl+' : ''}${e.shiftKey ? 'shift+' : ''}${e.altKey ? 'alt+' : ''}${e.key.toLowerCase()}`;
   const id = shortcuts.get(key);
   if (!id || document.querySelector('.overlay')) return;

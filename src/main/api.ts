@@ -6,6 +6,7 @@ import { basename, join } from 'node:path';
 import * as pty from 'node-pty';
 import { parseRemote, remoteUri, sshTarget } from '../shared/remote';
 import type { FileData, Forward, MainEvents, ServerPort, Session, Settings, Task } from '../shared/types';
+import type { Keymap } from '../shared/keymap';
 import type { CustomTheme } from '../shared/themes';
 import * as files from './files';
 import { addFile, addFolder, recentFolders, recentItems, type RecentState } from './recent';
@@ -229,6 +230,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
       return remote.call('settings');
     },
     chooseTheme: (id: string) => saveUserSetting('theme', id),
+    chooseKeymap: (id: Keymap) => saveUserSetting('keymap', id),
     /** Ajoute un thème aux réglages utilisateur et le choisit. */
     createTheme(id: string, theme: CustomTheme): void {
       const own = loadSettings(null, false).themes;

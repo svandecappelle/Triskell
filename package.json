@@ -28,6 +28,7 @@
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "monaco-editor": "^0.58.0",
+    "monaco-vim": "^0.4.4",
     "playwright-core": "^1.66.1",
     "seti-ui": "^1.11.0",
     "typescript": "^7.1.2",
