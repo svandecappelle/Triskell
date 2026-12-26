@@ -126,7 +126,7 @@ export class LanguageClients {
     this.crashes.clear();
     this.missing = {};
     this.onMarkers();
-    for (const m of monaco.editor.getModels()) for (const id of ['gopls', 'triskell-go', 'basedpyright', 'ruff', 'perlnavigator']) monaco.editor.setModelMarkers(m, id, []);
+    for (const m of monaco.editor.getModels()) for (const id of ['gopls', 'triskell-go', 'golangci-lint', 'basedpyright', 'ruff', 'perlnavigator']) monaco.editor.setModelMarkers(m, id, []);
     this.publishState();
     if (!workspace.trusted) return;
     const epoch = this.epoch;
@@ -149,7 +149,7 @@ export class LanguageClients {
     return this.clients.filter((c) => !c.stopped).flatMap((c) => [...c.diagnostics].flatMap(([uri, list]) => {
       if (!list.length) return [];
       const resource = monaco.Uri.parse(uri);
-      return monaco.editor.getModel(resource) ? [] : list.map((d) => ({ ...marker(c, d), resource }));
+      return monaco.editor.getModel(resource) ? [] : this.distinct(c, uri).map((d) => ({ ...marker(c, d), resource }));
     }));
   }
 
@@ -219,8 +219,10 @@ export class LanguageClients {
       const uri = monaco.Uri.parse(p.uri);
       client.diagnostics.set(uri.toString(), p.diagnostics);
       const model = monaco.editor.getModel(uri);
-      if (model) this.setMarkers(client, model);
-      else this.onMarkers();
+      if (!model) return this.onMarkers();
+      this.setMarkers(client, model);
+      const linter = this.clients.find((c) => c.server.id === LINTER && c !== client && !c.stopped);
+      if (linter && client.server.language === 'go') this.setMarkers(linter, model);
     });
     rpc.on('workspace/configuration', (p: lsp.ConfigurationParams) =>
       p.items.map(({ section }) => (section ? (server.settings[section] ?? section.split('.').reduce<any>((v, k) => v?.[k], server.settings) ?? null) : server.settings)));
@@ -233,8 +235,16 @@ export class LanguageClients {
     rpc.on('window/logMessage', (p: lsp.LogMessageParams) => (this.log = `${this.log}[${server.id}] ${p.message}\n`.slice(-100_000)));
   }
 
+  /** gopls et golangci-lint partagent des analyses (vet, staticcheck) : la même remarque n'est montrée qu'une fois. */
+  private distinct(client: Client, uri: string): lsp.Diagnostic[] {
+    const list = client.diagnostics.get(uri) ?? [];
+    if (client.server.id !== LINTER) return list;
+    const others = this.clients.filter((c) => c !== client && !c.stopped).flatMap((c) => c.diagnostics.get(uri) ?? []);
+    return list.filter((d) => !others.some((o) => o.range.start.line === d.range.start.line && text(d).endsWith(text(o))));
+  }
+
   private setMarkers(client: Client, model: monaco.editor.ITextModel): void {
-    const list = client.diagnostics.get(uriOf(model)) ?? [];
+    const list = this.distinct(client, uriOf(model));
     monaco.editor.setModelMarkers(model, client.server.id, list.map((d) => marker(client, d)));
     this.onMarkers();
   }
@@ -296,7 +306,7 @@ export class LanguageClients {
   }
 
   filesChanged(paths: string[]): void {
-    const changes = paths.filter((p) => /\.(go|mod|sum|work|pyi?|toml|p[lm]|t)$/.test(p)).map((p) => ({ uri: monaco.Uri.file(p).toString(), type: 2 }));
+    const changes = paths.filter((p) => /\.(go|mod|sum|work|pyi?|toml|p[lm]|t)$|\/\.golangci\.\w+$/.test(p)).map((p) => ({ uri: monaco.Uri.file(p).toString(), type: 2 }));
     if (changes.length) for (const c of this.clients) if (c.ready) c.rpc.notify('workspace/didChangeWatchedFiles', { changes });
   }
 
@@ -499,12 +509,15 @@ export class LanguageClients {
 }
 
 export type Problem = monaco.editor.IMarkerData & { resource: monaco.Uri };
+/** Complète le serveur Go. */
+const LINTER = 'golangci-lint';
+const text = (d: lsp.Diagnostic): string => (typeof d.message === 'string' ? d.message : (d.message as lsp.MarkupContent).value);
 const marker = (client: Client, d: lsp.Diagnostic): monaco.editor.IMarkerData => ({
   startLineNumber: d.range.start.line + 1,
   startColumn: d.range.start.character + 1,
   endLineNumber: d.range.end.line + 1,
   endColumn: d.range.end.character + 1,
-  message: typeof d.message === 'string' ? d.message : (d.message as lsp.MarkupContent).value,
+  message: text(d),
   severity: SEVERITIES[d.severity ?? 1],
   source: d.source ?? client.server.id,
   code: d.code === undefined ? undefined : String(d.code),

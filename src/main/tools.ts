@@ -42,6 +42,7 @@ const TOOLS: Record<string, Tool> = {
   go: { label: 'Go', language: 'go', purpose: 'Compilation, exécution et tests' },
   gopls: { label: 'gopls', language: 'go', purpose: 'Complétion, navigation et vérification', install: goInstall('golang.org/x/tools/gopls@latest') },
   dlv: { label: 'Delve', language: 'go', purpose: 'Débogage', install: goInstall('github.com/go-delve/delve/cmd/dlv@latest') },
+  'golangci-lint': { label: 'golangci-lint', language: 'go', purpose: 'Remarques dans Problèmes, avec la configuration du projet', install: goInstall('github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest') },
   python: { label: 'Python', language: 'python', purpose: 'Interpréteur du projet' },
   ruff: { label: 'ruff', language: 'python', purpose: 'Style et formatage', install: pipInstall('ruff') },
   debugpy: { label: 'debugpy', language: 'python', purpose: 'Débogage', install: pipInstall('debugpy') },

@@ -24,6 +24,7 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 | Renommage | intégré, vérifié avant d'être appliqué, ou gopls* | basedpyright (intégré) | intégré, vérifié avant d'être appliqué |
 | Aide sur les paramètres | intégrée, ou gopls* | basedpyright (intégré) | PerlNavigator (intégré) |
 | Imports ajoutés et triés | intégré, ou gopls* | basedpyright (intégré), ruff* | |
+| Remarques de style et erreurs probables | golangci-lint* | ruff* | perlcritic (paquet système) |
 | Mise en forme | `gofmt`, ou gopls* | ruff* | perltidy (paquet système) |
 | Débogage | Delve* | debugpy* | intégré, au-dessus de `perl -d` |
 | Tests | `go test` | pytest (dans le projet) | `prove` |
@@ -84,6 +85,15 @@ Python et Perl ne sont vérifiés que dans les fichiers ouverts. Pour tout le pr
 Triskell ne télécharge aucune dépendance Go de lui-même. S'il en manque, il propose de les télécharger ; la commande est aussi dans la palette, « Go : télécharger les dépendances ». Elle lance `go mod download` dans un terminal, avec votre `GOPROXY` : un proxy d'entreprise peut demander le VPN.
 
 Si `go` est introuvable, Triskell l'indique ; donnez son chemin avec `"tools": { "go": "/chemin/vers/go" }`.
+
+### golangci-lint
+
+S'il est installé (version 2.1 au moins), ses remarques s'ajoutent à **Problèmes**, avec la configuration du projet (`.golangci.yml`). Il vérifie tous les modules à l'ouverture, puis après chaque enregistrement, avec une priorité basse. Par SSH, c'est celui du serveur qui travaille.
+
+- **Ctrl+.** sur une remarque propose la correction du linter quand il en a une. Rien n'est modifié sans vous, même avec `fix: true` dans la configuration.
+- Tant que le projet ne compile pas, golangci-lint ne dit rien d'autre : les remarques précédentes restent affichées.
+- « golangci-lint : trop ancien pour votre version de Go » : il doit être compilé avec un Go au moins aussi récent que celui du projet. Mettez-le à jour, ou installez-le depuis la vue **Outils de langage**.
+- Autres options : `"lsp": { "golangci-lint": { "args": ["--config=test_scripts/golangci.yml"] } }`. Pour l'arrêter : `"lsp": { "golangci-lint": false }`.
 
 ## Base de données des tests
 
@@ -264,6 +274,7 @@ npm run dist      # .deb et AppImage dans release/
 - `src/renderer` : interface ; `lsp.ts` relie les serveurs à Monaco
 - `src/shared` : protocoles LSP et DAP
 - `src/go-lsp` et `resources/go` : analyse Go sans gopls
+- `src/go-lint` : golangci-lint dans « Problèmes »
 - `src/perl-lsp` : références et renommage Perl
 - `src/perl-dap` : débogueur Perl
 

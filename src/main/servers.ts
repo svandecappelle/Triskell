@@ -37,6 +37,10 @@ export function serverSpecs(root: string, settings: Settings): { server: LspServ
   } else if (go) {
     out.push({ server: { id: 'triskell-go', language: 'go', settings: {} }, spec: { ...nodeProcess(join(__dirname, 'go-lsp.js'), [go, join(resourcesDir(), 'go')]), cwd: root } });
   }
+  const linter = go && settings.lsp['golangci-lint'] !== false && resolveTool('golangci-lint', settings, root);
+  if (linter) {
+    out.push({ server: { id: 'golangci-lint', language: 'go', settings: { 'golangci-lint': settings.lsp['golangci-lint'] ?? {} } }, spec: { ...nodeProcess(join(__dirname, 'go-lint.js'), [linter, dirname(go)]), cwd: root } });
+  }
   out.push({
     server: {
       id: 'basedpyright',

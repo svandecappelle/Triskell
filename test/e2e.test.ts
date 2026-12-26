@@ -14,10 +14,10 @@ import { DEBUG_PYTHON, FILES, has, PYTEST_PATH, project, sh, tempDir, until } fr
 const repo = join(__dirname, '..');
 const packaged = process.env.TRISKELL_BINARY;
 
-async function launch(ctx: TestContext, root: string, options: { trusted?: boolean; theme?: string; home?: string; folder?: boolean; env?: Record<string, string>; wait?: boolean } = {}) {
+async function launch(ctx: TestContext, root: string, options: { trusted?: boolean; theme?: string; home?: string; folder?: boolean; env?: Record<string, string>; wait?: boolean; lint?: boolean } = {}) {
   const home = options.home ?? tempDir('triskell-home-');
   mkdirSync(join(home, 'config', 'triskell'), { recursive: true });
-  writeFileSync(join(home, 'config', 'triskell', 'settings.json'), JSON.stringify({ theme: options.theme ?? 'dark', tools: { python: DEBUG_PYTHON } }));
+  writeFileSync(join(home, 'config', 'triskell', 'settings.json'), JSON.stringify({ theme: options.theme ?? 'dark', tools: { python: DEBUG_PYTHON }, ...(options.lint ? {} : { lsp: { 'golangci-lint': false } }) }));
   if (!options.home) writeFileSync(join(home, 'state.json'), JSON.stringify({ trusted: options.trusted === false ? [] : [root], recent: [] }));
   const app: ElectronApplication = await _electron.launch({
     executablePath: packaged ?? join(repo, 'node_modules', 'electron', 'dist', 'electron'),
@@ -411,7 +411,10 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.waitForSelector('.tab.active:has-text("settings.json")');
     expect(saved()).toMatchObject({ theme: 'mon-equipe', themes: { 'mon-equipe': { label: 'Mon équipe', colors: { bg: '#ffffff' } } } });
     // Le schéma des réglages donne une pastille de couleur, et signale une clé erronée.
-    await page.evaluate(() => (window as any).__triskell.editors.editor.revealLine(8));
+    await page.evaluate(() => {
+      const e = (window as any).__triskell.editors.editor;
+      e.revealLineInCenter(e.getValue().split('\n').findIndex((l: string) => l.includes('"bg"')) + 1);
+    });
     await page.waitForSelector('.colorpicker-color-decoration');
     await shot('theme-personnalise');
     await page.evaluate(() => {
@@ -1410,6 +1413,61 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
     await runner.click();
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
+    expect(errors).toEqual([]);
+  });
+
+  test('golangci-lint dans Problèmes : projet entier, correction, enregistrement, outil trop ancien', async (ctx) => {
+    const root = project();
+    const bin = tempDir('triskell-lint-');
+    // Une remarque par « recieve » trouvé, comme misspell.
+    writeFileSync(join(bin, 'golangci-lint'), `#!${process.execPath}
+const { readFileSync, readdirSync, existsSync } = require('node:fs');
+const Issues = [];
+if (existsSync('${bin}/ancien')) Issues.push({ FromLinter: 'typecheck', Text: 'export data version 5 is greater than maximum supported version 4', Pos: { Filename: 'main.go', Line: 1, Column: 0 } });
+else for (const f of readdirSync('.').filter((f) => f.endsWith('.go'))) readFileSync(f, 'utf8').split('\\n').reduce((offset, l, i) => {
+  const at = l.indexOf('recieve');
+  if (at >= 0) Issues.push({ FromLinter: 'misspell', Text: 'recieve is a misspelling', Pos: { Filename: process.cwd() + '/' + f, Line: i + 1, Column: at + 1 }, SuggestedFixes: [{ Message: '', TextEdits: [{ Pos: offset + at, End: offset + at + 7, NewText: 'cmVjZWl2ZQ==' }] }] });
+  if (l.includes('pasLa')) Issues.push({ FromLinter: 'govet', Text: 'types: undefined: pasLa', Pos: { Filename: process.cwd() + '/' + f, Line: i + 1, Column: 1 } });
+  return offset + l.length + 1;
+}, 0);
+console.log(JSON.stringify({ Issues }));
+`, { mode: 0o755 });
+    writeFileSync(join(root, 'main.go'), `// recieve\n${FILES['main.go']}`);
+    writeFileSync(join(root, 'autre.go'), 'package main\n\n// recieve\n');
+    const { page, errors, shot } = await launch(ctx, root, { lint: true, env: { PATH: `${bin}:${process.env.PATH}`, TRISKELL_TOOLS: tempDir('triskell-outils-') } });
+    await ready(page, 'golangci-lint');
+    await page.click('.status button[title="Problèmes"]');
+    // Fichiers fermés compris.
+    const rows = page.locator('.row', { hasText: 'golangci-lint misspell' });
+    await until(async () => (await rows.count()) === 2, 'deux remarques');
+    await openFile(page, 'main.go');
+    await until(async () => (await markers(page, 'main.go')).length === 1, 'remarque dans l’éditeur');
+    await cursor(page, 1, 5);
+    await page.keyboard.press('Control+.');
+    await page.locator('.action-widget').locator('text=Corriger (misspell)').waitFor();
+    await shot('golangci-lint');
+    await page.keyboard.press('Enter');
+    await until(async () => (await value(page)).startsWith('// receive\n'), 'correction appliquée');
+    await page.keyboard.press('Control+s');
+    await until(async () => (await rows.count()) === 1, 'remarque effacée');
+
+    // Déjà signalé par le serveur Go : montré une seule fois, fichier fermé ou ouvert.
+    writeFileSync(join(root, 'double.go'), 'package main\n\nvar x = pasLa // recieve\n');
+    const same = page.locator('.row', { hasText: 'undefined: pasLa' });
+    await until(async () => (await rows.count()) === 2 && (await same.count()) === 1, 'une seule remarque');
+    await openFile(page, 'double.go');
+    await until(async () => (await markers(page, 'double.go')).length === 2, 'marques du fichier ouvert');
+    expect(await same.count()).toBe(1);
+    rmSync(join(root, 'double.go'));
+    await until(async () => (await rows.count()) === 1, 'fichier supprimé');
+    await openFile(page, 'main.go');
+
+    // Un outil trop ancien le dit, et garde les remarques précédentes.
+    writeFileSync(join(bin, 'ancien'), '');
+    await page.keyboard.type('// x\n');
+    await page.keyboard.press('Control+s');
+    await page.locator('.toast', { hasText: 'golangci-lint : trop ancien pour votre version de Go' }).waitFor();
+    expect(await rows.count()).toBe(1);
     expect(errors).toEqual([]);
   });
 

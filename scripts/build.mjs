@@ -24,6 +24,7 @@ await Promise.all([
   build({ ...node, entryPoints: ['src/perl-dap/main.ts'], outfile: 'dist/perl-dap.js', loader: { '.pl': 'text' } }),
   build({ ...node, entryPoints: ['src/perl-lsp/main.ts'], outfile: 'dist/perl-lsp.js' }),
   build({ ...node, entryPoints: ['src/go-lsp/main.ts'], outfile: 'dist/go-lsp.js' }),
+  build({ ...node, entryPoints: ['src/go-lint/main.ts'], outfile: 'dist/go-lint.js' }),
   build({ ...node, entryPoints: ['src/agent/main.ts'], outfile: 'dist/agent.js' }),
   build({ ...node, entryPoints: ['src/agent/askpass.ts'], outfile: 'dist/askpass.js' }),
   build({ ...web, entryPoints: { app: 'src/renderer/app.ts' }, format: 'esm', outdir: 'dist/renderer', plugins: [seti] }),

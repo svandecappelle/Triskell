@@ -37,7 +37,7 @@ export function toDiagnostic(e: GoError, text: string): Diagnostic {
   return { range: { start: { line, character: start }, end: { line, character: start + word } }, message: e.message, severity: 1, source: 'go' };
 }
 
-const inModule = (dir: string): boolean => existsSync(join(dir, 'go.mod')) || (dirname(dir) !== dir && inModule(dirname(dir)));
+export const inModule = (dir: string): boolean => existsSync(join(dir, 'go.mod')) || (dirname(dir) !== dir && inModule(dirname(dir)));
 
 /** Objets JSON mis bout à bout par `go list -json`. */
 export function parseStream(text: string): any[] {

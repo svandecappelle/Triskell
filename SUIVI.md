@@ -21,7 +21,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 
 - [x] **5. Perl** : trouver les références et renommer (PerlNavigator ne le propose pas).
 - [x] **6. Go sans gopls** : aide sur les paramètres pendant la frappe, ajout automatique des imports.
-- [ ] **19. golangci-lint dans « Problèmes »**, avec la configuration du projet.
+- [x] **19. golangci-lint dans « Problèmes »**, avec la configuration du projet.
 - [ ] **20. Générer du Go** : squelette de test d'une fonction, méthodes manquantes d'une interface.
 - [ ] **21. Extraire une fonction ou une variable** à partir d'une sélection. *Délicat sans gopls.*
 

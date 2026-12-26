@@ -29,7 +29,7 @@ export async function remoteBundle() {
   // Archive reproductible : le même contenu garde la même empreinte, et n'est pas renvoyé.
   const tar = execFileSync('tar', [
     '-c', '--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '--exclude=*.map', '--exclude=__pycache__',
-    'dist/agent.js', 'dist/go-lsp.js', 'dist/perl-lsp.js', 'dist/perl-dap.js', 'dist/resources',
+    'dist/agent.js', 'dist/go-lsp.js', 'dist/go-lint.js', 'dist/perl-lsp.js', 'dist/perl-dap.js', 'dist/resources',
     // PerlNavigator utilise ce protocole sans le déclarer.
     ...packages('basedpyright', 'perlnavigator-server', 'vscode-languageserver-protocol'),
   ], { maxBuffer: 1 << 30 });
