@@ -21,3 +21,22 @@ export function fuzzyScore(query: string, text: string): number {
   }
   return score;
 }
+
+/** Seuls les retours à la ligne changent : relire le JSON arrondirait les grands nombres. */
+export function pretty(json: string): string {
+  try {
+    JSON.parse(json);
+  } catch {
+    return json;
+  }
+  let depth = 0;
+  const line = () => `\n${'  '.repeat(depth)}`;
+  return json.replace(/"(?:[^"\\]|\\.)*"|[[{]\s*[\]}]|[[\]{},:]|\s+|[^\s"[\]{},:]+/g, (token) => {
+    if (/^\s+$/.test(token)) return '';
+    if (/^[[{]\s*[\]}]$/.test(token)) return token[0] + token.at(-1);
+    if (token === '{' || token === '[') return (depth++, token + line());
+    if (token === '}' || token === ']') return (depth--, line() + token);
+    if (token === ',') return token + line();
+    return token === ':' ? ': ' : token;
+  });
+}

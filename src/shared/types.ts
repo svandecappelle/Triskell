@@ -193,6 +193,30 @@ export interface Session {
   breakpoints: { path: string; line: number; condition?: string }[];
 }
 /** Lien du menu Fichier : un dossier, ou un fichier de ce dossier. */
+/** Conteneur PostgreSQL ; `own` : celui des tests du dossier ouvert. */
+export interface DbServer {
+  name: string;
+  own: boolean;
+}
+export interface DbTable {
+  schema: string;
+  name: string;
+  view: boolean;
+  /** Au plus 10 001 ; inconnu pour une vue ou si une table est verrouillée. */
+  rows: number | null;
+}
+export interface DbOverview {
+  databases: string[];
+  db: string;
+  tables: DbTable[];
+  /** Transactions qui ont écrit sans avoir encore validé. */
+  pending: number;
+}
+export interface DbResult {
+  columns: string[];
+  rows: (string | null)[][];
+  more: boolean;
+}
 /** Port du serveur joignable sur le poste ; `target` : « port » ou « machine:port » vu du serveur. */
 export interface Forward {
   target: string;

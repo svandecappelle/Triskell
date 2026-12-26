@@ -237,6 +237,7 @@ async function openFolder(path?: string | null): Promise<void> {
     session.pause();
     editors.closeAll();
     panel.closeTerminals();
+    panel.database.reset();
     lastTask = '';
     tests.reset();
     git.reset();
@@ -331,6 +332,7 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'debug.next': { label: 'Pas à pas principal', keys: 'f10', run: () => debug.step('next') },
   'debug.stepIn': { label: 'Entrer dans la fonction', keys: 'f11', run: () => debug.step('stepIn') },
   'debug.stepOut': { label: 'Sortir de la fonction', keys: 'shift+f11', run: () => debug.step('stepOut') },
+  'view.database': { label: 'Base de données (SQL)', run: () => panel.show('database') },
   'view.journal': { label: 'Journal des erreurs', run: () => panel.show('journal') },
   'test.all': { label: 'Lancer tous les tests', run: () => (showView('tests'), tests.runAll()) },
   'test.failed': { label: 'Relancer les tests en échec', keys: 'ctrl+shift+f10', run: () => (showView('tests'), tests.runFailed()) },

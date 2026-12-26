@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { GitStash, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem, TestPurpose } from '../shared/types';
+import { dbOverview, dbQuery, dbRows, dbServers, dbShell } from './database';
 import { debugPlan, type DebugRequest, expand, goAttach, perlIncludes, preflight } from './debug';
 import * as files from './files';
 import * as git from './git';
@@ -159,6 +160,13 @@ export function createWorkspace(host: WorkspaceHost) {
     testStop: () => runner?.stop(),
     testTask: (items: TestItem[], all: boolean, purpose?: TestPurpose) => testTask(trustedRoot(), settings(), items, all, !!host.runDir, purpose),
     testCoverage: (profiles: string[], items: TestItem[], all: boolean) => commandCoverage(trustedRoot(), profiles, items, all),
+
+    // ---- bases de données ----
+    dbServers: () => dbServers(trustedRoot()),
+    dbOverview: (server: string, db?: string) => (trustedRoot(), dbOverview(server, db)),
+    dbRows: (server: string, db: string, table: { schema: string; name: string }, offset: number, sort?: { column: string; desc: boolean }) => (trustedRoot(), dbRows(server, db, table, offset, sort)),
+    dbQuery: (server: string, db: string, sql: string) => (trustedRoot(), dbQuery(server, db, sql)),
+    dbShell: (server: string, db: string) => dbShell(trustedRoot(), server, db),
 
     // ---- git ----
     gitStatus: () => git.status(trustedRoot()),

@@ -1,5 +1,5 @@
 /** Parcours dans l'application réelle, sans affichage. Captures dans $TRISKELL_SHOTS ; $TRISKELL_BINARY teste un paquet construit. */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createServer, get as httpGet } from 'node:http';
 import { homedir } from 'node:os';
@@ -1354,6 +1354,89 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
     await page.click('.activity [title="Tests"]');
     await page.waitForSelector('.coverage .row:has-text("main.go")', { timeout: 20_000 });
     await page.waitForSelector('.term .xterm-rows:has-text("-coverprofile")', { state: 'attached' });
+    expect(errors).toEqual([]);
+  });
+
+  test('vue SQL : conteneur du projet, tables suivies en direct, requêtes', async (ctx) => {
+    const root = project();
+    const bin = tempDir('triskell-docker-');
+    const state = join(bin, 'etat.json');
+    const own = `postgres_${root.split('/').pop()}`;
+    const calls = join(bin, 'appels');
+    const write = (value: object) => {
+      writeFileSync(`${state}.neuf`, JSON.stringify(value));
+      renameSync(`${state}.neuf`, state);
+    };
+    // Faux docker : répond selon le SQL reçu et le fichier d'état.
+    writeFileSync(join(bin, 'docker.cjs'), `
+const args = process.argv.slice(2), sql = args.at(-1);
+const s = JSON.parse(require('fs').readFileSync(${JSON.stringify(state)}, 'utf8'));
+require('fs').appendFileSync(${JSON.stringify(calls)}, 'x');
+const csv = (rows) => console.log(rows.map((r) => r.map((v) => v === null ? '\\x01' : '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\\n'));
+if (args[0] === 'ps') console.log(s.servers.map((n) => n + '\\tiaas/postgres-18:master').join('\\n'));
+else if (args[1] === '-it') { console.log('PSQL ' + args.at(-1)); setTimeout(() => {}, 60000); }
+else if (sql.includes('pg_database')) csv([['datname'], ...(s.early ? [] : [['cart']]), ['postgres']]);
+else if (sql.includes('pg_class')) csv([['a','b','c','d','e'], ...s.tables.map(([n, c]) => ['public', n, 'r', c, s.pending || 0])]);
+else if (s.error) { console.error('ERROR:  ' + s.error); process.exit(1); }
+else if (sql.includes('"items"')) csv([['id', 'data'], ...s.items.slice(Number(/offset (\\d+)/.exec(sql)[1])).slice(0, 201)]);
+else csv([['requete'], [sql]]);
+`);
+    writeFileSync(join(bin, 'docker'), `#!/bin/sh\nexec '${process.execPath}' '${bin}/docker.cjs' "$@"\n`, { mode: 0o755 });
+    write({ servers: ['postgres_voisin'], tables: [] });
+    const { page, errors, shot } = await launch(ctx, root, { env: { PATH: `${bin}:${process.env.PATH}` } });
+    const note = page.locator('.db-note');
+    const cells = async () => (await page.locator('.db-grid tbody tr').allInnerTexts()).map((r) => r.replace(/\s+/g, ' '));
+    // Fermée, la vue ne lance rien.
+    await page.waitForTimeout(2500);
+    expect(existsSync(calls)).toBe(false);
+    await page.click('.panel-tabs [role=tab]:has-text("SQL")');
+    // La base d'un autre projet n'est pas ouverte d'office.
+    await page.waitForSelector('.db-note:has-text("Choisissez un conteneur")');
+    expect(await page.locator('.db-tables .row').count()).toBe(0);
+
+    // Les tests créent leur conteneur : il est choisi, sans clic.
+    const items = [[1, '{"n":12345678901234567890}'], [2, null]];
+    // Leur base n'est créée qu'ensuite : la vue ne reste pas sur celle de service.
+    write({ servers: ['postgres_voisin', own], tables: [], early: true });
+    await page.waitForSelector('.db-note:has-text("Aucune table dans « postgres »")');
+    write({ servers: ['postgres_voisin', own], tables: [['items', 2], ['vide', 0]], items });
+    await page.waitForSelector('.db-tables .row:has-text("items")');
+    expect(await page.locator('.db-tools select').first().inputValue()).toBe(own);
+    expect(await page.locator('.db-tools select').last().inputValue()).toBe('cart');
+    expect(await note.isHidden()).toBe(true);
+    await page.click('.db-tables .row:has-text("items")');
+    await until(async () => (await cells()).length === 2, 'lignes');
+    expect(await cells()).toEqual(['1 {"n":12345678901234567890}', '2 NULL']);
+    await page.click('.db-grid td:has-text("1234567890")');
+    expect(await page.innerText('.db-detail pre')).toBe('{\n  "n": 12345678901234567890\n}');
+    await shot('sql');
+
+    // Le test écrit : la vue suit, puis signale une transaction et une table verrouillée.
+    write({ servers: [own], tables: [['items', 3]], items: [...items, [3, 'neuf']], pending: 1 });
+    await until(async () => (await cells()).includes('3 neuf'), 'nouvelle ligne');
+    await until(async () => (await note.innerText()).includes('après son COMMIT'), 'transaction en cours');
+    write({ servers: [own], tables: [['items', 3]], items, error: 'canceling statement due to lock timeout' });
+    await until(async () => (await note.innerText()).includes('Table verrouillée'), 'verrou');
+    expect(await page.locator('.toast').count()).toBe(0);
+
+    // Beaucoup de lignes : par pages. Tri par l'en-tête.
+    write({ servers: [own], tables: [['items', 10001]], items: Array.from({ length: 250 }, (_, i) => [i, 'l']) });
+    await until(async () => (await cells()).length === 200, 'première page');
+    expect(await page.innerText('.db-tables .row')).toContain('10 000+');
+    await page.click('[title="Lignes suivantes"]');
+    await until(async () => (await cells())[0] === '200 l', 'seconde page');
+    await page.click('.db-grid th:has-text("id")');
+    await page.waitForSelector('.db-grid th .codicon-arrow-up');
+    await until(async () => (await cells())[0] === '0 l', 'retour au début');
+
+    // Requête libre : elle n'est pas remplacée par l'actualisation.
+    await page.fill('.db-tools textarea', 'show tout');
+    await page.press('.db-tools textarea', 'Control+Enter');
+    await page.waitForSelector('.db-grid td:has-text("show tout")');
+    await page.waitForTimeout(2500);
+    expect(await cells()).toEqual(['show tout']);
+    await page.click('[title^="Ouvrir psql"]');
+    await until(async () => (await page.locator('.term:not([hidden]) .xterm-rows').innerText()).includes("PSQL dbname='cart'"), 'psql');
     expect(errors).toEqual([]);
   });
 

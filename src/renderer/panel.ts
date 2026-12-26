@@ -5,12 +5,13 @@ import * as monaco from 'monaco-editor';
 import { api, on, relative, workspace } from './context';
 import type { FileLink } from '../shared/file-links';
 import type { Task } from '../shared/types';
+import { DatabaseView } from './database';
 import { Journal } from './journal';
 import { linkFiles, linkWeb } from './terminal-links';
 import { attempt, h, icon, iconButton, toast } from './ui';
 
-type PanelTab = 'problems' | 'terminal' | 'console' | 'output' | 'journal';
-const TITLES: Record<PanelTab, string> = { problems: 'Problèmes', terminal: 'Terminal', console: 'Console de débogage', output: 'Sortie', journal: 'Journal' };
+type PanelTab = 'problems' | 'terminal' | 'console' | 'output' | 'database' | 'journal';
+const TITLES: Record<PanelTab, string> = { problems: 'Problèmes', terminal: 'Terminal', console: 'Console de débogage', output: 'Sortie', database: 'SQL', journal: 'Journal' };
 
 interface Term {
   id: number;
@@ -41,6 +42,7 @@ export class Panel {
   private readonly problems = h('div', { class: 'panel-body tree' });
   private readonly terminals = h('div', { class: 'panel-body terminals' });
   private readonly output = h('pre', { class: 'panel-body output' });
+  readonly database = new DatabaseView();
   readonly journal = new Journal();
   private readonly consoleText = h('div', { class: 'console-text' });
   private readonly console: HTMLElement;
@@ -66,7 +68,8 @@ export class Panel {
       }
     });
     this.console = h('div', { class: 'panel-body console' }, this.consoleText, input);
-    this.element = h('section', { class: 'panel' }, this.tabs, this.problems, this.terminals, this.console, this.output, this.journal.element);
+    this.element = h('section', { class: 'panel' }, this.tabs, this.problems, this.terminals, this.console, this.output, this.database.element, this.journal.element);
+    this.database.onShell = async (server, db) => this.newTerminal(await api.dbShell(server, db));
     this.journal.onChange = () => this.renderTabs();
     on('term-data', ({ id, data }) => {
       const term = this.terms.find((t) => t.id === id);
@@ -98,6 +101,8 @@ export class Panel {
     this.console.hidden = tab !== 'console';
     this.output.hidden = tab !== 'output';
     this.journal.element.hidden = tab !== 'journal';
+    this.database.element.hidden = tab !== 'database';
+    if (tab === 'database') void this.database.refresh();
     if (tab === 'journal') this.journal.seen();
     this.renderTabs();
     if (tab === 'terminal') {

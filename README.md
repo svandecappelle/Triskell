@@ -85,6 +85,16 @@ Triskell ne télécharge aucune dépendance Go de lui-même. S'il en manque, il 
 
 Si `go` est introuvable, Triskell l'indique ; donnez son chemin avec `"tools": { "go": "/chemin/vers/go" }`.
 
+## Base de données des tests
+
+L'onglet **SQL** du panneau du bas (ou **Navigation > Base de données**) montre les tables et le contenu d'une base PostgreSQL lancée dans Docker, sur le poste ou sur le serveur du dossier distant. Il se relit toutes les 2 secondes : on voit les données changer pendant un test, ou à un point d'arrêt.
+
+- **Conteneur** : celui de `make_local_tests.sh` (`postgres_<dossier>…`) est choisi tout seul dès qu'il démarre ; les autres se choisissent dans la liste. Triskell emploie le `psql` du conteneur et ses variables `POSTGRES_USER` et `POSTGRES_PASSWORD` : aucun port ni mot de passe à donner.
+- **Contenu** : 200 lignes par page, tri par clic sur un en-tête, valeur entière (JSON mis en forme) par clic sur une case.
+- **Requête** : une à la fois, lancée par Ctrl+Entrée, 1 000 lignes et 10 secondes au plus. La vue est en lecture seule ; pour modifier la base, le bouton terminal ouvre `psql`.
+- **Transactions** : ce qu'un test écrit dans une transaction n'est visible qu'après son `COMMIT`. La vue signale les transactions en cours, et les tables verrouillées.
+- Si la relecture gêne un test sensible aux verrous, décochez **Suivre** ou changez d'onglet.
+
 ## Journal des erreurs
 
 L'onglet **Journal** du panneau du bas garde les messages d'erreur affichés par Triskell, y compris après un redémarrage : date, dossier ouvert, et nombre de fois si la même erreur se répète. Le nombre entre parenthèses est celui des erreurs arrivées depuis votre dernier passage. On y trouve aussi les défauts internes de Triskell, avec leur détail, utile pour les signaler.
