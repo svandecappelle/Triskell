@@ -1,7 +1,6 @@
 /** Dossier ouvert : tout ce qui lit ses fichiers ou lance ses programmes. Tourne sur le poste, ou sur le serveur dans l'agent SSH. */
 import { existsSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import type { TestScripts } from '../shared/test-setup';
 import type { GitStash, Language, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem, TestPurpose } from '../shared/types';
 import { dbOverview, dbQuery, dbRows, dbServers, dbShell } from './database';
 import { debugPlan, type DebugRequest, expand, goAttach, perlIncludes, preflight } from './debug';
@@ -15,7 +14,7 @@ import { ensureSettingsFile, loadSettings, saveTestCommands, workspaceSettingsPa
 import { SymbolIndex } from './symbols';
 import { locate, projectTasks, goDownload } from './tasks';
 import { commandCoverage, testTask, TestRunner } from './testing';
-import { installTool, resolveTool, toolStatus, which } from './tools';
+import { installTool, resolveTool, toolStatus } from './tools';
 
 export type Emit = <K extends keyof MainEvents>(event: K, payload: MainEvents[K]) => void;
 export interface WorkspaceHost {
@@ -158,11 +157,6 @@ export function createWorkspace(host: WorkspaceHost) {
     // ---- tests ----
     testDiscover: () => (trustedRoot(), runner!.discover()),
     testRun: (items: TestItem[], coverage?: 'some' | 'all') => (trustedRoot(), runner!.run(items, coverage)),
-    /** Scripts make_local_*_tests.sh installés ici, pour l'assistant. */
-    testScripts(): TestScripts {
-      trustedRoot();
-      return Object.fromEntries((['go', 'python', 'perl'] as const).map((l) => [l, [`make_local_${l}_tests.sh`, 'make_local_tests.sh'].find((name) => which(name))]).filter(([, name]) => name));
-    },
     saveTestCommands(language: Language, value: unknown): void {
       const r = trustedRoot();
       writable(workspaceSettingsPath(r));

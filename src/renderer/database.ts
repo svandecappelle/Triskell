@@ -121,7 +121,7 @@ export class DatabaseView {
       this.selectServer(servers);
       if (!this.server) {
         this.say(servers.length
-          ? 'Choisissez un conteneur PostgreSQL. Celui des tests de ce projet apparaîtra ici quand make_local_tests.sh l’aura créé.'
+          ? 'Choisissez un conteneur PostgreSQL. Un conteneur au nom de ce dossier sera choisi tout seul dès qu’il démarrera.'
           : `Aucun conteneur PostgreSQL démarré ${workspace.remote ? `sur ${workspace.remote}` : 'sur ce poste'}. Celui des tests apparaîtra ici dès qu’ils l’auront lancé.`);
         return;
       }

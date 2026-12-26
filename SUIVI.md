@@ -13,7 +13,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [x] **13. Redirection de ports en SSH** : ouvrir dans le navigateur local un service lancé sur le serveur.
 - [x] **14. Nettoyer les anciennes copies de Triskell sur les serveurs** (`~/.cache/triskell`).
 - [x] **15. Vue SQL** : tables et données de la base PostgreSQL des tests, suivies pendant qu'ils tournent.
-- [x] **16. Assistant des commandes de test** : reconnaître `make_local_tests.sh`, proposer les commandes de lancement, de débogage et de couverture, et dire avant de lancer si c'est le script ou le lanceur intégré qui servira.
+- [x] **16. Assistant des commandes de test** : remplir les commandes de lancement, de débogage et de couverture à partir de modèles, et dire avant de lancer si c'est votre commande ou le lanceur intégré qui servira.
 - [ ] **17. Vue Docker** : conteneurs du serveur, journaux, terminal, redémarrage, redirection de port.
 - [ ] **18. Requêtes HTTP** : appels écrits dans un fichier `.http`, réponse affichée à côté.
 

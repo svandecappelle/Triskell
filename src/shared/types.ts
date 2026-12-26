@@ -57,6 +57,8 @@ export interface Settings {
   launch: LaunchConfig[];
   tasks: TaskConfig[];
   /** Commande qui remplace le lanceur de tests d'un langage ; `remote` la remplace sur un serveur SSH : `true` la garde, `false` y emploie le lanceur intégré. */
+  /** Modèles proposés par l'assistant des commandes de test, par nom. */
+  testTemplates: Record<string, Partial<Record<Language, string | TestCommand>>>;
   testCommands: Partial<Record<Language, string | (TestCommand & { remote?: string | boolean | TestCommand })>>;
 }
 export interface ToolStatus {

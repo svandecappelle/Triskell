@@ -1,6 +1,5 @@
 /** Bases PostgreSQL des conteneurs Docker, lues par le psql du conteneur : ni port publié, ni mot de passe à saisir. */
-import { createHash } from 'node:crypto';
-import { basename, dirname } from 'node:path';
+import { basename } from 'node:path';
 import { parseCsv } from '../shared/csv';
 import { quote } from '../shared/text';
 import type { DbOverview, DbResult, DbServer, DbTable, Task } from '../shared/types';
@@ -28,19 +27,19 @@ async function docker(args: string[], signal?: AbortSignal, onStdout?: (text: st
   }
 }
 
-/** Noms donnés par make_local_tests.sh ; selon sa version, suivis du début du md5 du dossier parent. */
-function ownNames(root: string): string[] {
-  const name = `postgres_${basename(root)}`;
-  return [`${name}_${createHash('md5').update(`${dirname(root)}\n`).digest('hex').slice(0, 5)}`, name];
-}
-
-/** Conteneurs PostgreSQL démarrés ; `own` : celui que make_local_tests.sh crée pour ce dossier. */
+/**
+ * Conteneurs PostgreSQL démarrés ; `own` : celui de ce dossier, lancé par son docker compose, ou dont le nom contient celui du dossier.
+ * Dans le doute (plusieurs copies du même projet), aucun n'est désigné : l'utilisateur choisit.
+ */
 export async function dbServers(root: string): Promise<DbServer[]> {
-  const own = ownNames(root);
-  const r = await docker(['ps', '--format', '{{.Names}}\t{{.Image}}']);
+  const r = await docker(['ps', '--format', '{{.Names}}\t{{.Image}}\t{{.Label "com.docker.compose.project.working_dir"}}']);
   if (r.code) throw new Error(r.stderr.trim() || 'Docker ne répond pas');
-  return r.stdout.split('\n').map((l) => l.split('\t')).filter(([name, image]) => image && (/postgres|postgis|timescale|pgvector/i.test(image) || name.startsWith('postgres_')))
-    .map(([name]) => ({ name, own: own.includes(name) }))
+  const all = r.stdout.split('\n').map((l) => l.split('\t')).filter(([name, image]) => image && /postgres|postgis|timescale|pgvector/i.test(`${image} ${name}`));
+  const words = (text: string) => `-${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-')}-`;
+  const folder = words(basename(root));
+  const composed = all.filter(([, , dir]) => dir === root);
+  const own = composed.length ? composed : all.filter(([name, , dir]) => !dir && words(name).includes(folder));
+  return all.map(([name]) => ({ name, own: own.length === 1 && own[0][0] === name }))
     .sort((a, b) => Number(b.own) - Number(a.own) || a.name.localeCompare(b.name));
 }
 

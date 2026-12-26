@@ -1,4 +1,4 @@
-import { BUILT_IN, runnerName, type TestScripts } from '../shared/test-setup';
+import { runnerName } from '../shared/test-setup';
 import type { CoverageReport, FileCoverage, Language, TestEvent, TestItem, TestState, Task } from '../shared/types';
 import { commandResults, readTestOutput, testCommand } from '../shared/test-command';
 import { api, on, relative, workspace } from './context';
@@ -28,7 +28,6 @@ export class TestsView {
   private readonly summary = h('p', { class: 'hint' });
   /** Ce que lancera chaque bouton : script ou lanceur intégré. */
   private readonly runners = h('div', { class: 'runners' });
-  private scripts: TestScripts = {};
   /** Relit les réglages écrits par l'assistant. */
   onSettings: () => Promise<unknown> = async () => {};
   private items: TestItem[] = [];
@@ -71,19 +70,17 @@ export class TestsView {
   async discover(): Promise<void> {
     if (!workspace.trusted) return void (this.summary.textContent = 'Tests désactivés : ce dossier n’est pas approuvé.');
     this.summary.textContent = 'Recherche des tests…';
-    const [found, scripts] = await Promise.all([attempt(() => api.testDiscover()), api.testScripts().catch(() => ({}))]);
-    this.scripts = scripts;
+    const found = await attempt(() => api.testDiscover());
     this.items = found?.items ?? [];
     this.errors = found?.errors ?? [];
     this.render();
   }
 
-  async configure(language?: Language): Promise<void> {
+  configure(language?: Language): void {
     if (!workspace.trusted) return toast('Ce dossier n’est pas approuvé');
-    this.scripts = (await attempt(() => api.testScripts())) ?? {};
     const present = [...new Set(this.items.map((i) => i.language))];
     const all = present.length ? present : (Object.keys(LANGUAGES) as Language[]);
-    openTestSetup(language ? [language, ...all.filter((l) => l !== language)] : all, this.scripts, () => this.onSettings());
+    openTestSetup(language ? [language, ...all.filter((l) => l !== language)] : all, () => this.onSettings());
   }
 
   /** Les réglages ont changé. */
@@ -96,9 +93,8 @@ export class TestsView {
     this.runners.replaceChildren(...[...new Set(this.items.map((i) => i.language))].map((l) => {
       const [run, debug, coverage] = (['run', 'debug', 'coverage'] as const).map((p) => runnerName(workspace.settings, l, remote, p));
       const text = run === debug && run === coverage ? run : `${run} ; débogage : ${debug} ; couverture : ${coverage}`;
-      const unused = !!this.scripts[l] && runnerName(workspace.settings, l, remote) === BUILT_IN;
-      return h('button', { title: 'Configurer les commandes de test', onclick: () => void this.configure(l) },
-        h('strong', {}, `${LANGUAGES[l]} : `), text, unused && h('em', {}, ` (${this.scripts[l]} disponible)`));
+      return h('button', { title: 'Configurer les commandes de test', onclick: () => this.configure(l) },
+        h('strong', {}, `${LANGUAGES[l]} : `), text);
     }));
   }
 

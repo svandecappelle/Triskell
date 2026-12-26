@@ -9,27 +9,28 @@ export interface TestCommands {
   coverage: string;
   coverageAll: string;
 }
-export type TestScripts = Partial<Record<Language, string>>;
 type Config = Settings['testCommands'][Language];
 
 export const EMPTY: TestCommands = { command: '', all: '', debug: '', coverage: '', coverageAll: '' };
 
-/** Commandes éprouvées pour les scripts make_local_*_tests.sh. */
-export function propose(language: Language, script: string): TestCommands {
-  if (language === 'python') {
-    // Le script propre à Python attend « -- » avant les arguments de pytest ; make_local_tests.sh les lui transmet.
-    return { ...EMPTY, command: `${script} -- -v {File}::{TestName}`, all: `${script} -- -v` };
-  }
-  if (language === 'perl') return { ...EMPTY, command: `${script} {File}`, all: script };
-  // Sinon une remarque de golangci-lint arrête le script avant les tests, qui passent tous pour des échecs.
-  const quick = 'GOLANGCI_LINT_DISABLE=yes';
-  return {
-    command: `${quick} ${script} --test-verbose --run='^{TestName}$' {Dir}`,
-    all: `${quick} ${script} --test-verbose`,
-    debug: `${quick} GO_TEST_PACKAGES='--headless --listen=:{Port} --api-version=2' ${script} --debug --test-verbose --docker-opt=--publish=127.0.0.1:{Port}:{Port} --run='^{TestName}$' {Dir}`,
-    coverage: `${quick} ${script} --cover --test-verbose --run='^{TestName}$' {Dir} && cp .go-build-cache/coverage.out {Profile}`,
-    coverageAll: `${quick} ${script} --cover --test-verbose && cp .go-build-cache/coverage.out {Profile}`,
-  };
+/** Commandes habituelles de chaque langage : à enregistrer telles quelles, ou à adapter (conteneur, script d'équipe…). */
+const USUAL: Record<Language, TestCommands> = {
+  go: {
+    command: "go test -v -run='^{TestName}$' ./{Dir}",
+    all: 'go test -v ./...',
+    debug: "dlv test ./{Dir} --headless --listen=127.0.0.1:{Port} --api-version=2 -- -test.v -test.run='^{TestName}$'",
+    coverage: "go test -v -coverprofile={Profile} -run='^{TestName}$' ./{Dir}",
+    coverageAll: 'go test -v -coverprofile={Profile} ./...',
+  },
+  python: { ...EMPTY, command: 'python3 -m pytest -v {File}::{TestName}', all: 'python3 -m pytest -v' },
+  perl: { ...EMPTY, command: 'prove -lv {File}', all: 'prove -lvr t' },
+};
+
+/** Modèles de commandes : ceux des réglages (`testTemplates`) d'abord, puis les commandes habituelles. */
+export function templates(settings: Settings, language: Language): { name: string; commands: TestCommands }[] {
+  const own = Object.entries(settings.testTemplates ?? {}).filter(([, t]) => t?.[language])
+    .map(([name, t]) => ({ name, commands: currentCommands({ ...settings, testCommands: { [language]: t[language] } }, language, false) }));
+  return [...own, { name: 'Commandes habituelles', commands: USUAL[language] }];
 }
 
 const isObject = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object';

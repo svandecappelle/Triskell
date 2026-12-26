@@ -18,6 +18,7 @@ export const DEFAULTS: Settings = {
   launch: [],
   tasks: [],
   testCommands: {},
+  testTemplates: {},
 };
 
 export const userSettingsPath = () =>

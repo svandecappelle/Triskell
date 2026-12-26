@@ -1,22 +1,45 @@
 /** Assistant des commandes de test : propositions, réglages écrits, programme annoncé. */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { loadSettings, saveTestCommands } from '../src/main/settings';
-import { checkCommands, currentCommands, EMPTY, propose, runnerName, writeCommands } from '../src/shared/test-setup';
+import { checkCommands, currentCommands, EMPTY, runnerName, templates, writeCommands } from '../src/shared/test-setup';
 import type { Settings } from '../src/shared/types';
-import { settings, tempDir } from './fixture';
+import { project, settings, tempDir } from './fixture';
 
 const using = (go: any): Settings => ({ ...settings(), testCommands: { go } });
 const c = (over: object) => ({ ...EMPTY, ...over });
 
-test('propositions : acceptées telles quelles, et relues à l’identique', () => {
+test('modèles : acceptés tels quels, relus à l’identique ; ceux des réglages d’abord', () => {
   for (const language of ['go', 'python', 'perl'] as const) {
-    const all = propose(language, 'make_local_tests.sh');
-    expect(checkCommands(all)).toEqual({});
-    expect(currentCommands({ ...settings(), testCommands: { [language]: writeCommands(undefined, false, all) } }, language, true)).toEqual(all);
+    const [{ commands }] = templates(settings(), language);
+    expect(checkCommands(commands)).toEqual({});
+    expect(currentCommands({ ...settings(), testCommands: { [language]: writeCommands(undefined, false, commands) } }, language, true)).toEqual(commands);
   }
+  const own = { ...settings(), testTemplates: { Equipe: { go: { command: 't {Dir}', coverage: 'v {Profile}' }, perl: 'p {File}' }, Annule: null } } as unknown as Settings;
+  expect(templates(own, 'go').map((t) => t.name)).toEqual(['Equipe', 'Commandes habituelles']);
+  expect(templates(own, 'go')[0].commands).toEqual(c({ command: 't {Dir}', coverage: 'v {Profile}' }));
+  expect(templates(own, 'perl')[0].commands).toEqual(c({ command: 'p {File}' }));
+  expect(templates(own, 'python')).toHaveLength(1);
 });
+
+test('commandes habituelles : elles lancent vraiment les tests', () => {
+  const root = project();
+  const run = (language: 'go' | 'perl', key: 'command' | 'all' | 'coverage' | 'coverageAll', file = '') => {
+    const command = templates(settings(), language)[0].commands[key].replaceAll('{TestName}', 'TestAdd').replaceAll('{Dir}', '.').replaceAll('{File}', file).replaceAll('{Profile}', 'c.out');
+    return spawnSync('/bin/sh', ['-c', command], { cwd: root, encoding: 'utf8' }).stdout;
+  };
+  expect(run('go', 'command')).toMatch(/--- PASS: TestAdd[^]*ok/);
+  expect(run('go', 'all')).toContain('--- FAIL: TestBad');
+  for (const key of ['coverage', 'coverageAll'] as const) {
+    rmSync(join(root, 'c.out'), { force: true });
+    run('go', key);
+    expect(readFileSync(join(root, 'c.out'), 'utf8')).toContain('main.go:');
+  }
+  expect(run('perl', 'command', 't/calc.t')).toContain('ok 1 - somme');
+  expect(run('perl', 'all')).toContain('not ok 1 - faux');
+}, 30_000);
 
 test('commandes refusées avec leur raison', () => {
   expect(checkCommands(EMPTY)).toEqual({});
@@ -65,7 +88,7 @@ test('fichier du projet : autres réglages intacts, valeurs de l’utilisateur a
 
 test('programme annoncé, sans les variables qui le précèdent', () => {
   const name = (command: string) => runnerName(using(command), 'go', false);
-  expect(name(propose('go', 'make_local_go_tests.sh').debug)).toBe('make_local_go_tests.sh');
+  expect(name("X=yes Y='--a --b' mes_tests.sh --run {Dir}")).toBe('mes_tests.sh');
   expect(name(`A="x \\" y" B=a\\ b exec /opt/bin/essai.sh --x`)).toBe('essai.sh');
   expect(name('go test ./{Dir}')).toBe('go');
   expect(runnerName(using({ command: 'a' }), 'go', false, 'debug')).toBe('lanceur intégré');

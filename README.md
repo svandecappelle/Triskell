@@ -94,13 +94,13 @@ S'il est installé (version 2.1 au moins), ses remarques s'ajoutent à **Problè
 - **Ctrl+.** sur une remarque propose la correction du linter quand il en a une. Rien n'est modifié sans vous, même avec `fix: true` dans la configuration.
 - Tant que le projet ne compile pas, golangci-lint ne dit rien d'autre : les remarques précédentes restent affichées.
 - « golangci-lint : trop ancien pour votre version de Go » : il doit être compilé avec un Go au moins aussi récent que celui du projet. Mettez-le à jour, ou installez-le depuis la vue **Outils de langage**.
-- Autres options : `"lsp": { "golangci-lint": { "args": ["--config=test_scripts/golangci.yml"] } }`. Pour l'arrêter : `"lsp": { "golangci-lint": false }`.
+- Autres options : `"lsp": { "golangci-lint": { "args": ["--config=ci/golangci.yml"] } }`. Pour l'arrêter : `"lsp": { "golangci-lint": false }`.
 
 ## Base de données des tests
 
 L'onglet **SQL** du panneau du bas (ou **Navigation > Base de données**) montre les tables et le contenu d'une base PostgreSQL lancée dans Docker, sur le poste ou sur le serveur du dossier distant. Il se relit toutes les 2 secondes : on voit les données changer pendant un test, ou à un point d'arrêt.
 
-- **Conteneur** : celui de `make_local_tests.sh` (`postgres_<dossier>…`) est choisi tout seul dès qu'il démarre ; les autres se choisissent dans la liste. Triskell emploie le `psql` du conteneur et ses variables `POSTGRES_USER` et `POSTGRES_PASSWORD` : aucun port ni mot de passe à donner.
+- **Conteneur** : celui du dossier ouvert est choisi tout seul dès qu'il démarre, s'il vient de son `docker compose` ou si son nom contient celui du dossier (`postgres_cart`, `cart-db-1`). Les autres se choisissent dans la liste, comme en cas de doute. Triskell emploie le `psql` du conteneur et ses variables `POSTGRES_USER` et `POSTGRES_PASSWORD` : aucun port ni mot de passe à donner.
 - **Contenu** : 200 lignes par page, tri par clic sur un en-tête, valeur entière (JSON mis en forme) par clic sur une case.
 - **Requête** : une à la fois, lancée par Ctrl+Entrée, 1 000 lignes et 10 secondes au plus. La vue est en lecture seule ; pour modifier la base, le bouton terminal ouvre `psql`.
 - **Transactions** : ce qu'un test écrit dans une transaction n'est visible qu'après son `COMMIT`. La vue signale les transactions en cours, et les tables verrouillées.
@@ -152,17 +152,17 @@ Les fichiers modifiés sont enregistrés avant chaque lancement.
 
 ### Commande de test personnalisée
 
-**L'assistant** (roue dentée de la vue Tests, ou **Configurer les commandes de test** dans la palette) écrit ces réglages pour vous. S'il trouve `make_local_tests.sh`, il propose les commandes de lancement, de débogage et de couverture en Go, et de lancement en Python et Perl. Il garde ce qui est déjà rempli.
+**L'assistant** (roue dentée de la vue Tests, ou **Configurer les commandes de test** dans la palette) écrit ces réglages pour vous. Il remplit les cases vides à partir d'un modèle : les commandes habituelles (`go test`, `dlv`, pytest, `prove`), ou les vôtres, voir plus bas.
 La vue Tests indique, pour chaque langage, si c'est votre commande ou le lanceur intégré qui servira ; les bulles des boutons au-dessus des tests aussi.
 
-`testCommands` remplace le lanceur d'un langage (`go`, `python`, `perl`) par votre commande, lue par `/bin/sh`. Par exemple avec `make_local_go_tests.sh` :
+`testCommands` remplace le lanceur d'un langage (`go`, `python`, `perl`) par votre commande, lue par `/bin/sh`. Par exemple :
 
 ```json
 {
   "testCommands": {
     "go": {
-      "command": "GOLANGCI_LINT_DISABLE=yes make_local_go_tests.sh --test-verbose --run='^{TestName}$' {Dir}",
-      "all": "GOLANGCI_LINT_DISABLE=yes make_local_go_tests.sh --test-verbose"
+      "command": "docker compose run --rm tests go test -v -run='^{TestName}$' ./{Dir}",
+      "all": "docker compose run --rm tests go test -v ./..."
     },
     "python": "pytest -v {File}::{TestName}"
   }
@@ -171,7 +171,6 @@ La vue Tests indique, pour chaque langage, si c'est votre commande ou le lanceur
 
 - `{File}` : fichier du test. `{Dir}` : son dossier, pour les outils qui refusent un fichier. Les deux partent du dossier du projet, ou du module Go s'il est dans un sous-dossier ; la commande y est lancée.
 - `{TestName}` : nom du test. Pour un paquet Go entier, il vaut `.*` ; pour un fichier Python entier, `::{TestName}` est retiré.
-- `GOLANGCI_LINT_DISABLE=yes` : sinon, une remarque de golangci-lint arrête `make_local_go_tests.sh` avant les tests, qui sont alors tous marqués en échec.
 - `all` (facultatif) : lance tous les tests en une fois, sans paramètre. Sinon, la commande est lancée paquet par paquet ou fichier par fichier.
 - Dossier ouvert en SSH : la commande tourne sur le serveur, avec l'environnement du serveur. `remote` (facultatif) règle ce cas : `true` (par défaut) pour la même commande, `false` pour le lanceur intégré, une autre commande, ou un objet avec `command` et `all`.
 - La commande tourne dans un terminal, qui indique la machine et où l'on peut répondre à ses questions. « Arrêter » lui envoie Ctrl+C.
@@ -182,18 +181,29 @@ La vue Tests indique, pour chaque langage, si c'est votre commande ou le lanceur
 ```json
 "go": {
   "command": "…",
-  "debug": "GOLANGCI_LINT_DISABLE=yes GO_TEST_PACKAGES='--headless --listen=:{Port} --api-version=2' make_local_go_tests.sh --debug --test-verbose --docker-opt=--publish=127.0.0.1:{Port}:{Port} --run='^{TestName}$' {Dir}",
+  "debug": "docker compose run --rm -p 127.0.0.1:{Port}:{Port} tests dlv test ./{Dir} --headless --listen=:{Port} --api-version=2 -- -test.v -test.run='^{TestName}$'",
   "coverage": {
-    "command": "GOLANGCI_LINT_DISABLE=yes make_local_go_tests.sh --cover --test-verbose --run='^{TestName}$' {Dir} && cp .go-build-cache/coverage.out {Profile}",
-    "all": "GOLANGCI_LINT_DISABLE=yes make_local_go_tests.sh --cover --test-verbose && cp .go-build-cache/coverage.out {Profile}"
+    "command": "go test -v -coverprofile={Profile} -run='^{TestName}$' ./{Dir}",
+    "all": "go test -v -coverprofile={Profile} ./..."
   }
 }
 ```
 
 - `debug` lance Delve en serveur (`dlv test --headless`) sur `{Port}`, un port libre choisi par Triskell. Dans un conteneur, publiez ce port sur `127.0.0.1` seulement : Delve ne demande pas de mot de passe. Triskell s'y joint dès que Delve écoute et retrouve les fichiers du projet, même si le conteneur leur donne un autre chemin.
 - Les points d'arrêt s'ajoutent et se retirent à tout moment, même pendant que le test tourne : clic dans la marge ou F9, Maj+clic pour une condition.
-- `coverage` écrit un profil de `go test -coverprofile` dans `{Profile}`. `make_local_go_tests.sh` n'en produit que si tous les tests réussissent. Pour un seul test ou paquet, seuls les fichiers atteints et ceux du paquet sont affichés.
+- `coverage` écrit un profil de `go test -coverprofile` dans `{Profile}`. Dans un conteneur, écrivez-le dans le projet puis copiez-le : `… && cp coverage.out {Profile}`. Pour un seul test ou paquet, seuls les fichiers atteints et ceux du paquet sont affichés.
 - Une commande `remote` à part a ses propres `debug` et `coverage`.
+
+**Modèles** : pour réutiliser les commandes d'un script d'équipe dans plusieurs projets, donnez-leur un nom dans `~/.config/triskell/settings.json`. L'assistant les propose alors dans sa liste.
+
+```json
+"testTemplates": {
+  "Script d'équipe": {
+    "go": { "command": "mes_tests.sh --run='^{TestName}$' {Dir}", "all": "mes_tests.sh" },
+    "perl": "mes_tests.sh {File}"
+  }
+}
+```
 
 ## Couverture des tests
 

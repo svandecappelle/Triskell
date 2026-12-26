@@ -1,5 +1,5 @@
 /** Fenêtre qui remplit « testCommands » dans les réglages du projet. */
-import { checkCommands, currentCommands, propose, type TestCommands, type TestScripts, writeCommands } from '../shared/test-setup';
+import { checkCommands, currentCommands, templates, type TestCommands, writeCommands } from '../shared/test-setup';
 import type { Language } from '../shared/types';
 import { api, workspace } from './context';
 import { attempt, h, toast } from './ui';
@@ -13,7 +13,7 @@ const FIELDS: { key: keyof TestCommands; label: string; goOnly?: boolean }[] = [
   { key: 'coverageAll', label: 'Couverture de tous les tests', goOnly: true },
 ];
 
-export function openTestSetup(languages: Language[], scripts: TestScripts, onSaved: () => Promise<unknown>): void {
+export function openTestSetup(languages: Language[], onSaved: () => Promise<unknown>): void {
   document.querySelector('.test-setup')?.closest('.overlay')?.remove();
   const remote = !!workspace.remote;
   const previous = document.activeElement as HTMLElement | null;
@@ -30,7 +30,6 @@ export function openTestSetup(languages: Language[], scripts: TestScripts, onSav
 
   const show = () => {
     const now = currentCommands(workspace.settings, language, remote);
-    const script = scripts[language];
     const notes = new Map<keyof TestCommands, HTMLElement>();
     areas = new Map();
     const check = () => {
@@ -48,17 +47,15 @@ export function openTestSetup(languages: Language[], scripts: TestScripts, onSav
       notes.set(key, note);
       return h('label', {}, h('span', {}, label), area, note);
     });
-    const proposal = script ? propose(language, script) : undefined;
-    const missing = proposal ? FIELDS.filter(({ key }) => proposal[key] && !now[key]) : [];
-    const fill = h('button', { type: 'button', disabled: !missing.length, onclick: () => {
-      for (const { key } of missing) if (!areas.get(key)!.value.trim()) areas.get(key)!.value = proposal![key];
-      fill.disabled = true;
+    const models = templates(workspace.settings, language);
+    const model = h('select', { ariaLabel: 'Modèle de commandes' }, ...models.map((m, i) => h('option', { value: String(i) }, m.name)));
+    const fill = h('button', { type: 'button', onclick: () => {
+      const { commands } = models[Number(model.value)];
+      for (const [key, area] of areas) if (!area.value.trim()) area.value = commands[key];
       check();
-    } }, `Remplir les cases vides avec ${script}`);
+    } }, 'Remplir les cases vides');
     body.replaceChildren(
-      script
-        ? h('div', { class: 'setup-script' }, h('span', {}, missing.length ? `${script} est installé ${remote ? `sur ${workspace.remote}` : 'sur ce poste'}.` : `${script} est installé, et toutes les commandes sont déjà données.`), missing.length > 0 && fill)
-        : h('p', {}, `Aucun script make_local_tests.sh trouvé ${remote ? `sur ${workspace.remote}` : 'sur ce poste'}. Vous pouvez écrire vos propres commandes.`),
+      h('div', { class: 'setup-script' }, h('label', {}, 'Modèle ', model), fill),
       ...fields,
       h('p', { class: 'hint' }, `Paramètres : {File} fichier, {Dir} son dossier, {TestName} nom du test${language === 'go' ? ', {Port} port de Delve, {Profile} fichier de couverture à écrire' : ''}. Tout vider rend la main au lanceur intégré.`),
     );
