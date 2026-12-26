@@ -12,7 +12,8 @@
     "start:no-sandbox": "npm run build && electron . --no-sandbox",
     "test": "npm run build && vitest run",
     "setup:sandbox": "sudo chown root:root node_modules/electron/dist/chrome-sandbox && sudo chmod 4755 node_modules/electron/dist/chrome-sandbox",
-    "dist": "npm run build && electron-builder --linux"
+    "dist": "node scripts/dist.mjs",
+    "dist:all": "node scripts/dist.mjs linux win"
   },
   "dependencies": {
     "basedpyright": "^1.40.3",
@@ -20,6 +21,7 @@
     "perlnavigator-server": "^0.8.20"
   },
   "devDependencies": {
+    "@electron/asar": "^3.4.1",
     "@types/node": "^26.6.12",
     "@vscode/debugprotocol": "^1.68.0",
     "@xterm/addon-fit": "^0.11.0",
@@ -45,8 +47,9 @@
       "dist/**",
       "!dist/**/*.map",
       "package.json",
-      "!node_modules/node-pty/{deps,src,third_party,prebuilds}/**",
-      "!node_modules/node-pty/build/{deps,Release/obj.target,Release/.deps}/**"
+      "!node_modules/node-pty/{deps,src,third_party}/**",
+      "!node_modules/node-pty/build/{deps,Release/obj.target,Release/.deps}/**",
+      "!node_modules/node-pty/prebuilds/**/*.pdb"
     ],
     "asarUnpack": [
       "dist/resources/**",
@@ -61,7 +64,11 @@
       "category": "Development",
       "maintainer": "Triskell <triskell@example.invalid>",
       "synopsis": "IDE pour Go, Python et Perl",
-      "executableName": "triskell"
+      "executableName": "triskell",
+      "files": [
+        "package.json",
+        "!node_modules/node-pty/prebuilds/**"
+      ]
     },
     "deb": {
       "compression": "gz"
@@ -69,7 +76,19 @@
     "electronLanguages": [
       "fr",
       "en-US"
-    ]
+    ],
+    "win": {
+      "artifactName": "${productName}-${version}-win-${arch}.${ext}",
+      "files": [
+        "package.json",
+        "!node_modules/node-pty/build/**",
+        "!node_modules/node-pty/prebuilds/darwin-*/**"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   },
   "homepage": "https://example.invalid/triskell"
 }

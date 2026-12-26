@@ -361,7 +361,12 @@ Triskell demande donc l'accord à la première ouverture d'un dossier ; sinon il
 npm run typecheck
 npm test          # les tests Delve et debugpy sont ignorés si l'outil manque
 npm run dist      # .deb et AppImage dans release/
+npm run dist:all  # la même chose, et le paquet Windows
 ```
+
+`npm run dist -- linux win --dir` choisit les systèmes ; `--dir` s'arrête au dossier de l'application, plus rapide. Tout se construit sous Linux ou dans WSL, y compris le paquet Windows : un `.zip`, plus un installateur si Wine est présent.
+
+Le paquet Windows est **expérimental** : il n'a jamais été lancé, et Triskell y est encore écrit pour Linux (terminaux, tâches, recherche des outils, SSH). Sous Windows, utilisez WSL. macOS n'est pas pris en charge.
 
 - `src/main` : fichiers, Git, tests, outils, processus
 - `src/agent` : partie envoyée sur un serveur pour ouvrir un dossier par SSH ; `src/main/workspace.ts` est commun aux deux
