@@ -450,6 +450,112 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
+  test('secret : mot de la palette, pilules, thème, lapin et pluie de fond', async (ctx) => {
+    const { expect } = ctx;
+    const root = project();
+    const { page, errors, shot, home } = await launch(ctx, root);
+    const saved = () => JSON.parse(readFileSync(join(home, 'config', 'triskell', 'settings.json'), 'utf8'));
+    const run = (id: string) => page.evaluate((i) => (window as any).__triskell.runCommand(i), id);
+    const themes = async () => {
+      await run('theme.pick');
+      const all = await page.locator('.pick-item span').allTextContents();
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.overlay', { state: 'detached' });
+      return all;
+    };
+    const secret = async () => {
+      await run('go.command');
+      await page.fill('.pick input', 'matri');
+      expect((await page.locator('.pick-item').allTextContents()).filter((t) => /matrix|pluie/i.test(t) || !t.trim())).toEqual([]);
+      await page.keyboard.type('x');
+      await page.waitForSelector('.wake');
+    };
+    await openFile(page, 'main.go');
+    expect(await themes()).not.toContain('Matrix');
+
+    // Une touche abrège le texte ; la pilule bleue ne change rien.
+    await secret();
+    expect(await page.locator('.pill.red').isVisible()).toBe(false);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.pill.red:focus');
+    await shot('matrix-pilules');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.overlay', { state: 'detached' });
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.hasTextFocus())).toBe(true);
+    expect(saved().theme).toBe('dark');
+    expect(await themes()).not.toContain('Matrix');
+    expect(await page.locator('.rabbit').count()).toBe(0);
+
+    // La rouge lance la pluie, qui s'arrête seule, et installe le thème.
+    await secret();
+    await page.click('.pill.red', { timeout: 12_000 });
+    await page.waitForSelector('.downpour canvas');
+    await page.waitForTimeout(1200);
+    await shot('matrix-pluie');
+    await page.waitForSelector('.overlay', { state: 'detached' });
+    expect(saved()).toMatchObject({ theme: 'matrix', tools: { python: DEBUG_PYTHON } });
+    expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(5, 10, 6)');
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.hasTextFocus())).toBe(true);
+    await shot('matrix-theme');
+
+    // Le lapin relance la pluie, une touche l'arrête sans atteindre le fichier.
+    await page.click('.rabbit');
+    await page.waitForSelector('.downpour');
+    await page.keyboard.press('a');
+    await page.waitForSelector('.overlay', { state: 'detached' });
+    expect(existsSync(join(root, 'lapin_blanc.txt'))).toBe(false);
+    expect(await value(page)).toBe(FILES['main.go']);
+
+    // Pluie de fond : coupée au départ, puis réglable depuis la palette.
+    expect(await page.locator('.center > .rain').count()).toBe(0);
+    await page.evaluate(() => (window as any).__triskell.runCommand('terminal.new'));
+    await run('go.command');
+    await page.fill('.pick input', 'pluie de code');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.center > .rain', { state: 'attached' });
+    expect(saved().matrixRain).toBe(true);
+    const seen = await page.evaluate(() => ['.monaco-editor', '.monaco-editor .margin', '.monaco-editor-background', '.panel'].map((s) => getComputedStyle(document.querySelector(`.center ${s}`)!).backgroundColor));
+    expect(new Set(seen)).toEqual(new Set(['rgba(0, 0, 0, 0)']));
+    await page.waitForTimeout(500);
+    await shot('matrix-fond');
+    await run('matrix.rain');
+    await page.waitForSelector('.center > .rain', { state: 'detached' });
+
+    // Le thème reste dans la liste une fois trouvé ; un autre range le lapin.
+    await run('theme.pick');
+    await page.fill('.pick input', 'dracula');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.rabbit', { state: 'detached' });
+    expect(await themes()).toContain('Matrix');
+
+    // Le même secret en ligne de commande de Vim, animations réduites : pas de pluie.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await run('keymap.pick');
+    await page.click('.pick-item:has-text("Neovim")');
+    await page.waitForSelector('.mode-name:text-is("NORMAL")');
+    await cursor(page, 1);
+    await page.keyboard.type(':matrix');
+    await page.keyboard.press('Enter');
+    await page.click('.wake .pill.red');
+    await page.waitForSelector('.rabbit');
+    expect(await page.locator('.overlay').count()).toBe(0);
+    expect(saved().theme).toBe('matrix');
+
+    // Et avec M-x d'Emacs.
+    await run('keymap.pick');
+    await page.click('.pick-item:has-text("Emacs")');
+    await cursor(page, 1);
+    await page.keyboard.press('Alt+x');
+    await page.waitForSelector('.pick input:focus');
+    await page.keyboard.type('matrix');
+    await page.waitForSelector('.wake');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.overlay', { state: 'detached' });
+    expect(await value(page)).toBe(FILES['main.go']);
+    expect(errors).toEqual([]);
+  });
+
   test('raccourcis Neovim : modes, commandes, presse-papiers, sauts, éditeur partagé', async (ctx) => {
     const { expect } = ctx;
     const root = small({ 'go.mod': 'module exemple\n\ngo 1.22\n', 'main.go': 'package main\n\nfunc main() {\n\tprintln(aide(1))\n\tprintln("fin")\n}\n', 'aide.go': 'package main\n\n// aide ajoute un.\nfunc aide(n int) int {\n\treturn n + 1\n}\n' });

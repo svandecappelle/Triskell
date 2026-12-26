@@ -1,7 +1,7 @@
 import * as monaco from 'monaco-editor';
 import { KEYMAPS } from '../shared/keymap';
 import type { Breakpoints } from '../shared/dap';
-import { BUILTIN, COLOR_KEYS, SYNTAX_KEYS } from '../shared/themes';
+import { BUILTIN, COLOR_KEYS, SECRET_THEME, SYNTAX_KEYS } from '../shared/themes';
 import { parseConflicts } from '../shared/conflicts';
 import type { Edit } from '../shared/search';
 import type { Session } from '../shared/types';
@@ -40,6 +40,7 @@ const testCommands = (remote: boolean) => ({
 
 /** Décrit settings.json : complétion des clés et sélecteur de couleur pour les thèmes. */
 const colors = (keys: readonly string[]) => ({ type: 'object', additionalProperties: false, properties: Object.fromEntries(keys.map((k) => [k, { type: 'string', format: 'color-hex' }])) });
+const THEMES = Object.keys(BUILTIN).filter((id) => id !== SECRET_THEME);
 monaco.json.jsonDefaults.setDiagnosticsOptions({
   validate: true,
   allowComments: true, // tsconfig.json et consorts
@@ -51,8 +52,8 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
       properties: {
         fontSize: { type: 'number' }, tabSize: { type: 'number' }, formatOnSave: { type: 'boolean' },
         keymap: { enum: Object.keys(KEYMAPS), description: 'Raccourcis de l’éditeur : par défaut, Neovim ou Emacs' },
-        theme: { type: 'string', description: '« auto », un thème intégré ou une clé de « themes »', examples: ['auto', ...Object.keys(BUILTIN)] },
-        themes: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { label: { type: 'string' }, extends: { type: 'string', examples: Object.keys(BUILTIN) }, colors: colors(COLOR_KEYS), syntax: colors(SYNTAX_KEYS) } } },
+        theme: { type: 'string', description: '« auto », un thème intégré ou une clé de « themes »', examples: ['auto', ...THEMES] },
+        themes: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { label: { type: 'string' }, extends: { type: 'string', examples: THEMES }, colors: colors(COLOR_KEYS), syntax: colors(SYNTAX_KEYS) } } },
         tools: { type: 'object' }, lsp: { type: 'object' }, perlInclude: { type: 'array', items: { type: 'string' } }, launch: { type: 'array' }, tasks: { type: 'array' },
         testCommands: { ...testCommands(true), description: 'Commande qui remplace le lanceur de tests. Paramètres : {File}, {Dir}, {TestName}, et selon le cas {Port} ou {Profile}' },
         testTemplates: { type: 'object', additionalProperties: testCommands(false), description: 'Modèles proposés par l’assistant des commandes de test, par nom' },

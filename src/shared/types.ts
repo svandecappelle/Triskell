@@ -50,6 +50,8 @@ export interface Settings {
   theme: string;
   themes: Record<string, CustomTheme>;
   formatOnSave: boolean;
+  /** Pluie de code derrière l'éditeur, avec le thème caché. */
+  matrixRain: boolean;
   /** Raccourcis de l'éditeur. */
   keymap: Keymap;
   /** Chemins explicites vers les outils : { gopls: "/opt/gopls", python: "…" } */

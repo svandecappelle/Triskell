@@ -10,6 +10,7 @@ export const DEFAULTS: Settings = {
   theme: 'auto',
   themes: {},
   formatOnSave: false,
+  matrixRain: false,
   keymap: 'default',
   tools: {},
   lsp: {
@@ -62,7 +63,7 @@ export function loadSettings(root: string | null, trusted: boolean, own = userSe
 }
 
 /** Change une valeur des réglages globaux en gardant les autres. */
-export const saveUserSetting = (key: 'theme' | 'themes' | 'keymap' | 'testCommands', value: unknown) => saveSetting(userSettingsPath(), key, value);
+export const saveUserSetting = (key: 'theme' | 'themes' | 'keymap' | 'testCommands' | 'matrixRain', value: unknown) => saveSetting(userSettingsPath(), key, value);
 
 function saveSetting(path: string, key: keyof Settings, value: unknown): void {
   ensureSettingsFile(path);

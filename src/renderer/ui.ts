@@ -68,8 +68,8 @@ export interface PickItem {
   search?: string;
 }
 
-/** Sélecteur au clavier, ouvert même si la liste arrive plus tard ; `free` autorise une saisie libre (« first » : avant les éléments qui lui ressemblent), `onActive` suit l'élément surligné. */
-export function pick(placeholder: string, source: PickItem[] | Promise<PickItem[]>, options: { free?: boolean | 'first'; value?: string; selected?: string; onActive?: (value: string) => void } = {}): Promise<string | null> {
+/** Sélecteur au clavier, ouvert même si la liste arrive plus tard ; `free` autorise une saisie libre (« first » : avant les éléments qui lui ressemblent), `secret` : mot choisi dès qu'il est tapé, `onActive` suit l'élément surligné. */
+export function pick(placeholder: string, source: PickItem[] | Promise<PickItem[]>, options: { free?: boolean | 'first'; value?: string; selected?: string; secret?: string; onActive?: (value: string) => void } = {}): Promise<string | null> {
   return new Promise((resolve, reject) => {
     let items = Array.isArray(source) ? source : [];
     let loading = !Array.isArray(source);
@@ -107,7 +107,7 @@ export function pick(placeholder: string, source: PickItem[] | Promise<PickItem[
       );
       highlight();
     };
-    input.addEventListener('input', render);
+    input.addEventListener('input', () => (options.secret && input.value.trim().toLowerCase() === options.secret ? finish(options.secret) : render()));
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
       // finish() rend le focus à l'éditeur : sans cela, il recevrait aussi la touche Entrée.

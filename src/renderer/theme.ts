@@ -1,6 +1,6 @@
 /** Applique un thème à l'interface et à Monaco. */
 import * as monaco from 'monaco-editor';
-import { COLOR_KEYS, resolveTheme, type Theme } from '../shared/themes';
+import { COLOR_KEYS, resolveTheme, SECRET_THEME, type Theme } from '../shared/themes';
 import { workspace } from './context';
 import { toast } from './ui';
 
@@ -20,6 +20,7 @@ export function applyTheme(id?: string): void {
   reported = text;
   const root = document.documentElement;
   root.dataset.theme = theme.base;
+  root.classList.toggle('matrix', (id ?? workspace.settings.theme) === SECRET_THEME);
   for (const k of COLOR_KEYS) root.style.setProperty(`--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`, theme.colors[k]);
   monaco.editor.defineTheme('triskell', monacoTheme(theme));
   monaco.editor.setTheme('triskell');

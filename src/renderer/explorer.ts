@@ -13,6 +13,7 @@ export class Explorer {
   private expanded = new Set<string>();
   private children = new Map<string, Entry[]>();
   private selected = '';
+  private rabbit?: () => void;
 
   constructor() {
     this.element = h('section', { class: 'view' },
@@ -83,9 +84,35 @@ export class Explorer {
       }
     };
     visit(workspace.root, 0);
+    if (this.rabbit) rows.push(this.rabbitRow(this.rabbit));
     const focused = this.tree.contains(document.activeElement);
     this.tree.replaceChildren(...rows);
     if (focused) this.tree.querySelector<HTMLElement>('.selected')?.focus();
+  }
+
+  /** Faux fichier, jamais écrit sur le disque. */
+  setRabbit(run?: () => void): void {
+    if (!!run === !!this.rabbit) return;
+    this.rabbit = run;
+    if (workspace.root) this.render();
+  }
+
+  private rabbitRow(run: () => void): HTMLElement {
+    return h('div', {
+      class: 'row rabbit',
+      role: 'treeitem',
+      tabIndex: 0,
+      title: 'Suis-moi',
+      style: 'padding-left:8px',
+      onclick: run,
+      onkeydown: (ev: KeyboardEvent) => {
+        if (ev.key === 'Enter' || ev.key === ' ') run();
+        else if (ev.key === 'ArrowUp') ((ev.currentTarget as HTMLElement).previousElementSibling as HTMLElement)?.focus();
+        else return;
+        ev.preventDefault();
+        ev.stopPropagation();
+      },
+    }, fileIconElement('lapin_blanc.txt'), h('span', {}, 'lapin_blanc.txt'));
   }
 
   private key(ev: KeyboardEvent, e: Entry): void {

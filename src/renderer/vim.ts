@@ -97,6 +97,7 @@ function setup(host: Host): void {
     ['tabclose', 'tabc', quit],
     ['cnext', 'cn', () => editors.action('editor.action.marker.nextInFiles')],
     ['cprevious', 'cp', () => editors.action('editor.action.marker.prevInFiles')],
+    ['matrix', 'matrix', () => run('matrix')],
     ['terminal', 'te', () => run('terminal.new')],
   ];
   const closeSide = () => (editors.isSplit ? editors.closeSide() : void editors.requestClose());

@@ -12,6 +12,7 @@ import { GitView } from './git';
 import { GoGenerator } from './go-generate';
 import { Keymaps } from './keymap';
 import { LanguageClients } from './lsp';
+import { pour, RainBackground, unlocked, wakeUp } from './matrix';
 import { Panel } from './panel';
 import { Ports } from './ports';
 import { RemoteAccess } from './remote';
@@ -20,7 +21,7 @@ import { SessionKeeper } from './session';
 import { TestLenses } from './test-lens';
 import { TestsView } from './tests';
 import { type Keymap, keymapOf, KEYMAPS } from '../shared/keymap';
-import { BUILTIN } from '../shared/themes';
+import { BUILTIN, SECRET_THEME } from '../shared/themes';
 import { remoteUri } from '../shared/remote';
 import type { RecentTarget, Task } from '../shared/types';
 import { applyTheme as setTheme, currentTheme, onSystemTheme } from './theme';
@@ -107,9 +108,12 @@ zoom.onChange = (zoomed) => status.zoom.replaceChildren(...zoomed.map(({ area, s
   h('button', { title: `${area.label} : rétablir la taille normale`, onclick: () => zoom.change(0, area) }, icon(ZOOM_ICONS[area.key]), `${size} px`)));
 
 // ---- thème et réglages ----
+const rain = new RainBackground(center);
+const matrixShown = () => document.documentElement.classList.contains('matrix');
 function applyTheme(id?: string): void {
   setTheme(id);
   panel.applyTheme();
+  rain.set(matrixShown() && workspace.settings.matrixRain);
 }
 onSystemTheme(() => applyTheme());
 applyTheme();
@@ -120,6 +124,7 @@ async function loadSettings(): Promise<void> {
   workspace.settings = settings;
   applyTheme();
   editors.applySettings();
+  explorer.setRabbit(matrixShown() ? () => void pour() : undefined);
   const keymap = keymapOf(settings.keymap);
   keymaps.set(keymap);
   status.keymap.textContent = keymap === 'default' ? '' : KEYMAPS[keymap].label;
@@ -292,7 +297,7 @@ async function renderWelcome(): Promise<void> {
 }
 
 // ---- commandes ----
-const commands: Record<string, { label: string; keys?: string; run: () => unknown }> = {
+const commands: Record<string, { label: string; keys?: string; hidden?: () => boolean; run: () => unknown }> = {
   'folder.open': { label: 'Ouvrir un dossier…', keys: 'ctrl+o', run: () => openFolder() },
   'folder.openRemote': { label: 'Ouvrir un dossier distant (SSH)…', keys: 'ctrl+shift+r', run: async () => {
     const folder = await remote.choose();
@@ -364,6 +369,8 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'theme.pick': { label: 'Choisir un thème de couleurs…', run: pickTheme },
   'keymap.pick': { label: 'Raccourcis clavier : par défaut, Neovim ou Emacs…', run: pickKeymap },
   'theme.create': { label: 'Personnaliser le thème de couleurs…', run: createTheme },
+  matrix: { label: '', hidden: () => true, run: () => wakeUp(() => chooseTheme(SECRET_THEME)) },
+  'matrix.rain': { label: 'Pluie de code derrière l’éditeur : activer ou couper', hidden: () => !matrixShown(), run: toggleRain },
   'tools.show': { label: 'Outils de langage', run: () => showView('tools') },
 };
 // « + » demande Maj sur la rangée du haut, pas sur le pavé numérique ; en AZERTY, les chiffres se tapent avec Maj et « \ » avec AltGr.
@@ -387,11 +394,23 @@ async function pickTheme(): Promise<void> {
   const id = await pick('Thème de couleurs (flèches pour l’aperçu)', [
     { value: 'auto', label: 'Automatique', detail: 'clair ou sombre, comme le système' },
     ...Object.entries(own).map(([value, t]) => ({ value, label: t.label || value, detail: 'personnalisé' })),
-    ...Object.entries(BUILTIN).filter(([k]) => !Object.hasOwn(own, k)).map(([value, t]) => ({ value, label: t.label, detail: t.base === 'light' ? 'clair' : 'sombre' })),
+    ...Object.entries(BUILTIN).filter(([k]) => !Object.hasOwn(own, k) && (k !== SECRET_THEME || unlocked() || workspace.settings.theme === k)).map(([value, t]) => ({ value, label: t.label, detail: t.base === 'light' ? 'clair' : 'sombre' })),
   ], { selected: workspace.settings.theme, onActive: applyTheme });
-  if (id) await attempt(() => api.chooseTheme(id));
+  if (id) await chooseTheme(id);
+  else await loadSettings();
+}
+
+async function chooseTheme(id: string): Promise<void> {
+  await attempt(() => api.chooseTheme(id));
   await loadSettings();
-  if (id && workspace.settings.theme !== id) toast('Les réglages de ce projet imposent un autre thème.');
+  if (workspace.settings.theme !== id) toast('Les réglages de ce projet imposent un autre thème.');
+}
+
+async function toggleRain(): Promise<void> {
+  const on = !workspace.settings.matrixRain;
+  await api.setMatrixRain(on);
+  await loadSettings();
+  if (workspace.settings.matrixRain !== on) toast('Les réglages de ce projet imposent ce choix.');
 }
 
 async function pickKeymap(): Promise<void> {
@@ -446,7 +465,7 @@ async function goToSymbol(): Promise<void> {
 }
 
 async function palette(): Promise<void> {
-  const id = await pick('Commande', Object.entries(commands).map(([value, c]) => ({ value, label: c.label, detail: c.keys?.replace('shift', 'maj') })));
+  const id = await pick('Commande', Object.entries(commands).filter(([, c]) => !c.hidden?.()).map(([value, c]) => ({ value, label: c.label, detail: c.keys?.replace('shift', 'maj') })), { secret: 'matrix' });
   if (id) runCommand(id);
 }
 

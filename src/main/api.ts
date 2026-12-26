@@ -230,6 +230,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
       return remote.call('settings');
     },
     chooseTheme: (id: string) => saveUserSetting('theme', id),
+    setMatrixRain: (on: boolean) => saveUserSetting('matrixRain', on),
     saveGlobalTestCommands: (language: Language, value: unknown) => saveGlobalTestCommands(language, value),
     chooseKeymap: (id: Keymap) => saveUserSetting('keymap', id),
     /** Ajoute un thème aux réglages utilisateur et le choisit. */

@@ -39,8 +39,11 @@ export const BUILTIN: Record<string, Theme> = {
   'solarized-dark': theme('Solarized sombre', 'dark', '002b36 05313d 00252f 17505e c3cfcf 8ea3a6 2aa198 00171c 0b3d4a 11505c f0716e d3a21a a3b81b', '7f9599 a3b81b 2aa198 e07bb0 d3a21a 4aa3df 93a1a1'),
   'solarized-light': theme('Solarized clair', 'light', 'fdf6e3 f3ecd9 f7f0dd dcd3b8 3f5259 5d6c70 1a6f9e ffffff e9e1cb d3dfd9 c22b28 8b6700 5d6e00', '6d7a7a 5d6e00 1f7a73 b0307a 8b6700 1a6f9e 4c5f66'),
   'github-light': theme('GitHub clair', 'light', 'ffffff f6f8fa f6f8fa d1d9e0 1f2328 59636e 0969da ffffff e9edf1 cfe4ff c21c27 8a5b00 1a7f37', '59636e cf222e 0a3069 0550ae 953800 1f2328 0550ae'),
+  matrix: theme('Matrix', 'dark', '050a06 08110a 030704 1a3a22 b8f5c4 74b483 00ff66 001a08 0f2716 14532a ff6b6b e6d84a 5dff8f', '62a070 00ff66 d2ff8a 7dffd0 8df5ff c8ffd4 7fcf90'),
   contraste: theme('Contraste élevé', 'dark', '000000 000000 000000 8a8a8a ffffff dddddd ffd400 000000 2b2b2b 004a8f ff8a8a ffd400 6dff6d', 'a8d8a8 7cc7ff ffb38a c8ffb0 5fffd7 d0ecff ffffff'),
 };
+/** Absent des listes tant qu'on ne l'a pas trouvé. */
+export const SECRET_THEME = 'matrix';
 
 const HEX = /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/i;
 /** Monaco n'accepte pas la forme courte #rgb. */
