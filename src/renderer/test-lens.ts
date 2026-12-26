@@ -1,6 +1,7 @@
 /** Boutons au-dessus des tests : lancer, déboguer, mesurer, et dernier résultat. */
 import * as monaco from 'monaco-editor';
 import { isTestFile, testLines } from '../shared/test-lines';
+import { runnerName } from '../shared/test-setup';
 import type { TestItem } from '../shared/types';
 import { dirname, languageOf, relative, workspace } from './context';
 import type { EditorArea } from './editor';
@@ -24,11 +25,12 @@ export class TestLenses {
           const range = new monaco.Range(line, 1, line, 1);
           const button = (id: string, title: string, tooltip: string) => ({ range, command: { id: 'triskell.test', title, tooltip, arguments: [id, item] } });
           const { state, ms } = tests.result(item);
+          const by = (purpose: 'run' | 'debug' | 'coverage') => runnerName(workspace.settings, item.language, !!workspace.remote, purpose);
           const all = { go: 'le paquet', python: 'le fichier', perl: '' }[item.language];
           return [
-            button('run', `$(play) Lancer${item.name || !all ? '' : ` ${all}`}`, 'Enregistre puis lance'),
-            button('debug', '$(debug-alt) Déboguer', 'S’arrête aux points d’arrêt'),
-            button('coverage', '$(run-coverage) Couverture', 'Lance et marque les lignes atteintes'),
+            button('run', `$(play) Lancer${item.name || !all ? '' : ` ${all}`}`, `Enregistre puis lance (${by('run')})`),
+            button('debug', '$(debug-alt) Déboguer', `S’arrête aux points d’arrêt (${by('debug')})`),
+            button('coverage', '$(run-coverage) Couverture', `Lance et marque les lignes atteintes (${by('coverage')})`),
             ...(state === 'unknown' ? [] : [button('output', `$(${ICONS[state]}${state === 'running' ? '~spin' : ''}) ${NAMES[state][0].toUpperCase()}${NAMES[state].slice(1)}${ms ? ` en ${ms} ms` : ''}`, 'Voir la sortie du dernier lancement')]),
           ];
         });

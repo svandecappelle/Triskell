@@ -1357,6 +1357,62 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
     expect(errors).toEqual([]);
   });
 
+  test('assistant des commandes de test : propositions, réglages écrits, lanceur annoncé', async (ctx) => {
+    const root = project();
+    const bin = tempDir('triskell-scripts-');
+    // Reçoit les arguments du vrai script ; « go test » fait le travail.
+    writeFileSync(join(bin, 'make_local_go_tests.sh'), '#!/bin/sh\nfor a; do case $a in --run=*) r=${a#--run=};; esac; done\necho "SCRIPT $GOLANGCI_LINT_DISABLE $*"\nexec go test -v -run "$r" "./$a"\n', { mode: 0o755 });
+    mkdirSync(join(root, '.triskell'));
+    const file = join(root, '.triskell', 'settings.json');
+    writeFileSync(file, JSON.stringify({ tabSize: 2, testCommands: { go: { command: 'exit 7 # {Dir}', remote: true } } }));
+    const { page, errors, shot } = await launch(ctx, root, { env: { PATH: `${bin}:${process.env.PATH}` } });
+    const runner = page.locator('.runners button', { hasText: 'Go' });
+    await page.click('.activity [title="Tests"]');
+    await runner.waitFor();
+    expect(await runner.innerText()).toBe('Go : exit ; débogage : lanceur intégré ; couverture : lanceur intégré');
+    await runner.click();
+    const dialog = page.locator('.test-setup');
+    const area = (label: string) => dialog.locator('label', { hasText: label }).locator('textarea');
+    expect(await area('Lancer un test').inputValue()).toBe('exit 7 # {Dir}');
+    // Une commande incomplète ne s'enregistre pas.
+    await area('Déboguer').fill('dlv test');
+    await dialog.locator('text=Il manque {Port}').waitFor();
+    expect(await dialog.locator('button[type=submit]').isDisabled()).toBe(true);
+    await area('Déboguer').fill('');
+    // Seules les cases vides sont remplies.
+    await dialog.locator('button:has-text("Remplir les cases vides avec make_local_go_tests.sh")').click();
+    expect(await area('Lancer un test').inputValue()).toBe('exit 7 # {Dir}');
+    expect(await area('Déboguer').inputValue()).toContain('--listen=:{Port}');
+    expect(await area('Couverture d’un test').inputValue()).toContain('{Profile}');
+    await shot('assistant-tests');
+    await area('Lancer un test').fill("GOLANGCI_LINT_DISABLE=yes make_local_go_tests.sh\n --run='^{TestName}$' {Dir}");
+    await dialog.locator('button[type=submit]').click();
+    await dialog.waitFor({ state: 'detached' });
+    await until(async () => (await runner.innerText()) === 'Go : make_local_go_tests.sh', 'lanceur annoncé');
+    const saved = JSON.parse(readFileSync(file, 'utf8'));
+    expect(saved).toMatchObject({ tabSize: 2, testCommands: { go: { command: "GOLANGCI_LINT_DISABLE=yes make_local_go_tests.sh --run='^{TestName}$' {Dir}", remote: true } } });
+    await shot('assistant-lanceurs');
+
+    // Le réglage sert aussitôt.
+    await openFile(page, 'main_test.go');
+    await cursor(page, 5);
+    await page.keyboard.press('Control+F10');
+    await page.locator('.codelens-decoration a').filter({ hasText: 'Réussi' }).waitFor({ timeout: 30_000 });
+    expect((await page.locator('.term:not([hidden]) .xterm-rows').innerText()).replace(/\s+/g, ' ')).toContain('SCRIPT yes --run=^TestAdd$ .');
+
+    // Tout vider : lanceur intégré, et le script est signalé.
+    await page.evaluate(() => (window as any).__triskell.runCommand('test.configure'));
+    await dialog.waitFor();
+    for (const a of await dialog.locator('textarea').all()) await a.fill('');
+    await dialog.locator('button[type=submit]').click();
+    await until(async () => (await runner.innerText()) === 'Go : lanceur intégré (make_local_go_tests.sh disponible)', 'lanceur intégré');
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ tabSize: 2, testCommands: {} });
+    await runner.click();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    expect(errors).toEqual([]);
+  });
+
   test('vue SQL : conteneur du projet, tables suivies en direct, requêtes', async (ctx) => {
     const root = project();
     const bin = tempDir('triskell-docker-');

@@ -1,6 +1,8 @@
-import type { CoverageReport, FileCoverage, TestEvent, TestItem, TestState, Task } from '../shared/types';
+import { BUILT_IN, runnerName, type TestScripts } from '../shared/test-setup';
+import type { CoverageReport, FileCoverage, Language, TestEvent, TestItem, TestState, Task } from '../shared/types';
 import { commandResults, readTestOutput, testCommand } from '../shared/test-command';
 import { api, on, relative, workspace } from './context';
+import { LANGUAGES, openTestSetup } from './test-setup';
 import { attempt, h, icon, iconButton, toast } from './ui';
 
 export const ICONS: Record<TestState, string> = { unknown: 'circle-outline', running: 'loading', passed: 'pass', failed: 'error', skipped: 'debug-step-over' };
@@ -24,6 +26,11 @@ export class TestsView {
   private readonly list = h('div', { class: 'tree' });
   private readonly failedButton = iconButton('debug-rerun', 'Relancer les tests en échec', () => void this.runFailed());
   private readonly summary = h('p', { class: 'hint' });
+  /** Ce que lancera chaque bouton : script ou lanceur intégré. */
+  private readonly runners = h('div', { class: 'runners' });
+  private scripts: TestScripts = {};
+  /** Relit les réglages écrits par l'assistant. */
+  onSettings: () => Promise<unknown> = async () => {};
   private items: TestItem[] = [];
   private results = new Map<string, TestEvent>();
   private errors: string[] = [];
@@ -42,8 +49,9 @@ export class TestsView {
         this.failedButton,
         iconButton('run-all-coverage', 'Lancer tous les tests avec la couverture', () => void this.runAll(true)),
         iconButton('debug-stop', 'Arrêter', () => void this.stop()),
+        iconButton('settings-gear', 'Configurer les commandes de test', () => void this.configure()),
         iconButton('refresh', 'Rechercher les tests', () => void this.discover())),
-      this.summary, this.list, this.coverage);
+      this.summary, this.runners, this.list, this.coverage);
     on('test-event', (e) => {
       this.results.set(e.id, { ...this.results.get(e.id), ...e });
       this.schedule();
@@ -63,10 +71,35 @@ export class TestsView {
   async discover(): Promise<void> {
     if (!workspace.trusted) return void (this.summary.textContent = 'Tests désactivés : ce dossier n’est pas approuvé.');
     this.summary.textContent = 'Recherche des tests…';
-    const found = await attempt(() => api.testDiscover());
+    const [found, scripts] = await Promise.all([attempt(() => api.testDiscover()), api.testScripts().catch(() => ({}))]);
+    this.scripts = scripts;
     this.items = found?.items ?? [];
     this.errors = found?.errors ?? [];
     this.render();
+  }
+
+  async configure(language?: Language): Promise<void> {
+    if (!workspace.trusted) return toast('Ce dossier n’est pas approuvé');
+    this.scripts = (await attempt(() => api.testScripts())) ?? {};
+    const present = [...new Set(this.items.map((i) => i.language))];
+    const all = present.length ? present : (Object.keys(LANGUAGES) as Language[]);
+    openTestSetup(language ? [language, ...all.filter((l) => l !== language)] : all, this.scripts, () => this.onSettings());
+  }
+
+  /** Les réglages ont changé. */
+  refresh(): void {
+    this.render();
+  }
+
+  private showRunners(): void {
+    const remote = !!workspace.remote;
+    this.runners.replaceChildren(...[...new Set(this.items.map((i) => i.language))].map((l) => {
+      const [run, debug, coverage] = (['run', 'debug', 'coverage'] as const).map((p) => runnerName(workspace.settings, l, remote, p));
+      const text = run === debug && run === coverage ? run : `${run} ; débogage : ${debug} ; couverture : ${coverage}`;
+      const unused = !!this.scripts[l] && runnerName(workspace.settings, l, remote) === BUILT_IN;
+      return h('button', { title: 'Configurer les commandes de test', onclick: () => void this.configure(l) },
+        h('strong', {}, `${LANGUAGES[l]} : `), text, unused && h('em', {}, ` (${this.scripts[l]} disponible)`));
+    }));
   }
 
   async runAll(coverage = false): Promise<void> {
@@ -235,6 +268,7 @@ export class TestsView {
   private render(): void {
     this.onResults();
     this.failedButton.disabled = !this.failed().length;
+    this.showRunners();
     const leaves = this.items.filter((i) => i.name || i.language === 'perl');
     const count = (s: TestState) => leaves.filter((i) => this.results.get(i.id)?.state === s).length;
     this.summary.textContent = !leaves.length ? 'Aucun test trouvé.' : `${count('passed')} réussi(s), ${count('failed')} en échec, ${count('skipped')} ignoré(s) sur ${leaves.length}${this.busy ? ' — en cours' : ''}`;

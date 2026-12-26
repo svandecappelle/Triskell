@@ -116,6 +116,7 @@ async function loadSettings(): Promise<void> {
   editors.applySettings();
   zoom.refresh();
   debug.applySettings();
+  tests.refresh();
 }
 
 // ---- liaisons ----
@@ -177,6 +178,7 @@ git.onStatus = (s) => {
 };
 tests.onOutput = (text) => (panel.setOutput(text), panel.show('output'));
 tests.onCommand = (task) => panel.runTests(task);
+tests.onSettings = loadSettings;
 tests.onStopCommand = () => panel.stopTests();
 panel.onRerunTests = tests.rerun;
 debug.onCommand = (task, watch) => panel.runTests(task, watch);
@@ -334,6 +336,7 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   'debug.stepOut': { label: 'Sortir de la fonction', keys: 'shift+f11', run: () => debug.step('stepOut') },
   'view.database': { label: 'Base de données (SQL)', run: () => panel.show('database') },
   'view.journal': { label: 'Journal des erreurs', run: () => panel.show('journal') },
+  'test.configure': { label: 'Configurer les commandes de test…', run: () => tests.configure() },
   'test.all': { label: 'Lancer tous les tests', run: () => (showView('tests'), tests.runAll()) },
   'test.failed': { label: 'Relancer les tests en échec', keys: 'ctrl+shift+f10', run: () => (showView('tests'), tests.runFailed()) },
   'test.cursor': { label: 'Lancer le test sous le curseur', keys: 'ctrl+f10', run: () => testLenses.runAtCursor() },

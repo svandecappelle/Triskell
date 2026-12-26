@@ -141,6 +141,9 @@ Les fichiers modifiés sont enregistrés avant chaque lancement.
 
 ### Commande de test personnalisée
 
+**L'assistant** (roue dentée de la vue Tests, ou **Configurer les commandes de test** dans la palette) écrit ces réglages pour vous. S'il trouve `make_local_tests.sh`, il propose les commandes de lancement, de débogage et de couverture en Go, et de lancement en Python et Perl. Il garde ce qui est déjà rempli.
+La vue Tests indique, pour chaque langage, si c'est votre commande ou le lanceur intégré qui servira ; les bulles des boutons au-dessus des tests aussi.
+
 `testCommands` remplace le lanceur d'un langage (`go`, `python`, `perl`) par votre commande, lue par `/bin/sh`. Par exemple avec `make_local_go_tests.sh` :
 
 ```json
@@ -148,7 +151,7 @@ Les fichiers modifiés sont enregistrés avant chaque lancement.
   "testCommands": {
     "go": {
       "command": "GOLANGCI_LINT_DISABLE=yes make_local_go_tests.sh --test-verbose --run='^{TestName}$' {Dir}",
-      "all": "make_local_go_tests.sh --test-verbose"
+      "all": "GOLANGCI_LINT_DISABLE=yes make_local_go_tests.sh --test-verbose"
     },
     "python": "pytest -v {File}::{TestName}"
   }
@@ -157,6 +160,7 @@ Les fichiers modifiés sont enregistrés avant chaque lancement.
 
 - `{File}` : fichier du test. `{Dir}` : son dossier, pour les outils qui refusent un fichier. Les deux partent du dossier du projet, ou du module Go s'il est dans un sous-dossier ; la commande y est lancée.
 - `{TestName}` : nom du test. Pour un paquet Go entier, il vaut `.*` ; pour un fichier Python entier, `::{TestName}` est retiré.
+- `GOLANGCI_LINT_DISABLE=yes` : sinon, une remarque de golangci-lint arrête `make_local_go_tests.sh` avant les tests, qui sont alors tous marqués en échec.
 - `all` (facultatif) : lance tous les tests en une fois, sans paramètre. Sinon, la commande est lancée paquet par paquet ou fichier par fichier.
 - Dossier ouvert en SSH : la commande tourne sur le serveur, avec l'environnement du serveur. `remote` (facultatif) règle ce cas : `true` (par défaut) pour la même commande, `false` pour le lanceur intégré, une autre commande, ou un objet avec `command` et `all`.
 - La commande tourne dans un terminal, qui indique la machine et où l'on peut répondre à ses questions. « Arrêter » lui envoie Ctrl+C.

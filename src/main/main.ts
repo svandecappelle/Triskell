@@ -94,6 +94,7 @@ function menu(window: BrowserWindow, recents?: Recents): Menu {
         sep,
         item('Lancer le test sous le curseur', 'test.cursor', 'Ctrl+F10'),
         item('Lancer tous les tests', 'test.all'),
+        item('Configurer les commandes de test…', 'test.configure'),
         item('Relancer les tests en échec', 'test.failed', 'Ctrl+Shift+F10'),
         item('Lancer tous les tests avec la couverture', 'test.coverage'),
         item('Nouveau terminal', 'terminal.new', 'Ctrl+Shift+T'),
