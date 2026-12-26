@@ -8,6 +8,7 @@ import * as files from './files';
 import * as git from './git';
 import type { SearchOptions, SearchResult } from '../shared/search';
 import { quote } from '../shared/text';
+import { type Program, TERMINALS } from './load';
 import { Processes } from './processes';
 import { Analyzer, byteOffset, type Generated, type GoInterface } from '../go-lsp/analyze';
 import { missingServers, resourcesDir, serverSpecs } from './servers';
@@ -110,7 +111,7 @@ export function createWorkspace(host: WorkspaceHost) {
     async lspStart(id: string): Promise<number> {
       const found = serverSpecs(trustedRoot(), settings()).find((s) => s.server.id === id);
       if (!found) throw new Error(`Serveur indisponible : ${id}`);
-      return processes.start(found.spec);
+      return processes.start(found.spec, id);
     },
     async debugStart(req: DebugRequest) {
       const plan = debugPlan(trustedRoot(), settings(), req);
@@ -283,6 +284,11 @@ export function createWorkspace(host: WorkspaceHost) {
       terms.set(id, { cwd, pidFile });
       return { cwd, script };
     },
+    /** Programmes à nommer dans la charge. */
+    programs: (): Program[] => [...processes.list(), ...[...terms.values()].flatMap((t) => {
+      const pid = t.pid ?? (t.pidFile && existsSync(t.pidFile) ? Number(readFileSync(t.pidFile, 'utf8')) : 0);
+      return pid ? [{ pid, label: TERMINALS }] : [];
+    })],
     termPid: (id: number, pid: number) => void (terms.has(id) && (terms.get(id)!.pid = pid)),
   };
   return { methods, control };

@@ -5,10 +5,11 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import * as pty from 'node-pty';
 import { parseRemote, remoteUri, sshTarget } from '../shared/remote';
-import type { Language, FileData, Forward, MainEvents, ServerPort, Session, Settings, Task } from '../shared/types';
+import type { Language, FileData, Forward, Load, MainEvents, ServerPort, Session, Settings, Task } from '../shared/types';
 import type { Keymap } from '../shared/keymap';
 import type { CustomTheme } from '../shared/themes';
 import * as files from './files';
+import { LoadMeter, TERMINALS } from './load';
 import { addFile, addFolder, recentFolders, recentItems, type RecentState } from './recent';
 import { answers, knownHosts, RemoteHost } from './remote';
 import { Sessions } from './session';
@@ -48,6 +49,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
   const terms = new Map<number, pty.IPty>();
   const questions = new Map<number, (answer: string | null) => void>();
   let nextQuestion = 0;
+  const meter = new LoadMeter('Triskell');
   const sessions = new Sessions(join(userData, 'sessions'));
 
   const workspace = () => {
@@ -221,6 +223,10 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
       questions.get(id)?.(answer);
       questions.delete(id);
     },
+
+    // ---- charge ----
+    load: (): Load | null => meter.read([...local.control.programs(), ...[...terms.values()].map(({ pid }) => ({ pid, label: TERMINALS }))]),
+    serverLoad: (): Promise<Load | null> => connected().call('load'),
 
     // ---- réglages ----
     async settings(): Promise<Settings> {

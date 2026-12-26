@@ -229,6 +229,24 @@ export interface Forward {
   target: string;
   local: number;
 }
+/** Part d'un programme dans la charge ; `cpu` : 100 = un cœur, null si pas encore mesuré ; `memory` en octets. */
+export interface LoadPart {
+  label: string;
+  cpu: number | null;
+  memory: number;
+  /** Nombre de processus. */
+  count: number;
+}
+/** Charge de Triskell et de ce qu'il a lancé sur une machine. */
+export interface Load {
+  cpu: number | null;
+  memory: number;
+  parts: LoadPart[];
+  cores: number;
+  /** Mémoire de la machine. */
+  free: number;
+  total: number;
+}
 export interface ServerPort {
   port: number;
   /** Programme ou conteneur, si connu. */

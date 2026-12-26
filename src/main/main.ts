@@ -108,6 +108,7 @@ function menu(window: BrowserWindow, recents?: Recents): Menu {
         item('Partager l’éditeur en deux', 'editor.split', 'Ctrl+\\'),
         item('Déplacer l’onglet de l’autre côté', 'editor.moveAside'),
         item('Panneau inférieur', 'view.panel', 'Ctrl+J'),
+        item('Charge de Triskell (processeur et mémoire)', 'view.load'),
         sep,
         item('Choisir un thème…', 'theme.pick'),
         item('Personnaliser le thème…', 'theme.create'),

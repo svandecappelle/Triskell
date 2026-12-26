@@ -152,6 +152,12 @@ L'onglet **Journal** du panneau du bas garde les messages d'erreur affichés par
 
 Les 200 dernières erreurs sont gardées sur le poste, rien n'est envoyé. Avant de copier le journal pour quelqu'un, relisez-le : un message peut citer un chemin ou une adresse. La sortie des tâches et des tests reste dans leur terminal.
 
+## Charge de Triskell
+
+La barre d'état montre le processeur et la mémoire utilisés par Triskell et par tout ce qu'il a lancé : serveurs de langage, terminaux, tests, débogueur. Dossier ouvert en SSH, un second résumé donne ceux de l'agent sur le serveur. Dans une fenêtre étroite, seule l'icône reste.
+
+Un clic (ou **Affichage > Charge de Triskell**) ouvre le détail par programme, ainsi que la mémoire disponible sur chaque machine. 100 % de processeur correspond à un cœur entier. La mémoire est celle propre à chaque programme, sans les bibliothèques partagées.
+
 ## Reprise de session
 
 En rouvrant un dossier, vous retrouvez ses onglets, la position du curseur, les points d'arrêt et le texte non enregistré, même après un arrêt brutal.

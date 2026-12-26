@@ -31,11 +31,12 @@ async function clean(group: number, dir: string): Promise<void> {
 
 export class Processes {
   private next = 0;
-  private live = new Map<number, { child?: ChildProcess; write: (b: Buffer) => void; socket?: Socket }>();
+  private live = new Map<number, { label?: string; child?: ChildProcess; write: (b: Buffer) => void; socket?: Socket }>();
 
   constructor(private readonly emit: Emit) {}
 
-  async start(spec: ProcSpec): Promise<number> {
+  /** `label` : nom montré dans la charge. */
+  async start(spec: ProcSpec, label = 'Débogueur'): Promise<number> {
     const id = ++this.next;
     const child = spawn(spec.command, spec.args, { cwd: spec.cwd, env: { ...process.env, ...spec.env }, stdio: 'pipe', detached: !!spec.temp && process.platform !== 'win32' });
     const decoder = new MessageDecoder((msg) => this.emit('proc-message', { id, msg }));
@@ -55,13 +56,13 @@ export class Processes {
     });
     if (!spec.tcp) {
       child.stdout.on('data', (d: Buffer) => decoder.push(d));
-      this.live.set(id, { child, write: (b) => child.stdin.write(b) });
+      this.live.set(id, { label, child, write: (b) => child.stdin.write(b) });
       return id;
     }
     const socket = await this.connectTo(child, spec.tcp, log);
     socket.on('data', (d: Buffer) => decoder.push(d));
     socket.on('error', () => {});
-    this.live.set(id, { child, socket, write: (b) => socket.write(b) });
+    this.live.set(id, { label, child, socket, write: (b) => socket.write(b) });
     return id;
   }
 
@@ -106,6 +107,11 @@ export class Processes {
         socket.once('error', (e) => fail(e.message));
       });
     });
+  }
+
+  /** Programmes en cours. */
+  list(): { pid: number; label: string }[] {
+    return [...this.live.values()].flatMap(({ child, label }) => (child?.pid ? [{ pid: child.pid, label: label! }] : []));
   }
 
   send(id: number, msg: unknown): void {

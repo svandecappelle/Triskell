@@ -4,6 +4,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadShellEnv } from '../main/env';
+import { LoadMeter } from '../main/load';
 import { userSettings } from '../main/settings';
 import { createWorkspace } from '../main/workspace';
 import { AGENT_READY, type AgentRequest } from '../shared/agent';
@@ -26,6 +27,7 @@ const { methods, control } = createWorkspace({
   runDir,
 });
 
+const meter = new LoadMeter('Agent Triskell');
 const home = (path: string) => path.replace(/^~(?=\/|$)/, homedir());
 const own = {
   ping: () => null,
@@ -42,6 +44,7 @@ const own = {
     return { path: real, names: entries.filter((_, i) => kept[i]).map((e) => e.name).sort((a, b) => Number(a.startsWith('.')) - Number(b.startsWith('.')) || a.localeCompare(b)) };
   },
   ports: serverPorts,
+  load: () => meter.read(control.programs()),
   userSettings: (settings: Partial<Settings>) => void (fromDesk = settings),
   open: control.open,
   termPrepare: control.termPrepare,

@@ -16,6 +16,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [x] **16. Assistant des commandes de test** : remplir les commandes de lancement, de débogage et de couverture à partir de modèles, et dire avant de lancer si c'est votre commande ou le lanceur intégré qui servira.
 - [ ] **17. Vue Docker** : conteneurs du serveur, journaux, terminal, redémarrage, redirection de port.
 - [ ] **18. Requêtes HTTP** : appels écrits dans un fichier `.http`, réponse affichée à côté.
+- [x] **22. Charge de Triskell** : processeur et mémoire, sur le poste et sur le serveur SSH.
 
 ## Par langage
 

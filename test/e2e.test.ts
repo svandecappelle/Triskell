@@ -450,6 +450,36 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
+  test('charge : résumé, détail par programme, fermeture au clavier', async (ctx) => {
+    const { expect } = ctx;
+    const { page, errors, shot } = await launch(ctx, project());
+    await openFile(page, 'app.py');
+    await ready(page, 'basedpyright');
+    await page.keyboard.press('Control+Shift+T');
+    await page.waitForSelector('.term .xterm-rows');
+    await page.keyboard.type('while :; do :; done\n');
+    const button = page.locator('.status .load');
+    await until(async () => /^\d+ % · [\d,]+ [MG]o$/.test((await button.textContent()) ?? ''), 'résumé');
+    await button.click();
+    const row = (label: RegExp) => page.locator('.load-detail tr').filter({ has: page.locator('th', { hasText: label }) });
+    // La boucle du terminal occupe un cœur ; elle est comptée avec les terminaux, pas avec Triskell.
+    await until(async () => Number.parseInt(await row(/^Terminaux/).locator('td').first().innerText()) > 30, 'charge du terminal');
+    expect(await row(/^Triskell \(\d+\)$/).count()).toBe(1);
+    expect(await row(/^basedpyright/).count()).toBe(1);
+    expect(await page.locator('.load-detail h3').allTextContents()).toEqual(['Ce poste']);
+    expect(await page.locator('.dialog').evaluate((d) => d.scrollTop)).toBe(0);
+    await shot('charge');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.overlay', { state: 'detached' });
+    // Fenêtre étroite : l'icône seule.
+    const figures = page.locator('.status .load > span:not(.codicon)');
+    expect(await figures.isVisible()).toBe(false);
+    await page.setViewportSize({ width: 1400, height: 800 });
+    await figures.waitFor();
+    await shot('charge-barre');
+    expect(errors).toEqual([]);
+  });
+
   test('secret : mot de la palette, pilules, thème, lapin et pluie de fond', async (ctx) => {
     const { expect } = ctx;
     const root = project();
@@ -2635,6 +2665,19 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     await shot('ssh');
 
     const call = (method: string, ...args: unknown[]) => page.evaluate(([m, a]) => (window as any).triskell.call(m, a), [method, args] as const);
+    // Charge de l'agent et de ce qu'il a lancé, terminal compris bien qu'il n'en descende pas.
+    await page.click('.status .load');
+    await page.waitForSelector('.load-detail h3:text-is("Serveur essai")');
+    await until(async () => (await page.locator('.load-detail th:has-text("Terminaux et tâches")').count()) === 2, 'terminal des deux côtés');
+    const load = await call('serverLoad');
+    expect(load.parts.map((p: any) => p.label)).toEqual(expect.arrayContaining(['Agent Triskell', 'basedpyright', 'perlnavigator', 'Terminaux et tâches']));
+    expect(load.memory).toBeGreaterThan(50 * 2 ** 20);
+    const desk = await call('load');
+    expect(desk.parts.map((p: any) => p.label)).toEqual(expect.arrayContaining(['Triskell', 'Connexion SSH', 'Terminaux et tâches']));
+    expect(desk.parts.map((p: any) => p.label)).not.toContain('basedpyright');
+    await shot('ssh-charge');
+    await page.keyboard.press('Escape');
+
     const task = { name: 'tache', command: 'sleep 300 & echo $! > enfant; wait', cwd: root, source: 'settings' };
     const id = await call('termCreate', 80, 24, task);
     const child = Number(await until(() => existsSync(join(root, 'enfant')) && readFileSync(join(root, 'enfant'), 'utf8').trim(), 'tâche'));
@@ -2670,6 +2713,7 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     await page.waitForTimeout(300);
     await shot('ssh-perdue');
     expect(await page.locator('.server .codicon-error').count()).toBeGreaterThan(0);
+    await page.waitForSelector('.status .load .codicon-server', { state: 'detached' });
     await page.click('.remote-lost button');
     await page.waitForSelector('.remote-lost', { state: 'hidden', timeout: 20_000 });
     await until(async () => (await value(page)) === 'perdu = 0\n', 'texte retrouvé');
