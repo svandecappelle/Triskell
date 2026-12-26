@@ -3,6 +3,7 @@ import { dialog, shell, type BrowserWindow } from 'electron';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import * as pty from 'node-pty';
 import { parseRemote, remoteUri, sshTarget } from '../shared/remote';
 import type { Language, FileData, Forward, Load, MainEvents, ServerPort, Session, Settings, Task } from '../shared/types';
@@ -19,6 +20,9 @@ import { createWorkspace, type Workspace } from './workspace';
 interface State extends RecentState {
   trusted: string[];
 }
+
+/** Intervalle des mesures de charge, en ms. */
+const EVERY = 2000;
 
 /** `onRecent` : les dossiers ou fichiers récents ont changé. */
 export function createApi(window: BrowserWindow, userData: string, onRecent: () => void) {
@@ -224,10 +228,6 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
       questions.delete(id);
     },
 
-    // ---- charge ----
-    load: (): Load | null => meter.read([...local.control.programs(), ...[...terms.values()].map(({ pid }) => ({ pid, label: TERMINALS }))]),
-    serverLoad: (): Promise<Load | null> => connected().call('load'),
-
     // ---- réglages ----
     async settings(): Promise<Settings> {
       // Connexion perdue : les réglages du poste suffisent à l'affichage.
@@ -299,7 +299,30 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     termKill: (id: number) => terms.get(id)?.kill(),
   };
 
+  // ---- charge ----
+  // Mesurée ici et non dans l'interface, dont les minuteries ralentissent quand la fenêtre est masquée.
+  let measuring: NodeJS.Timeout | undefined;
+  let answering = false;
+  async function serverLoad(host: RemoteHost): Promise<Load | null> {
+    if (answering) return null;
+    answering = true;
+    const answer = (host.call('load') as Promise<Load | null>).catch(() => null).finally(() => (answering = false));
+    // Une connexion lente ne retarde pas la mesure du poste.
+    return Promise.race([answer, delay(1500, null)]);
+  }
+  async function measure(): Promise<void> {
+    const at = Date.now();
+    const desk = meter.read([...local.control.programs(), ...[...terms.values()].map(({ pid }) => ({ pid, label: TERMINALS }))]);
+    const host = remote;
+    const server = host?.alive ? await serverLoad(host) : null;
+    if (window.isDestroyed()) return;
+    emit('load', { at, host: host?.host ?? null, desk, server });
+    measuring = setTimeout(() => void measure(), Math.max(200, at + EVERY - Date.now()));
+  }
+  void measure();
+
   const dispose = () => {
+    clearTimeout(measuring);
     closeTerms();
     local.control.close();
     connecting?.abort();

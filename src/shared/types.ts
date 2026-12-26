@@ -1,4 +1,5 @@
 import type { Keymap } from './keymap';
+import type { LoadSample } from './load';
 import type { CustomTheme } from './themes';
 
 export type Language = 'go' | 'python' | 'perl';
@@ -266,6 +267,8 @@ export interface MainEvents {
   'term-exit': { id: number; code: number; signal: number };
   'test-event': TestEvent;
   'install-log': string;
+  /** Charge, mesurée toutes les deux secondes. */
+  load: LoadSample;
   /** Étape de la connexion à un serveur ; vide quand elle est finie. */
   'remote-progress': string;
   /** Question de ssh, à laquelle répond remoteAnswer. */

@@ -10,6 +10,7 @@ const events: Record<keyof MainEvents, true> = {
   'term-data': true,
   'term-exit': true,
   'test-event': true,
+  load: true,
   'install-log': true,
   'remote-progress': true,
   'remote-ask': true,

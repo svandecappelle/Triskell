@@ -41,8 +41,8 @@ textarea { resize: vertical; }
 .activity button:hover { color: var(--text); }
 .activity button.active { color: var(--accent); box-shadow: inset 2px 0 var(--accent); }
 .activity .codicon { font-size: 22px; }
-.sidebar { width: 280px; background: var(--side); display: flex; flex-shrink: 0; }
-.view { zoom: var(--zoom-sidebar, 1); flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.sidebar { width: 280px; background: var(--side); display: flex; flex-direction: column; flex-shrink: 0; }
+.view { zoom: var(--zoom-sidebar, 1); flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .view > header { display: flex; align-items: center; gap: 2px; padding: 6px 8px 6px 12px; height: 36px; }
 .view h2 { font-size: 13px; font-weight: 600; margin: 0; flex: 1; }
 .handle { background: var(--line); flex-shrink: 0; position: relative; }
@@ -243,11 +243,24 @@ button.group:hover { background: var(--hover); }
 
 .load { font-variant-numeric: tabular-nums; }
 @media (max-width: 1100px) { .load > span:not(.codicon) { display: none; } }
-.load-detail h3 { font-size: 13px; margin: 14px 0 4px; }
-.load-detail table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.load-detail :is(th, td) { padding: 3px 0; text-align: right; font-weight: normal; border-bottom: 1px solid var(--line); } .load-detail th:first-child { text-align: left; overflow-wrap: anywhere; }
-.load-detail thead th { color: var(--muted); } .load-detail .total > * { font-weight: 600; border-bottom: 0; }
-.load-detail p { color: var(--muted); margin: 2px 0 0; } .dialog:has(.load-detail) { max-height: 80vh; overflow: auto; margin-top: 8vh; } .dialog .hint { padding: 0; margin-top: 12px; }
+:root { --load-desk: #3987e5; --load-server: #d95926; } :root[data-theme='light'] { --load-desk: #2a78d6; --load-server: #cf4f1c; }
+.load-view { zoom: var(--zoom-sidebar, 1); flex: none; max-height: 75%; display: flex; flex-direction: column; min-width: 0; }
+.load-view > header { display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 12px; } .load-view h2 { font-size: 13px; margin: 0; flex: 1; }
+.load-modes { display: flex; } .load-modes button { padding: 1px 8px; border-radius: 0; } .load-modes button:first-child { border-radius: 4px 0 0 4px; } .load-modes button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
+.load-modes [aria-pressed='true'] { background: var(--selection); }
+.load-body { flex: 1; min-height: 0; overflow: hidden auto; padding: 0 12px 6px; scrollbar-gutter: stable; } .load-body .hint { padding: 0; }
+:is(.load-view, .load-tip) .desk { --series: var(--load-desk); } :is(.load-view, .load-tip) .server { --series: var(--load-server); }
+.load-body table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.load-body caption { text-align: left; padding: 2px 0; } .load-body caption::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; background: var(--series); }
+.load-body :is(th, td) { padding: 2px 0 2px 10px; font-weight: normal; text-align: left; vertical-align: top; } .load-body :is(th, td):first-child { padding-left: 0; width: 44%; }
+.load-body thead th, .load-body tfoot td { color: var(--muted); } .load-body tbody th { overflow-wrap: anywhere; line-height: 1.25; }
+.load-track { height: 6px; margin: 1px 0 3px; border-left: 1px solid var(--line); } .load-bar { height: 100%; border-radius: 0 3px 3px 0; background: var(--series); }
+.load-legend { display: flex; gap: 14px; height: 22px; } .load-legend span::before, .load-title .desk::before, .load-title .server::before, .load-key::before { content: ''; display: inline-block; width: 12px; height: 2px; margin-right: 6px; vertical-align: middle; background: var(--series); }
+.load-title { display: flex; gap: 12px; height: 22px; font-variant-numeric: tabular-nums; } .load-title b { flex: 1; font-weight: 600; }
+.load-chart svg { display: block; overflow: visible; } .load-chart text { fill: var(--muted); font-size: 11px; paint-order: stroke; stroke: var(--side); stroke-width: 3px; }
+.load-grid { stroke: var(--line); } .load-cross { stroke: var(--muted); } .load-line { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; } .load-dot { fill: var(--series); stroke: var(--side); stroke-width: 2; }
+.load-tip { position: fixed; z-index: 90; pointer-events: none; background: var(--side); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; box-shadow: 0 8px 24px #0005; font-variant-numeric: tabular-nums; }
+.load-tip small, .load-tip span { color: var(--muted); } .load-tip div { display: flex; align-items: center; gap: 8px; } .load-key::before { margin: 0; flex: none; } .load-part { padding-left: 20px; } .load-part b { font-weight: normal; }
 
 /* Le secret (matrix.ts). */
 .rain { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }

@@ -63,6 +63,8 @@ const activity = h('nav', { class: 'activity', ariaLabel: 'Vues' });
 const sidebar = h('aside', { class: 'sidebar' }, ...Object.values(views).map((v) => v.view.element));
 const ports = new Ports();
 const load = new LoadView();
+load.onToggle = () => runCommand('view.load');
+sidebar.append(load.handle, load.element);
 const status = {
   remote: h('button', { class: 'remote', title: 'Dossier ouvert sur un serveur, par SSH', onclick: () => runCommand('folder.openRemote') }),
   branch: h('button', { onclick: () => void git.switchBranch() }),
@@ -358,7 +360,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'debug.stepIn': { label: 'Entrer dans la fonction', keys: 'f11', run: () => debug.step('stepIn') },
   'debug.stepOut': { label: 'Sortir de la fonction', keys: 'shift+f11', run: () => debug.step('stepOut') },
   'view.database': { label: 'Base de données (SQL)', run: () => panel.show('database') },
-  'view.load': { label: 'Charge de Triskell (processeur et mémoire)', run: () => load.show() },
+  'view.load': { label: 'Charge de Triskell (processeur et mémoire)', run: toggleLoad },
   'view.journal': { label: 'Journal des erreurs', run: () => panel.show('journal') },
   'test.configure': { label: 'Configurer les commandes de test…', run: () => tests.configure() },
   'test.all': { label: 'Lancer tous les tests', run: () => (showView('tests'), tests.runAll()) },
@@ -379,7 +381,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
 };
 // « + » demande Maj sur la rangée du haut, pas sur le pavé numérique ; en AZERTY, les chiffres se tapent avec Maj et « \ » avec AltGr.
 const ALIASES = { 'ctrl++': 'zoom.in', 'ctrl+shift++': 'zoom.in', 'ctrl+à': 'zoom.reset', 'ctrl+shift+0': 'zoom.reset', 'ctrl+*': 'editor.split', 'ctrl+&': 'editor.left', 'ctrl+é': 'editor.right' };
-const NEEDS_NO_FOLDER = new Set(['folder.open', 'folder.openRemote', 'view.panel', 'view.load', 'theme.pick', 'keymap.pick']);
+const NEEDS_NO_FOLDER = new Set(['folder.open', 'folder.openRemote', 'view.panel', 'theme.pick', 'keymap.pick']);
 
 function runCommand(id: string): void {
   if (!workspace.root && !NEEDS_NO_FOLDER.has(id)) return;
@@ -408,6 +410,13 @@ async function chooseTheme(id: string): Promise<void> {
   await attempt(() => api.chooseTheme(id));
   await loadSettings();
   if (workspace.settings.theme !== id) toast('Les réglages de ce projet imposent un autre thème.');
+}
+
+/** La charge est en bas de la barre latérale, sous la vue choisie. */
+function toggleLoad(): void {
+  const shown = load.visible && !sidebar.hidden;
+  if (!shown && sidebar.hidden) showView(activeView);
+  load.show(!shown);
 }
 
 async function toggleRain(): Promise<void> {
@@ -531,4 +540,4 @@ void (async () => {
 })();
 
 // Accès de contrôle pour les tests de bout en bout.
-Object.assign(window, { __triskell: { workspace, editors, lsp, debug, languageOf, runCommand, monaco } });
+Object.assign(window, { __triskell: { load, workspace, editors, lsp, debug, languageOf, runCommand, monaco } });

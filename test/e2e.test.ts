@@ -450,7 +450,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
-  test('charge : résumé, détail par programme, fermeture au clavier', async (ctx) => {
+  test('charge : résumé, barres, historique, affichage retenu', async (ctx) => {
     const { expect } = ctx;
     const { page, errors, shot } = await launch(ctx, project());
     await openFile(page, 'app.py');
@@ -460,23 +460,82 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.keyboard.type('while :; do :; done\n');
     const button = page.locator('.status .load');
     await until(async () => /^\d+ % · [\d,]+ [MG]o$/.test((await button.textContent()) ?? ''), 'résumé');
-    await button.click();
-    const row = (label: RegExp) => page.locator('.load-detail tr').filter({ has: page.locator('th', { hasText: label }) });
-    // La boucle du terminal occupe un cœur ; elle est comptée avec les terminaux, pas avec Triskell.
-    await until(async () => Number.parseInt(await row(/^Terminaux/).locator('td').first().innerText()) > 30, 'charge du terminal');
-    expect(await row(/^Triskell \(\d+\)$/).count()).toBe(1);
-    expect(await row(/^basedpyright/).count()).toBe(1);
-    expect(await page.locator('.load-detail h3').allTextContents()).toEqual(['Ce poste']);
-    expect(await page.locator('.dialog').evaluate((d) => d.scrollTop)).toBe(0);
-    await shot('charge');
-    await page.keyboard.press('Escape');
-    await page.waitForSelector('.overlay', { state: 'detached' });
     // Fenêtre étroite : l'icône seule.
     const figures = page.locator('.status .load > span:not(.codicon)');
     expect(await figures.isVisible()).toBe(false);
     await page.setViewportSize({ width: 1400, height: 800 });
     await figures.waitFor();
-    await shot('charge-barre');
+
+    const view = page.locator('.load-view');
+    expect(await view.isVisible()).toBe(false);
+    await button.click();
+    const row = (label: RegExp) => view.locator('tbody tr').filter({ has: page.locator('th', { hasText: label }) });
+    // La boucle du terminal occupe un cœur ; elle est comptée avec les terminaux, pas avec Triskell.
+    await until(async () => Number.parseInt(await row(/^Terminaux/).locator('td').first().innerText()) > 30, 'charge du terminal');
+    expect(await row(/^Triskell$/).count()).toBe(1);
+    expect(await row(/^basedpyright/).count()).toBe(1);
+    expect(await view.locator('caption b').allTextContents()).toEqual(['Ce poste']);
+    // La plus grande barre de mémoire remplit sa colonne.
+    const widths = await view.locator('tbody td:nth-child(3) .load-bar').evaluateAll((all) => all.map((b) => b.getBoundingClientRect().width / b.parentElement!.clientWidth));
+    expect(Math.max(...widths)).toBeCloseTo(1, 1);
+    expect(Math.min(...widths)).toBeLessThan(0.5);
+    expect(await view.locator('tbody th').evaluateAll((all) => all.filter((t) => t.scrollWidth > t.clientWidth).map((t) => t.textContent))).toEqual([]);
+    await shot('charge-barres');
+
+    // Elle reste en place pendant le travail, sous une autre vue, et ne prend pas le clavier.
+    await page.click('.activity button[title^="Recherche"]');
+    expect(await view.isVisible()).toBe(true);
+    await openFile(page, 'main.go');
+
+    // Quinze minutes de mesures, dont une interruption.
+    await page.evaluate(() => {
+      const { load } = (window as any).__triskell;
+      const now = load.history.at(-1);
+      load.history = Array.from({ length: 445 }, (_, i) => {
+        const cpu = 20 + 15 * Math.sin(i / 20) + (i > 300 && i < 330 ? 120 : 0);
+        return { ...now, at: now.at - (446 - i) * 2000, desk: { ...now.desk, cpu, memory: (500 + i) * 2 ** 20, parts: [{ label: 'gopls', cpu, memory: 1, count: 1 }] } };
+      }).filter((_, i) => i < 100 || i > 140);
+    });
+    await view.locator('button:text-is("Historique")').click();
+    await page.waitForFunction(() => document.querySelectorAll('.load-line').length === 2 && document.querySelector('.load-line')!.getAttribute('d')!.length > 3000);
+    // La coupure se voit : deux morceaux de courbe.
+    expect(await view.locator('.load-line').first().evaluate((p) => p.getAttribute('d')!.match(/M/g)!.length)).toBe(2);
+    const chart = view.locator('.load-chart').first();
+    const box = (await chart.locator('svg').boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.7, box.y + 20);
+    const tip = page.locator('.load-tip');
+    await tip.waitFor();
+    expect(await tip.innerText()).toMatch(/^\d\d:\d\d:\d\d\n1[2-5]\d %\nCe poste\n1[2-5]\d %\ngopls$/);
+    await shot('charge-historique');
+    // Le repère suit son instant quand une mesure arrive.
+    const text = await tip.innerText();
+    await page.waitForTimeout(2500);
+    expect(await tip.innerText()).toBe(text);
+    await page.mouse.move(box.x + box.width + 300, box.y - 200);
+    await tip.waitFor({ state: 'hidden' });
+    // Au clavier : dernière mesure, puis la précédente.
+    await chart.focus();
+    await page.keyboard.press('ArrowLeft');
+    await tip.waitFor();
+    const first = await tip.locator('small').innerText();
+    await page.keyboard.press('ArrowLeft');
+    expect(await tip.locator('small').innerText() < first).toBe(true);
+    await page.keyboard.press('Escape');
+    await tip.waitFor({ state: 'hidden' });
+
+    // Hauteur et affichage reviennent au lancement suivant.
+    const before = (await view.boundingBox())!;
+    await page.mouse.move(before.x + 50, before.y);
+    await page.mouse.down();
+    await page.mouse.move(before.x + 50, before.y - 80, { steps: 4 });
+    await page.mouse.up();
+    const height = (await view.boundingBox())!.height;
+    expect(height).toBeGreaterThan(before.height + 70);
+    await page.reload();
+    await page.waitForSelector('.load-view [aria-pressed="true"]:text-is("Historique")');
+    expect((await view.boundingBox())!.height).toBeCloseTo(height, 0);
+    await button.click();
+    await view.waitFor({ state: 'hidden' });
     expect(errors).toEqual([]);
   });
 
@@ -2667,16 +2726,21 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     const call = (method: string, ...args: unknown[]) => page.evaluate(([m, a]) => (window as any).triskell.call(m, a), [method, args] as const);
     // Charge de l'agent et de ce qu'il a lancé, terminal compris bien qu'il n'en descende pas.
     await page.click('.status .load');
-    await page.waitForSelector('.load-detail h3:text-is("Serveur essai")');
-    await until(async () => (await page.locator('.load-detail th:has-text("Terminaux et tâches")').count()) === 2, 'terminal des deux côtés');
-    const load = await call('serverLoad');
-    expect(load.parts.map((p: any) => p.label)).toEqual(expect.arrayContaining(['Agent Triskell', 'basedpyright', 'perlnavigator', 'Terminaux et tâches']));
-    expect(load.memory).toBeGreaterThan(50 * 2 ** 20);
-    const desk = await call('load');
-    expect(desk.parts.map((p: any) => p.label)).toEqual(expect.arrayContaining(['Triskell', 'Connexion SSH', 'Terminaux et tâches']));
-    expect(desk.parts.map((p: any) => p.label)).not.toContain('basedpyright');
+    await until(async () => (await page.locator('.load-view tbody th:text-is("Terminaux et tâches")').count()) === 2, 'terminal des deux côtés');
+    expect(await page.locator('.load-view caption b').allTextContents()).toEqual(['Ce poste', 'essai']);
+    const { desk, server: agent } = await page.evaluate(() => (window as any).__triskell.load.history.at(-1));
+    const names = (load: any) => load.parts.map((p: any) => p.label);
+    expect(names(agent)).toEqual(expect.arrayContaining(['Agent Triskell', 'basedpyright', 'perlnavigator', 'Terminaux et tâches']));
+    expect(agent.memory).toBeGreaterThan(50 * 2 ** 20);
+    expect(names(desk)).toEqual(expect.arrayContaining(['Triskell', 'Connexion SSH', 'Terminaux et tâches']));
+    expect(names(desk)).not.toContain('basedpyright');
+    await page.setViewportSize({ width: 1400, height: 900 });
     await shot('ssh-charge');
-    await page.keyboard.press('Escape');
+    await page.click('.load-view button:text-is("Historique")');
+    await until(async () => (await page.locator('.load-line.server').count()) === 2, 'courbes du serveur');
+    await shot('ssh-charge-historique');
+    await page.setViewportSize({ width: 800, height: 473 });
+    await page.click('.status .load');
 
     const task = { name: 'tache', command: 'sleep 300 & echo $! > enfant; wait', cwd: root, source: 'settings' };
     const id = await call('termCreate', 80, 24, task);
