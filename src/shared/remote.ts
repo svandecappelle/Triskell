@@ -3,6 +3,14 @@ export interface RemoteFolder {
   host: string;
   path: string;
 }
+/** « port » ou « machine:port », vu du serveur. */
+export function forwardTarget(text: string): { target: string; host: string; port: number } {
+  const [, host = 'localhost', digits] = /^(?:([a-z\d][\w.-]*):)?(\d{1,5})$/i.exec(text.trim()) ?? [];
+  const port = Number(digits);
+  if (!(port > 0 && port < 65536)) throw new Error(`Port invalide : « ${text} ». Exemples : 8080, ou 172.18.0.2:8080`);
+  return { target: host === 'localhost' ? String(port) : `${host}:${port}`, host, port };
+}
+
 export const remoteUri = (host: string, path: string) => `ssh://${host}${path}`;
 export function parseRemote(uri: string): RemoteFolder | null {
   const m = /^ssh:\/\/([^/]+)(\/.*)$/s.exec(uri);

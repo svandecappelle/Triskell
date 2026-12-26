@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 import { allFiles } from '../src/main/files';
 import { DEFAULTS } from '../src/main/settings';
 import { locate, projectTasks } from '../src/main/tasks';
-import { fileLinks } from '../src/shared/file-links';
+import { fileLinks, webLinks } from '../src/shared/file-links';
 import { makeTargets } from '../src/shared/makefile';
 import { project, tempDir } from './fixture';
 
@@ -93,4 +93,17 @@ test('fichier désigné par un chemin affiché', async () => {
   expect(await find('Calc.pm')).toEqual(['lib/Calc.pm']);
   expect(await find('absent.go')).toEqual([]);
   expect(await find('pkg')).toEqual([]);
+});
+
+test('adresses web d’un terminal : ponctuation, parenthèses, « localhost » sans http', () => {
+  const seen = (text: string) => webLinks(text).map((l) => [text.slice(l.start, l.end), l.url]);
+  expect(seen('Voir http://localhost:8080/a?b=c, (https://x.fr/y_(z)) et [http://[::1]:90].')).toEqual([
+    ['http://localhost:8080/a?b=c', 'http://localhost:8080/a?b=c'], ['https://x.fr/y_(z)', 'https://x.fr/y_(z)'], ['http://[::1]:90', 'http://[::1]:90'],
+  ]);
+  expect(seen('écoute sur 0.0.0.0:3000/api.')).toEqual([['0.0.0.0:3000/api', 'http://0.0.0.0:3000/api']]);
+  expect(seen('main.go:12:5 10.0.0.1:80 12:30:45 monlocalhost:80 localhost:12:3 http://')).toEqual([]);
+  const start = Date.now();
+  webLinks(`http://${')'.repeat(3000)}`);
+  webLinks('http://a'.repeat(20_000));
+  expect(Date.now() - start).toBeLessThan(1000);
 });

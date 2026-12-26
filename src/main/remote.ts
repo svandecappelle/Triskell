@@ -2,17 +2,18 @@
  * Connexion à un serveur par le programme ssh du poste : ~/.ssh/config, agent de clés et rebonds fonctionnent comme dans un terminal.
  * Une connexion principale porte l'agent et les terminaux ; l'authentification n'a lieu qu'une fois.
  */
-import { type ChildProcess, spawn } from 'node:child_process';
+import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
-import { createServer, type Server } from 'node:net';
+import { connect, createServer, type Server } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, matchesGlob } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { AGENT_READY } from '../shared/agent';
 import { encodeLine, jsonLines } from '../shared/json-lines';
-import { configHosts, sshTarget } from '../shared/remote';
+import { configHosts, forwardTarget, sshTarget } from '../shared/remote';
+import type { Forward } from '../shared/types';
 import { resourcesDir } from './servers';
 
 export interface ConnectUi {
@@ -129,10 +130,16 @@ tar -xzf - -C "$t"
 [ -e "$d/agent-${bundle.agent}" ] || mv "$t" "$d/agent-${bundle.agent}"`, ui, signal);
     }
     ui.progress('Démarrage…');
-    // Les versions inutilisées depuis un mois, et les envois interrompus, sont effacés.
+    // Les versions inutilisées depuis un jour, sauf celles d'une autre fenêtre encore ouverte, et les envois interrompus sont effacés.
     this.agent = this.ssh(`${DIR}
 touch "$d/agent-${bundle.agent}"
-find "$d" -maxdepth 1 \\( -name 'agent-*' -mtime +30 -o -name 'tmp.*' -mtime +1 \\) -exec rm -rf {} + 2>/dev/null
+[ ! -e "$d/node-${bundle.node}" ] || touch "$d/node-${bundle.node}"
+find "$d" -maxdepth 1 -name 'tmp.*' -mtime +1 -exec rm -rf {} + 2>/dev/null
+if p=$(ps -ww -eo args 2>/dev/null); then
+  find "$d" -maxdepth 1 \\( -name 'agent-*' -o -name 'node-*' \\) -mtime +0 2>/dev/null | while IFS= read -r f; do
+    case "$p" in *"/\${f##*/}"[/\\ ]*) ;; *) rm -rf "$f" ;; esac
+  done
+fi
 exec '${node.replace(/'/g, `'\\''`)}' "$d/agent-${bundle.agent}/dist/agent.js"`, 'pipe');
     await this.listen(signal);
     this.ping = setInterval(() => void this.call('ping').catch(() => {}), PING);
@@ -232,6 +239,48 @@ exec '${node.replace(/'/g, `'\\''`)}' "$d/agent-${bundle.agent}/dist/agent.js"`,
     return ['-S', join(this.dir, 'c'), '-tt', '-e', 'none', '-o', 'RemoteCommand=none', '-o', 'ControlMaster=no', '-o', 'ClearAllForwardings=yes', '-o', 'LogLevel=ERROR', ...this.target, wrap(`exec /bin/sh '${script.replace(/'/g, `'\\''`)}'`)];
   }
 
+  // ---- redirection de ports ----
+  private readonly opening = new Map<string, Promise<Forward>>();
+  forwards: Forward[] = [];
+
+  /** Le même numéro de port sur le poste s'il est libre, sinon un autre. */
+  forward(text: string, wanted?: number): Promise<Forward> {
+    const { target, host, port } = forwardTarget(text);
+    const known = this.opening.get(target);
+    if (known) return known;
+    const open = async () => {
+      const local = (await freePort(wanted ?? port)) ?? (await freePort(0))!;
+      await this.control('forward', `127.0.0.1:${local}:${host}:${port}`);
+      const forward = { target, local };
+      this.forwards = [...this.forwards, forward];
+      return forward;
+    };
+    const opening = open();
+    this.opening.set(target, opening);
+    opening.catch(() => this.opening.delete(target));
+    return opening;
+  }
+
+  async unforward(target: string): Promise<void> {
+    const found = this.forwards.find((f) => f.target === target);
+    if (!found) return;
+    const { host, port } = forwardTarget(target);
+    await this.control('cancel', `127.0.0.1:${found.local}:${host}:${port}`);
+    this.forwards = this.forwards.filter((f) => f !== found);
+    this.opening.delete(target);
+  }
+
+  /** Ordre à la connexion principale. « -F none » : sinon les redirections de ~/.ssh/config seraient demandées ou annulées avec. */
+  private control(order: 'forward' | 'cancel', spec: string): Promise<void> {
+    if (!this.alive) return Promise.reject(new Error(`Connexion à ${this.host} perdue`));
+    return new Promise((resolve, reject) => {
+      execFile('ssh', ['-F', 'none', '-S', join(this.dir, 'c'), '-O', order, '-L', spec, ...this.target], { timeout: 15_000 }, (error, _out, err) => {
+        if (error) reject(new Error(`La redirection de port a échoué : ${lastLines(err) || error.message}`));
+        else resolve();
+      });
+    });
+  }
+
   private lost(): void {
     if (!this.alive) return;
     this.close();
@@ -249,6 +298,33 @@ exec '${node.replace(/'/g, `'\\''`)}' "$d/agent-${bundle.agent}/dist/agent.js"`,
     this.master.kill();
     rmSync(this.dir, { recursive: true, force: true });
   }
+}
+
+/** Ce port s'il est libre sur le poste, en IPv4 comme en IPv6 : un navigateur essaie les deux pour « localhost ». */
+async function freePort(wanted: number): Promise<number | undefined> {
+  const listen = (host: string) => new Promise<number | string | undefined>((resolve) => {
+    const server = createServer().on('error', (e: NodeJS.ErrnoException) => resolve(e.code));
+    server.listen(wanted, host, () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
+    });
+  });
+  const port = await listen('127.0.0.1');
+  if (typeof port !== 'number' || (wanted && (await listen('::1')) === 'EADDRINUSE')) return;
+  return port;
+}
+
+/** ssh accepte toujours la connexion, puis la ferme si rien n'écoute sur le serveur. */
+export function answers(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const done = (value: boolean) => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(value);
+    };
+    const timer = setTimeout(() => done(true), 800);
+    const socket = connect(port, '127.0.0.1').on('data', () => done(true)).on('end', () => done(false)).on('error', () => done(false));
+  });
 }
 
 const lastLines = (text: string) => text.trim().split(/\r?\n/).slice(-6).join('\n');

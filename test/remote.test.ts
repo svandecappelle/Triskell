@@ -6,7 +6,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { trash } from '../src/agent/trash';
 import { AGENT_READY } from '../src/shared/agent';
 import { encodeLine, jsonLines } from '../src/shared/json-lines';
-import { configHosts, parseRemote, remoteUri, sshTarget } from '../src/shared/remote';
+import { parsePorts } from '../src/agent/ports';
+import { configHosts, forwardTarget, parseRemote, remoteUri, sshTarget } from '../src/shared/remote';
 import { project, tempDir, until } from './fixture';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -19,6 +20,25 @@ test('adresses : hôte, port, IPv6 ; aucune option de ssh ne peut s’y glisser'
   expect(sshTarget('moi@bastion@srv')).toEqual(['moi@bastion@srv']);
   expect(sshTarget('[fe80::1%eth0]:22')).toEqual(['-p', '22', 'fe80::1%eth0']);
   for (const bad of ['-oProxyCommand=x', 'a b', '', 'x;y', '$(id)', 'moi@-srv', '-l@srv', 'a\nb']) expect(() => sshTarget(bad), bad).toThrow('invalide');
+});
+
+test('ports à rediriger : saisie, puis liste du serveur avec le nom du programme ou du conteneur', () => {
+  expect(forwardTarget(' 8080 ')).toEqual({ target: '8080', host: 'localhost', port: 8080 });
+  expect(forwardTarget('localhost:80').target).toBe('80');
+  expect(forwardTarget('172.18.0.2:5432')).toEqual({ target: '172.18.0.2:5432', host: '172.18.0.2', port: 5432 });
+  for (const bad of ['', '0', '70000', '-oX:80', 'a b:80', '1:2:3', 'api']) expect(() => forwardTarget(bad), bad).toThrow('invalide');
+  const sockets = [
+    'LISTEN 0      4096         0.0.0.0:43518      0.0.0.0:*',
+    'LISTEN 0      128             [::]:22            [::]:*',
+    'LISTEN 0      4096       127.0.0.1:9000       0.0.0.0:* users:(("cart-api",pid=12,fd=3))',
+    'LISTEN 0      4096    10.19.66.168:5666       0.0.0.0:*',
+    'LISTEN 0      4096               *:8001             *:*',
+    'LISTEN 0      4096            [::]:43518         [::]:*',
+  ].join('\n');
+  expect(parsePorts(sockets, 'revue-1 0.0.0.0:43518->8000/tcp\nbase 5432/tcp\npile 0.0.0.0:8000-8002->8000-8002/tcp\n')).toEqual([
+    { port: 8001, name: 'pile' }, { port: 9000, name: 'cart-api' }, { port: 43518, name: 'revue-1' },
+  ]);
+  expect(parsePorts('', '')).toEqual([]);
 });
 
 test('hôtes de ~/.ssh/config : sans les motifs, avec les inclusions', () => {

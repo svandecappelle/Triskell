@@ -1,5 +1,7 @@
 /** Parcours dans l'application réelle, sans affichage. Captures dans $TRISKELL_SHOTS ; $TRISKELL_BINARY teste un paquet construit. */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createServer, get as httpGet } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
@@ -1792,7 +1794,7 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
 describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
   // Un serveur par test : le premier coupe toutes les connexions du sien.
   let servers: Server[] = [];
-  beforeAll(async () => void (servers = await Promise.all([startServer(), startServer(), startServer(), startServer()])));
+  beforeAll(async () => void (servers = await Promise.all([startServer(), startServer(), startServer(), startServer(), startServer()])));
   afterAll(() => servers.forEach((s) => s.stop()));
   const connected = (page: Page) => page.waitForSelector('.workbench:not([hidden]) .tree .row', { timeout: 45_000 });
   const terminal = (page: Page) => page.evaluate(() => [...document.querySelectorAll('.term:not([hidden]) .xterm-rows > div')].map((d) => d.textContent).join('\n'));
@@ -1839,6 +1841,109 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     await page.locator('.codelens-decoration a').filter({ hasText: 'Ignoré' }).waitFor({ timeout: 30_000 });
     expect(await page.locator('.term').count()).toBe(0);
     expect(errors).toEqual([]);
+  });
+
+  test('ports redirigés, liens du terminal, anciennes copies effacées', async (ctx) => {
+    const server = servers[4];
+    const root = project();
+    const cache = join(server.cache, 'triskell');
+    const old = new Date(Date.now() - 3 * 86_400_000);
+    for (const name of ['agent-vieux', 'node-v1', 'agent-recent', 'agent-ouvert']) {
+      mkdirSync(join(cache, name), { recursive: true });
+      writeFileSync(join(cache, name, 'x.js'), 'setInterval(() => {}, 1000)');
+      if (name !== 'agent-recent') utimesSync(join(cache, name), old, old);
+    }
+    // Une autre fenêtre, d'une version précédente, tourne encore.
+    const other = spawn(process.execPath, [join(cache, 'agent-ouvert', 'x.js')], { stdio: 'ignore' });
+    const listen = (host: string, text: string) => new Promise<{ port: number; close(): void }>((resolve) => {
+      const s = createServer((_q, r) => r.end(text)).listen(0, host, () => resolve({ port: (s.address() as { port: number }).port, close: () => (s.closeAllConnections(), s.close()) }));
+    });
+    const [web, second] = await Promise.all([listen('127.0.0.1', 'service'), listen('127.0.0.2', 'autre')]);
+    ctx.onTestFinished(() => (other.kill(), web.close(), second.close()));
+
+    const { app, page, errors, shot } = await launch(ctx, `ssh://essai${root}`, { env: server.env, wait: false });
+    await connected(page);
+    await until(() => !existsSync(join(cache, 'agent-vieux')) && !existsSync(join(cache, 'node-v1')), 'anciennes copies effacées');
+    expect(readdirSync(cache).filter((n) => /recent|ouvert/.test(n)).sort()).toEqual(['agent-ouvert', 'agent-recent']);
+    expect(readdirSync(cache)).toHaveLength(4);
+
+    await app.evaluate(({ shell }) => {
+      (globalThis as any).opened = [];
+      shell.openExternal = async (url: string) => void (globalThis as any).opened.push(url);
+    });
+    const opened = () => app.evaluate(() => (globalThis as any).opened as string[]);
+    const get = (port: number | string) => new Promise<string>((resolve) => {
+      // Sans garder la connexion : ssh laisse finir celles qui sont ouvertes.
+      httpGet({ host: '127.0.0.1', port, agent: false }, (r) => r.setEncoding('utf8').on('data', resolve)).on('error', () => resolve('fermé'));
+    });
+    const button = page.locator('.status button[title^="Ports du serveur"]');
+    const shown = async () => (await button.innerText()).trim();
+    expect(await shown()).toBe('Ports');
+
+    // Choisi dans la liste du serveur. Le poste est ici le serveur : ce port y est pris, un autre est donné.
+    await button.click();
+    await page.waitForSelector(`.pick-item:has-text("${web.port}")`);
+    await shot('ports-liste');
+    await page.fill('.pick input', String(web.port));
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(`.toast:has-text("Port ${web.port} de essai")`);
+    const local = /Ports : (\d+)$/.exec(await shown())![1];
+    expect(Number(local)).not.toBe(web.port);
+    expect(await get(local)).toBe('service');
+    await page.click('.toast button:has-text("Ouvrir")');
+    await until(async () => (await opened()).length === 1, 'navigateur');
+    expect(await opened()).toEqual([`http://localhost:${local}/`]);
+
+    // Autre machine vue du serveur : le numéro est libre, il est gardé. La saisie passe avant ce qui lui ressemble.
+    await button.click();
+    await page.click('.pick-item:has-text("Rediriger un autre port")');
+    await page.waitForSelector(`.pick-item:has-text("${web.port}")`);
+    await page.fill('.pick input', `127.0.0.2:${second.port}`);
+    await page.keyboard.press('Enter');
+    await until(async () => (await shown()) === `Ports : ${local}, ${second.port}`, 'second port');
+    expect(await get(second.port)).toBe('autre');
+
+    // Lien « localhost » dans le terminal : la redirection existante sert.
+    await page.keyboard.press('Control+Shift+T');
+    await page.waitForSelector('.term .xterm-rows');
+    await page.keyboard.type(`clear; echo "@@ http://localhost:${web.port}/page."\n`);
+    const row = page.locator('.term:not([hidden]) .xterm-rows > div').filter({ hasText: /^@@ http/ });
+    await row.waitFor();
+    const at = await row.evaluate((r) => {
+      const range = document.createRange();
+      range.selectNodeContents(r);
+      const { x, y, height } = range.getBoundingClientRect();
+      return { x: x + 60, y: y + height / 2 };
+    });
+    await page.mouse.move(at.x - 4, at.y);
+    await page.mouse.move(at.x, at.y);
+    await page.waitForSelector('.xterm-cursor-pointer');
+    await page.mouse.click(at.x, at.y);
+    await until(async () => (await opened()).length === 2, 'lien ouvert');
+    expect((await opened())[1]).toBe(`http://localhost:${local}/page`);
+    await shot('ports');
+
+    // Coupure : les redirections s'arrêtent, puis reviennent aux mêmes numéros.
+    server.cut();
+    await page.waitForSelector('.remote-lost:not([hidden])');
+    await until(async () => (await get(local)) === 'fermé', 'port fermé');
+    await page.click('.remote-lost button');
+    await page.waitForSelector('.remote-lost', { state: 'hidden', timeout: 20_000 });
+    await until(async () => (await get(local)) === 'service' && (await get(second.port)) === 'autre', 'ports rétablis');
+    await until(async () => (await shown()).includes(local), 'ports affichés');
+
+    // Arrêt, puis un port où rien n'écoute.
+    await button.click();
+    await page.click(`.pick-item:has-text("localhost:${local}")`);
+    await page.click('.pick-item:has-text("Arrêter")');
+    await until(async () => (await shown()) === `Ports : ${second.port}`, 'redirection arrêtée');
+    expect([await get(local), await get(second.port)]).toEqual(['fermé', 'autre']);
+    const call = (method: string, ...args: unknown[]) => page.evaluate(([m, a]) => (window as any).triskell.call(m, a), [method, args] as const);
+    expect((await call('remoteForward', '127.0.0.3:1')).answers).toBe(false);
+    expect((await call('remoteForward', String(web.port))).answers).toBe(true);
+    await app.close();
+    await until(async () => (await get(second.port)) === 'fermé', 'ports libérés à la fermeture');
+    expect(errors.filter((e) => !/perdue/.test(e))).toEqual([]);
   });
 
   test('ouverture, langages, terminal, tests, Git et reconnexion', async (ctx) => {

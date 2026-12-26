@@ -193,6 +193,16 @@ export interface Session {
   breakpoints: { path: string; line: number; condition?: string }[];
 }
 /** Lien du menu Fichier : un dossier, ou un fichier de ce dossier. */
+/** Port du serveur joignable sur le poste ; `target` : « port » ou « machine:port » vu du serveur. */
+export interface Forward {
+  target: string;
+  local: number;
+}
+export interface ServerPort {
+  port: number;
+  /** Programme ou conteneur, si connu. */
+  name: string;
+}
 export interface RecentTarget {
   folder: string;
   file?: string;

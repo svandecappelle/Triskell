@@ -5,11 +5,11 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import * as pty from 'node-pty';
 import { parseRemote, remoteUri, sshTarget } from '../shared/remote';
-import type { FileData, MainEvents, Session, Settings, Task } from '../shared/types';
+import type { FileData, Forward, MainEvents, ServerPort, Session, Settings, Task } from '../shared/types';
 import type { CustomTheme } from '../shared/themes';
 import * as files from './files';
 import { addFile, addFolder, recentFolders, recentItems, type RecentState } from './recent';
-import { knownHosts, RemoteHost } from './remote';
+import { answers, knownHosts, RemoteHost } from './remote';
 import { Sessions } from './session';
 import { ensureSettingsFile, loadSettings, saveUserSetting, userSettings, userSettingsPath } from './settings';
 import { createWorkspace, type Workspace } from './workspace';
@@ -38,6 +38,8 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
   /** Serveur dont on choisit le dossier. */
   let candidate: RemoteHost | undefined;
   let connecting: AbortController | undefined;
+  /** Redirections de ports voulues pour chaque serveur, à rétablir après une coupure. */
+  const forwards = new Map<string, Forward[]>();
   /** Programmes lancés sur le serveur : leur fin est annoncée si la connexion tombe. */
   const remoteProcs = new Set<number>();
   let root: string | null = null;
@@ -103,6 +105,10 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
       remoteProcs.clear();
     };
   }
+  const connected = () => {
+    if (!remote) throw new Error('Ce dossier n’est pas sur un serveur');
+    return remote;
+  };
   const closeTerms = () => {
     for (const t of terms.values()) t.kill();
     terms.clear();
@@ -189,6 +195,26 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
       connecting?.abort();
       candidate?.close();
       candidate = undefined;
+    },
+    remotePorts: (): Promise<ServerPort[]> => connected().call('ports'),
+    /** Redirections en place ; celles qu'une coupure a arrêtées sont d'abord rétablies. */
+    async remoteForwards(): Promise<Forward[]> {
+      const host = connected();
+      if (host.alive) await Promise.all((forwards.get(host.host) ?? []).map((f) => host.forward(f.target, f.local)));
+      return host.forwards;
+    },
+    /** `answers` : un service répond sur ce port. */
+    async remoteForward(target: string): Promise<{ forward: Forward; answers: boolean }> {
+      const host = connected();
+      const forward = await host.forward(target);
+      forwards.set(host.host, host.forwards);
+      return { forward, answers: await answers(forward.local) };
+    },
+    async remoteUnforward(target: string): Promise<Forward[]> {
+      const host = connected();
+      await host.unforward(target);
+      forwards.set(host.host, host.forwards);
+      return host.forwards;
     },
     remoteAnswer(id: number, answer: string | null): void {
       questions.get(id)?.(answer);

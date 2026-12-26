@@ -1,0 +1,76 @@
+/** Ports du serveur redirigés vers le poste, par la connexion SSH du dossier ouvert. */
+import type { Forward } from '../shared/types';
+import { api, workspace } from './context';
+import { attempt, h, icon, pick, toast } from './ui';
+
+const LOOPBACK = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])$/;
+const SILENT = 'Rien ne répond encore sur ce port du serveur. La redirection reste en place.';
+const address = (f: Forward) => `http${/443$/.test(f.target) ? 's' : ''}://localhost:${f.local}`;
+
+export class Ports {
+  readonly button = h('button', { title: 'Ports du serveur redirigés vers ce poste', onclick: () => void attempt(() => this.show()) });
+
+  /** Rétablit les redirections de ce serveur après une reconnexion. */
+  async refresh(): Promise<void> {
+    this.render([]);
+    if (workspace.remote) await attempt(async () => this.render(await api.remoteForwards()));
+  }
+
+  private render(list: Forward[]): void {
+    this.button.replaceChildren(...(workspace.remote ? [icon('plug'), list.length > 2 ? `${list.length} ports` : list.length ? `Ports : ${list.map((f) => f.local).join(', ')}` : 'Ports'] : []));
+  }
+
+  async show(): Promise<void> {
+    if (!workspace.remote) return void toast('Les ports se redirigent depuis un dossier ouvert par SSH');
+    const list = await api.remoteForwards();
+    if (!list.length) return this.add();
+    const target = await pick('Ports redirigés', [
+      ...list.map((f) => ({ label: `localhost:${f.local}`, detail: `${f.target} sur ${workspace.remote}`, value: f.target, icon: 'plug' })),
+      { label: 'Rediriger un autre port…', value: '', icon: 'add' },
+    ]);
+    if (target === '') return this.add();
+    const forward = list.find((f) => f.target === target);
+    if (forward) await this.manage(forward);
+  }
+
+  private async manage(forward: Forward): Promise<void> {
+    const url = address(forward);
+    const choice = await pick(`localhost:${forward.local}`, [
+      { label: 'Ouvrir dans le navigateur', detail: url, value: 'open', icon: 'globe' },
+      { label: 'Copier l’adresse', value: 'copy', icon: 'copy' },
+      { label: 'Arrêter la redirection', value: 'stop', icon: 'debug-disconnect' },
+    ]);
+    if (choice === 'open') window.open(url);
+    if (choice === 'copy') await navigator.clipboard.writeText(url);
+    if (choice === 'stop') this.render(await api.remoteUnforward(forward.target));
+  }
+
+  private async add(): Promise<void> {
+    const ports = api.remotePorts().then((l) => l.map(({ port, name }) => ({ label: String(port), detail: name, value: String(port), icon: 'plug' })));
+    const target = (await pick(`Port de ${workspace.remote} à rediriger (ou machine:port)`, ports, { free: 'first' }))?.trim();
+    if (!target) return;
+    const { forward, answers } = await this.forward(target);
+    const url = address(forward);
+    toast(`Port ${forward.target} de ${workspace.remote} : ${url}${answers ? '' : `\n${SILENT}`}`, 'info', { label: 'Ouvrir', run: () => void window.open(url) });
+  }
+
+  private async forward(target: string): Promise<{ forward: Forward; answers: boolean }> {
+    const result = await api.remoteForward(target);
+    this.render(await api.remoteForwards());
+    return result;
+  }
+
+  /** Lien cliqué dans un terminal : « localhost » y désigne le serveur. */
+  async openLink(link: string): Promise<void> {
+    const url = new URL(link);
+    if (LOOPBACK.test(url.hostname)) {
+      url.hostname = 'localhost';
+      if (workspace.remote) {
+        const { forward, answers } = await this.forward(url.port || (url.protocol === 'https:' ? '443' : '80'));
+        url.port = String(forward.local);
+        if (!answers) return toast(`Port ${forward.target} de ${workspace.remote} : ${SILENT}`, 'info', { label: 'Ouvrir quand même', run: () => void window.open(url.href) });
+      }
+    }
+    window.open(url.href);
+  }
+}

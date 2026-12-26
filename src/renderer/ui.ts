@@ -68,8 +68,8 @@ export interface PickItem {
   search?: string;
 }
 
-/** Sélecteur au clavier, ouvert même si la liste arrive plus tard ; `free` autorise une saisie libre, `onActive` suit l'élément surligné. */
-export function pick(placeholder: string, source: PickItem[] | Promise<PickItem[]>, options: { free?: boolean; value?: string; selected?: string; onActive?: (value: string) => void } = {}): Promise<string | null> {
+/** Sélecteur au clavier, ouvert même si la liste arrive plus tard ; `free` autorise une saisie libre (« first » : avant les éléments qui lui ressemblent), `onActive` suit l'élément surligné. */
+export function pick(placeholder: string, source: PickItem[] | Promise<PickItem[]>, options: { free?: boolean | 'first'; value?: string; selected?: string; onActive?: (value: string) => void } = {}): Promise<string | null> {
   return new Promise((resolve, reject) => {
     let items = Array.isArray(source) ? source : [];
     let loading = !Array.isArray(source);
@@ -96,7 +96,7 @@ export function pick(placeholder: string, source: PickItem[] | Promise<PickItem[
     const render = () => {
       shown = options.free && !items.length ? [] : fuzzy(input.value, items).slice(0, 100);
       // La saisie exacte reste possible quand elle ressemble à un élément.
-      if (options.free && shown.length && input.value && !items.some((i) => i.label === input.value)) shown.push({ label: input.value, detail: 'tel quel', value: input.value });
+      if (options.free && shown.length && input.value && !items.some((i) => i.label === input.value)) shown[options.free === 'first' ? 'unshift' : 'push']({ label: input.value, detail: 'tel quel', value: input.value });
       active = input.value ? 0 : Math.max(0, shown.findIndex((i) => i.value === options.selected));
       list.replaceChildren(
         ...shown.map((item) =>

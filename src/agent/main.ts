@@ -9,6 +9,7 @@ import { createWorkspace } from '../main/workspace';
 import { AGENT_READY, type AgentRequest } from '../shared/agent';
 import { encodeLine, jsonLines } from '../shared/json-lines';
 import type { Settings } from '../shared/types';
+import { serverPorts } from './ports';
 import { trash } from './trash';
 
 /** Sans nouvelle de l'IDE, le poste a disparu sans fermer la connexion. */
@@ -40,6 +41,7 @@ const own = {
     const kept = await Promise.all(entries.map(async (e) => e.isDirectory() || (e.isSymbolicLink() && (await stat(join(real, e.name)).then((s) => s.isDirectory(), () => false)))));
     return { path: real, names: entries.filter((_, i) => kept[i]).map((e) => e.name).sort((a, b) => Number(a.startsWith('.')) - Number(b.startsWith('.')) || a.localeCompare(b)) };
   },
+  ports: serverPorts,
   userSettings: (settings: Partial<Settings>) => void (fromDesk = settings),
   open: control.open,
   termPrepare: control.termPrepare,

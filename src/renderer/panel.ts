@@ -6,7 +6,7 @@ import { api, on, relative, workspace } from './context';
 import type { FileLink } from '../shared/file-links';
 import type { Task } from '../shared/types';
 import { Journal } from './journal';
-import { linkFiles } from './terminal-links';
+import { linkFiles, linkWeb } from './terminal-links';
 import { attempt, h, icon, iconButton, toast } from './ui';
 
 type PanelTab = 'problems' | 'terminal' | 'console' | 'output' | 'journal';
@@ -27,6 +27,7 @@ export class Panel {
   readonly element: HTMLElement;
   onOpenProblem: (path: string, line: number, column: number) => void = () => {};
   onOpenLink: (paths: string[], link: FileLink) => void = () => {};
+  onOpenUrl: (url: string) => void = () => {};
   /** Relance les tests de la commande de l'utilisateur, résultats compris. */
   onRerunTests: () => void = () => {};
   onTaskEnd: (task: Task) => void = () => {};
@@ -154,6 +155,7 @@ export class Panel {
     });
     xterm.onData((data) => void api.termWrite(id, data));
     xterm.onResize(({ cols, rows }) => void api.termResize(id, cols, rows));
+    linkWeb(xterm, (url) => this.onOpenUrl(url));
     linkFiles(xterm, (path) => api.termLocate(id, path), (paths, link) => this.onOpenLink(paths, link));
     const term: Term = { id, xterm, fit, host };
     if (task) {

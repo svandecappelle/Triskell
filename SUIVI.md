@@ -10,8 +10,8 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [x] **4. Tâches du projet** : lancer `make`, un linter ou un script depuis la palette, avec les erreurs cliquables.
 - [x] **11. Dossier distant par SSH** : ouvrir un dossier d'un serveur, avec langages, terminal, Git, tests et débogueur sur place.
 - [x] **12. Relancer seulement les tests en échec**.
-- [ ] **13. Redirection de ports en SSH** : ouvrir dans le navigateur local un service lancé sur le serveur.
-- [ ] **14. Nettoyer les anciennes copies de Triskell sur les serveurs** (`~/.cache/triskell`).
+- [x] **13. Redirection de ports en SSH** : ouvrir dans le navigateur local un service lancé sur le serveur.
+- [x] **14. Nettoyer les anciennes copies de Triskell sur les serveurs** (`~/.cache/triskell`).
 
 ## Par langage
 

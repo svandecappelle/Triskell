@@ -7,6 +7,17 @@ export interface FileLink {
   column?: number;
 }
 
+/** Adresses web citées, avec les « localhost:8080 » sans http. */
+export function webLinks(text: string): { start: number; end: number; url: string }[] {
+  return [...text.matchAll(/https?:\/\/[^\s"'`<>«»]+|(?<![\w.:/-])(?:localhost|127\.0\.0\.1|0\.0\.0\.0):\d{2,5}(?![\w:])(?:\/[^\s"'`<>«»]*)?/g)].flatMap((m) => {
+    let shown = m[0].replace(/[.,;:!?]+$/, '');
+    // Parenthèse ou crochet qui entoure l'adresse, sans en faire partie.
+    while (/[)\]]$/.test(shown) && shown.split(shown.at(-1)!).length > shown.split(shown.at(-1) === ')' ? '(' : '[').length) shown = shown.slice(0, -1).replace(/[.,;:!?]+$/, '');
+    const url = /^http/.test(shown) ? shown : `http://${shown}`;
+    return URL.canParse(url) ? [{ start: m.index, end: m.index + shown.length, url }] : [];
+  });
+}
+
 const FORMS = [
   // Trace Python.
   /File "([^"]+)", line (\d+)/g,

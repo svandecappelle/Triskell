@@ -11,6 +11,7 @@ import { CoverageMarks } from './coverage';
 import { GitView } from './git';
 import { LanguageClients } from './lsp';
 import { Panel } from './panel';
+import { Ports } from './ports';
 import { RemoteAccess } from './remote';
 import { SearchView } from './search';
 import { SessionKeeper } from './session';
@@ -53,10 +54,12 @@ let activeView: ViewId = 'explorer';
 
 const activity = h('nav', { class: 'activity', ariaLabel: 'Vues' });
 const sidebar = h('aside', { class: 'sidebar' }, ...Object.values(views).map((v) => v.view.element));
+const ports = new Ports();
 const status = {
   remote: h('button', { class: 'remote', title: 'Dossier ouvert sur un serveur, par SSH', onclick: () => runCommand('folder.openRemote') }),
   branch: h('button', { onclick: () => void git.switchBranch() }),
   problems: h('button', { title: 'Problèmes', onclick: () => panel.show('problems') }),
+  ports: ports.button,
   debug: h('span', {}),
   spacer: h('span', { class: 'spacer' }),
   zoom: h('span', { class: 'zooms' }),
@@ -196,6 +199,7 @@ async function openTest(path: string, name: string, keyword: string): Promise<vo
   await editors.open(path, { line: line || 1 });
 }
 remote.onReconnect = () => runCommand('folder.reconnect');
+panel.onOpenUrl = (url) => void attempt(() => ports.openLink(url));
 remote.onLost = () => lsp.abandon();
 tools.onInstalling = () => (panel.setOutput(''), panel.show('output'));
 tools.onInstalled = () => void attempt(() => lsp.restart());
@@ -241,6 +245,7 @@ async function openFolder(path?: string | null): Promise<void> {
     Object.assign(workspace, opened);
     remote.opened();
     status.remote.replaceChildren(...(opened.remote ? [icon('remote'), `SSH : ${opened.remote}`] : []));
+    void ports.refresh();
     await loadSettings();
     welcome.hidden = true;
     workbench.hidden = false;
@@ -282,6 +287,7 @@ const commands: Record<string, { label: string; keys?: string; run: () => unknow
   } },
   'go.download': { label: 'Go : télécharger les dépendances', run: downloadGo },
   'folder.reconnect': { label: 'Rétablir la connexion SSH', run: () => workspace.remote && openFolder(remoteUri(workspace.remote, workspace.root)) },
+  'folder.ports': { label: 'Rediriger un port du serveur (SSH)…', run: () => ports.show() },
   'file.new': { label: 'Nouveau fichier…', keys: 'ctrl+n', run: () => explorer.create(false) },
   'file.save': { label: 'Enregistrer', keys: 'ctrl+s', run: () => editors.save() },
   'file.saveAll': { label: 'Tout enregistrer', keys: 'ctrl+shift+s', run: () => editors.saveAll() },

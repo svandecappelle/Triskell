@@ -40,6 +40,7 @@ function menu(window: BrowserWindow, recents?: Recents): Menu {
       submenu: [
         item('Ouvrir un dossier…', 'folder.open', 'Ctrl+O'),
         item('Ouvrir un dossier distant (SSH)…', 'folder.openRemote', 'Ctrl+Shift+R'),
+        item('Ports du serveur (SSH)…', 'folder.ports'),
         item('Nouveau fichier…', 'file.new', 'Ctrl+N'),
         sep,
         recent('Dossiers récents', folders, recents?.clearFolders),
