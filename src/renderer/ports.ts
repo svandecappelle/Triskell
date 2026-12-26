@@ -5,7 +5,8 @@ import { attempt, h, icon, pick, toast } from './ui';
 
 const LOOPBACK = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])$/;
 const SILENT = 'Rien ne répond encore sur ce port du serveur. La redirection reste en place.';
-const address = (f: Forward) => `http${/443$/.test(f.target) ? 's' : ''}://localhost:${f.local}`;
+const scheme = (target: string) => `http${/443$/.test(target) ? 's' : ''}://`;
+const address = (f: Forward) => `${scheme(f.target)}localhost:${f.local}`;
 
 export class Ports {
   readonly button = h('button', { title: 'Ports du serveur redirigés vers ce poste', onclick: () => void attempt(() => this.show()) });
@@ -48,7 +49,15 @@ export class Ports {
   private async add(): Promise<void> {
     const ports = api.remotePorts().then((l) => l.map(({ port, name }) => ({ label: String(port), detail: name, value: String(port), icon: 'plug' })));
     const target = (await pick(`Port de ${workspace.remote} à rediriger (ou machine:port)`, ports, { free: 'first' }))?.trim();
-    if (!target) return;
+    if (target) await this.reach(target);
+  }
+
+  /** Donne l'adresse d'un port de la machine du dossier, redirigé vers le poste si elle est distante. */
+  async reach(target: string): Promise<void> {
+    if (!workspace.remote) {
+      const url = `${scheme(target)}${target.includes(':') ? target : `localhost:${target}`}`;
+      return toast(url, 'info', { label: 'Ouvrir', run: () => void window.open(url) });
+    }
     const { forward, answers } = await this.forward(target);
     const url = address(forward);
     toast(`Port ${forward.target} de ${workspace.remote} : ${url}${answers ? '' : `\n${SILENT}`}`, 'info', { label: 'Ouvrir', run: () => void window.open(url) });

@@ -14,9 +14,12 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [x] **14. Nettoyer les anciennes copies de Triskell sur les serveurs** (`~/.cache/triskell`).
 - [x] **15. Vue SQL** : tables et données de la base PostgreSQL des tests, suivies pendant qu'ils tournent.
 - [x] **16. Assistant des commandes de test** : remplir les commandes de lancement, de débogage et de couverture à partir de modèles, et dire avant de lancer si c'est votre commande ou le lanceur intégré qui servira.
-- [ ] **17. Vue Docker** : conteneurs du serveur, journaux, terminal, redémarrage, redirection de port.
+- [x] **17. Vue Docker** : conteneurs du poste ou du serveur, journaux, terminal, redémarrage, redirection de port.
 - [ ] **18. Requêtes HTTP** : appels écrits dans un fichier `.http`, réponse affichée à côté.
 - [x] **22. Charge de Triskell** : processeur et mémoire, sur le poste et sur le serveur SSH, en barres ou sur quinze minutes.
+- [ ] **23. Historique local des fichiers** : retrouver une version enregistrée plus tôt, même sans commit.
+- [ ] **24. Lecteur de journaux** : suivre un fichier, local ou distant, avec filtre par niveau et JSON mis en forme.
+- [ ] **25. Extraits de code** : personnels, ou partagés dans le projet.
 
 ## Par langage
 
@@ -25,6 +28,8 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [x] **19. golangci-lint dans « Problèmes »**, avec la configuration du projet.
 - [x] **20. Générer du Go** : squelette de test d'une fonction, méthodes manquantes d'une interface.
 - [ ] **21. Extraire une fonction ou une variable** à partir d'une sélection. *Délicat sans gopls.*
+- [ ] **26. Profilage Go** : lancer un test ou un benchmark avec `pprof`, et voir le temps passé en marge du code.
+- [ ] **27. Hiérarchie des appels** : qui appelle une fonction, et ce qu'elle appelle, en arbre.
 
 ## Git et équipe
 

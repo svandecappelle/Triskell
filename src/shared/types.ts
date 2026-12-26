@@ -32,6 +32,8 @@ export interface Task extends TaskConfig {
   source: 'settings' | 'make' | 'npm' | 'script' | 'check' | 'test';
   cwd: string;
   description?: string;
+  /** Shell lancé dans un conteneur : à quitter avant de fermer son terminal. */
+  container?: boolean;
 }
 export interface TestCommand {
   command: string;
@@ -224,6 +226,25 @@ export interface DbResult {
   columns: string[];
   rows: (string | null)[][];
   more: boolean;
+}
+/** Port d'un conteneur ; `target` : « port » ou « machine:port » vu de la machine qui le porte. */
+export interface ContainerPort {
+  port: number;
+  published: boolean;
+  target: string;
+}
+export type ContainerAction = 'start' | 'stop' | 'restart' | 'unpause';
+/** `own` : du dossier ouvert ; `code` : celui de sa dernière fin ; `health` : vide sans contrôle de santé. */
+export interface Container {
+  id: string;
+  name: string;
+  image: string;
+  status: string;
+  code: number;
+  health: string;
+  started: string;
+  own: boolean;
+  ports: ContainerPort[];
 }
 /** Port du serveur joignable sur le poste ; `target` : « port » ou « machine:port » vu du serveur. */
 export interface Forward {

@@ -1,17 +1,19 @@
 import type { Problem } from './lsp';
-import { FitAddon } from '@xterm/addon-fit';
-import { Terminal } from '@xterm/xterm';
+import type { FitAddon } from '@xterm/addon-fit';
+import type { Terminal } from '@xterm/xterm';
 import * as monaco from 'monaco-editor';
 import { api, on, relative, workspace } from './context';
 import type { FileLink } from '../shared/file-links';
 import type { Task } from '../shared/types';
 import { DatabaseView } from './database';
+import { DockerView } from './docker';
 import { Journal } from './journal';
 import { linkFiles, linkWeb } from './terminal-links';
 import { attempt, h, icon, iconButton, toast } from './ui';
+import { openXterm, termTheme } from './xterm';
 
-type PanelTab = 'problems' | 'terminal' | 'console' | 'output' | 'database' | 'journal';
-const TITLES: Record<PanelTab, string> = { problems: 'Problèmes', terminal: 'Terminal', console: 'Console de débogage', output: 'Sortie', database: 'SQL', journal: 'Journal' };
+type PanelTab = 'problems' | 'terminal' | 'console' | 'output' | 'database' | 'docker' | 'journal';
+const TITLES: Record<PanelTab, string> = { problems: 'Problèmes', terminal: 'Terminal', console: 'Console de débogage', output: 'Sortie', database: 'SQL', docker: 'Docker', journal: 'Journal' };
 
 interface Term {
   id: number;
@@ -43,6 +45,7 @@ export class Panel {
   private readonly terminals = h('div', { class: 'panel-body terminals' });
   private readonly output = h('pre', { class: 'panel-body output' });
   readonly database = new DatabaseView();
+  readonly docker = new DockerView();
   readonly journal = new Journal();
   private readonly consoleText = h('div', { class: 'console-text' });
   private readonly console: HTMLElement;
@@ -68,8 +71,11 @@ export class Panel {
       }
     });
     this.console = h('div', { class: 'panel-body console' }, this.consoleText, input);
-    this.element = h('section', { class: 'panel' }, this.tabs, this.problems, this.terminals, this.console, this.output, this.database.element, this.journal.element);
+    this.element = h('section', { class: 'panel' }, this.tabs, this.problems, this.terminals, this.console, this.output, this.database.element, this.docker.element, this.journal.element);
     this.database.onShell = async (server, db) => this.newTerminal(await api.dbShell(server, db));
+    this.docker.onShell = async (c) => this.newTerminal(await api.containerShell(c.id, c.name));
+    this.docker.onOpenLink = (paths, link) => this.onOpenLink(paths, link);
+    this.docker.onOpenUrl = (url) => this.onOpenUrl(url);
     this.journal.onChange = () => this.renderTabs();
     on('term-data', ({ id, data }) => {
       const term = this.terms.find((t) => t.id === id);
@@ -102,6 +108,8 @@ export class Panel {
     this.output.hidden = tab !== 'output';
     this.journal.element.hidden = tab !== 'journal';
     this.database.element.hidden = tab !== 'database';
+    this.docker.element.hidden = tab !== 'docker';
+    if (tab === 'docker') void this.docker.refresh();
     if (tab === 'database') void this.database.refresh();
     if (tab === 'journal') this.journal.seen();
     this.renderTabs();
@@ -143,21 +151,9 @@ export class Panel {
   // ---- terminal ----
   async newTerminal(task?: Task): Promise<Term> {
     const id = await api.termCreate(80, 24, task);
-    const xterm = new Terminal({ fontFamily: "'JetBrains Mono', 'DejaVu Sans Mono', monospace", fontSize: this.fontSize, scrollback: 10_000, theme: termTheme() });
-    const fit = new FitAddon();
-    xterm.loadAddon(fit);
     const host = h('div', { class: 'term' });
     this.terminals.append(host);
-    xterm.open(host);
-    // Laisse passer les raccourcis de l'IDE ; copier-coller avec Ctrl+Maj+C / V.
-    xterm.attachCustomKeyEventHandler((e) => {
-      if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && e.code === 'KeyC') {
-        void navigator.clipboard.writeText(xterm.getSelection());
-        e.preventDefault();
-        return false;
-      }
-      return !(e.ctrlKey && e.shiftKey) && !(e.ctrlKey && e.key === 'j') && !/^F(5|9|10|11)$/.test(e.key);
-    });
+    const { xterm, fit } = openXterm(host, this.fontSize);
     xterm.onData((data) => void api.termWrite(id, data));
     xterm.onResize(({ cols, rows }) => void api.termResize(id, cols, rows));
     linkWeb(xterm, (url) => this.onOpenUrl(url));
@@ -246,7 +242,12 @@ export class Panel {
   }
 
   private close(term: Term): void {
-    void api.termKill(term.id);
+    if (term.task?.state === 'running' && term.task.task.container) {
+      // Docker laisserait tourner dans le conteneur le shell d'un terminal coupé : Ctrl+C puis Ctrl+D le quittent.
+      void api.termWrite(term.id, '\x03');
+      setTimeout(() => void api.termWrite(term.id, '\x04'), 200);
+      setTimeout(() => void api.termKill(term.id), 1500);
+    } else void api.termKill(term.id);
     if (term.task) this.removeTerm(term.id);
   }
 
@@ -279,10 +280,12 @@ export class Panel {
     this.fontSize = size;
     // Le terminal se redimensionne en lignes et colonnes ; le reste du panneau suit par la feuille de style.
     for (const t of this.terms) t.xterm.options.fontSize = size;
+    this.docker.setFontSize(size);
     this.fit();
   }
 
   applyTheme(): void {
+    this.docker.applyTheme();
     for (const t of this.terms) t.xterm.options.theme = termTheme();
   }
 
@@ -325,10 +328,4 @@ export class Panel {
     }) : [h('p', { class: 'hint' }, 'Aucun problème trouvé.')]));
     this.renderTabs();
   }
-}
-
-function termTheme() {
-  const css = getComputedStyle(document.documentElement);
-  const v = (n: string) => css.getPropertyValue(n).trim();
-  return { background: v('--panel'), foreground: v('--text'), cursor: v('--accent'), selectionBackground: v('--selection'), ...(document.documentElement.dataset.theme === 'light' ? { white: '#5b6270', brightWhite: '#30343d', yellow: '#8a6100', brightYellow: '#8a6100' } : {}) };
 }

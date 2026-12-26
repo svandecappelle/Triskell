@@ -221,6 +221,7 @@ async function openTest(path: string, name: string, keyword: string): Promise<vo
   await editors.open(path, { line: line || 1 });
 }
 remote.onReconnect = () => runCommand('folder.reconnect');
+panel.docker.onPort = (target) => ports.reach(target);
 panel.onOpenUrl = (url) => void attempt(() => ports.openLink(url));
 remote.onLost = () => lsp.abandon();
 tools.onInstalling = () => (panel.setOutput(''), panel.show('output'));
@@ -260,6 +261,7 @@ async function openFolder(path?: string | null): Promise<void> {
     editors.closeAll();
     panel.closeTerminals();
     panel.database.reset();
+    panel.docker.reset();
     lastTask = '';
     tests.reset();
     git.reset();
@@ -360,6 +362,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'debug.stepIn': { label: 'Entrer dans la fonction', keys: 'f11', run: () => debug.step('stepIn') },
   'debug.stepOut': { label: 'Sortir de la fonction', keys: 'shift+f11', run: () => debug.step('stepOut') },
   'view.database': { label: 'Base de données (SQL)', run: () => panel.show('database') },
+  'view.docker': { label: 'Conteneurs Docker', run: () => panel.show('docker') },
   'view.load': { label: 'Charge de Triskell (processeur et mémoire)', run: toggleLoad },
   'view.journal': { label: 'Journal des erreurs', run: () => panel.show('journal') },
   'test.configure': { label: 'Configurer les commandes de test…', run: () => tests.configure() },

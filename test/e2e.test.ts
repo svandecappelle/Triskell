@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, test, type TestContext } from 'v
 import { DEFAULTS } from '../src/main/settings';
 import { resolveTool } from '../src/main/tools';
 import { canServe, PASSPHRASE, type Server, startServer } from './sshd';
+import { fakeDocker } from './fake-docker';
 import { DEBUG_PYTHON, FILES, has, PYTEST_PATH, project, sh, tempDir, until } from './fixture';
 
 const repo = join(__dirname, '..');
@@ -2077,6 +2078,69 @@ else csv([['requete'], [sql]]);
     expect(errors).toEqual([]);
   });
 
+  test('Docker : journaux suivis, redémarrage, conteneur d’un autre, port, terminal', async (ctx) => {
+    const root = project();
+    const own = `${root.split('/').pop()}-api`;
+    const fake = fakeDocker([{ name: 'voisin', status: 'running' }, { name: own, status: 'running', ports: { '80/tcp': [{ HostIp: '0.0.0.0', HostPort: '8099' }] } }]);
+    const { app, page, errors, shot } = await launch(ctx, root, { env: { PATH: `${fake.bin}:${process.env.PATH}` } });
+    const logs = () => page.evaluate(() => [...document.querySelectorAll('.docker-logs .xterm-rows > div')].map((d) => d.textContent).join('\n'));
+    const row = (name: string) => page.locator('.docker-list .row', { hasText: name });
+    const button = (title: string) => page.locator(`.docker-bar [title="${title}"]`);
+    const state = (text: string) => page.waitForSelector(`.docker-state:has-text("${text}")`);
+    await page.click('.panel-tabs [role=tab]:has-text("Docker")');
+    await row(own).click();
+    await until(async () => (await logs()).includes(`tout de ${own}`.slice(0, 20)), 'journaux');
+    expect(await page.locator('.docker-list h3').allTextContents()).toEqual(['De ce dossier', 'Autres']);
+    await shot('docker');
+
+    // Redémarré : les lignes d'avant restent, la suite s'ajoute.
+    await button('Redémarrer').click();
+    await until(async () => /tout de[\s\S]*Fin des journaux[\s\S]*redémarré[\s\S]*suite de/.test(await logs()), 'suite des journaux');
+    await button('Arrêter').click();
+    await state('arrêté (code 143)');
+    await button('Démarrer').click();
+    await state('en marche');
+    // Supprimé, puis recréé par les tests sous le même nom.
+    const [neighbour] = fake.read();
+    fake.write([neighbour]);
+    await state('supprimé');
+    expect(await logs()).toContain('suite de');
+    fake.write([neighbour, { name: own, status: 'running', ports: { '80/tcp': [{ HostIp: '0.0.0.0', HostPort: '8099' }] } }]);
+    await until(async () => /Nouveau conteneur/.test(await logs()), 'conteneur recréé');
+    await page.click('.docker-port');
+    await page.waitForSelector('.toast:has-text("http://localhost:8099")');
+
+    // Celui d'un autre : arrêté seulement après confirmation.
+    await page.fill('.docker-tools input', 'vois');
+    expect(await page.locator('.docker-list .row').count()).toBe(1);
+    await row('voisin').click();
+    await until(async () => (await logs()).trim().startsWith('tout de voisin'), 'journaux du voisin');
+    const answer = (response: number) => app.evaluate(({ dialog }, r) => {
+      (globalThis as any).asked = 0;
+      dialog.showMessageBox = (async () => ((globalThis as any).asked++, { response: r, checkboxChecked: false })) as any;
+    }, response);
+    await answer(1);
+    await button('Arrêter').click();
+    await until(() => app.evaluate(() => (globalThis as any).asked === 1), 'question');
+    await page.waitForTimeout(600);
+    expect(fake.read()[0].status).toBe('running');
+    await page.click('.docker-bar label');
+    await until(async () => (await logs()).includes('avec heures'), 'heures');
+
+    // Fermer le terminal quitte le shell du conteneur.
+    await button('Ouvrir un terminal dans le conteneur').click();
+    await until(async () => (await page.locator('.term:not([hidden]) .xterm-rows').innerText()).includes('shell de voisin'), 'terminal');
+    await page.click('[title="Fermer ce terminal"]');
+    await until(() => existsSync(fake.left), 'shell quitté');
+
+    // Docker en panne : dit une fois dans la vue, sans message volant.
+    await page.click('.panel-tabs [role=tab]:has-text("Docker")');
+    fake.fail('Cannot connect to the Docker daemon');
+    await page.waitForSelector('.docker-note.error-text:has-text("Cannot connect")');
+    expect(await page.locator('.toast.error').count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
   test('journal des erreurs : compte, détail, copie, redémarrage, effacement', async (ctx) => {
     const root = project();
     const first = await launch(ctx, root);
@@ -2514,7 +2578,7 @@ else csv([['requete'], [sql]]);
 describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
   // Un serveur par test : le premier coupe toutes les connexions du sien.
   let servers: Server[] = [];
-  beforeAll(async () => void (servers = await Promise.all([startServer(), startServer(), startServer(), startServer(), startServer()])));
+  beforeAll(async () => void (servers = await Promise.all([startServer(), startServer(), startServer(), startServer(), startServer(), startServer()])));
   afterAll(() => servers.forEach((s) => s.stop()));
   const connected = (page: Page) => page.waitForSelector('.workbench:not([hidden]) .tree .row', { timeout: 45_000 });
   const terminal = (page: Page) => page.evaluate(() => [...document.querySelectorAll('.term:not([hidden]) .xterm-rows > div')].map((d) => d.textContent).join('\n'));
@@ -2792,6 +2856,40 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     expect(JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')).recent).toEqual([uri]);
     await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
     await until(() => agents() === '', 'plus rien ne tourne sur le serveur');
+  });
+
+  test('Docker du serveur : journaux, port redirigé, terminal', async (ctx) => {
+    const server = servers[5];
+    const root = project();
+    const service = createServer((_q, r) => r.end('conteneur')).listen(0, '127.0.0.1');
+    ctx.onTestFinished(() => void service.close());
+    await until(() => !!service.address(), 'service');
+    const { port } = service.address() as { port: number };
+    const own = `${root.split('/').pop()}-web`;
+    const fake = fakeDocker([{ name: own, status: 'running', ports: { '80/tcp': [{ HostIp: '127.0.0.1', HostPort: String(port) }] } }]);
+    // Ce Docker n'est connu que du serveur.
+    for (const file of ['.zshrc', '.bash_profile']) {
+      const path = join(server.home, file);
+      if (existsSync(path)) writeFileSync(path, `export PATH='${fake.bin}':$PATH\n${readFileSync(path, 'utf8')}`);
+    }
+    const { page, errors, shot } = await launch(ctx, `ssh://essai${root}`, { env: server.env, wait: false });
+    await connected(page);
+    await page.click('.panel-tabs [role=tab]:has-text("Docker")');
+    await page.click(`.docker-list .row:has-text("${own}")`);
+    const logs = () => page.evaluate(() => [...document.querySelectorAll('.docker-logs .xterm-rows > div')].map((d) => d.textContent).join('\n'));
+    await until(async () => (await logs()).includes('tout de'), 'journaux du serveur');
+    await page.click('.docker-bar [title="Redémarrer"]');
+    await until(async () => (await logs()).includes('suite de'), 'redémarrage');
+    await page.click('.docker-port');
+    const text = await page.locator('.toast', { hasText: 'http://localhost:' }).innerText();
+    const url = /http:\/\/localhost:\d+/.exec(text)![0];
+    expect(await (await fetch(url)).text()).toBe('conteneur');
+    await shot('docker-ssh');
+    await page.click('.docker-bar [title^="Ouvrir un terminal"]');
+    await until(async () => (await terminal(page)).includes('shell de'), 'terminal');
+    await page.click('[title="Fermer ce terminal"]');
+    await until(() => existsSync(fake.left), 'shell quitté sur le serveur');
+    expect(errors).toEqual([]);
   });
 
   test('conflit en trois volets, coupure pendant la résolution', async (ctx) => {

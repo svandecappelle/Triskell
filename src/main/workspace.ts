@@ -1,8 +1,9 @@
 /** Dossier ouvert : tout ce qui lit ses fichiers ou lance ses programmes. Tourne sur le poste, ou sur le serveur dans l'agent SSH. */
 import { existsSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import type { GitStash, Language, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem, TestPurpose } from '../shared/types';
+import type { ContainerAction, GitStash, Language, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem, TestPurpose } from '../shared/types';
 import { dbOverview, dbQuery, dbRows, dbServers, dbShell } from './database';
+import { containerDo, containerLogs, containers, containerShell } from './docker';
 import { debugPlan, type DebugRequest, expand, goAttach, perlIncludes, preflight } from './debug';
 import * as files from './files';
 import * as git from './git';
@@ -196,6 +197,12 @@ export function createWorkspace(host: WorkspaceHost) {
     dbRows: (server: string, db: string, table: { schema: string; name: string }, offset: number, sort?: { column: string; desc: boolean }) => (trustedRoot(), dbRows(server, db, table, offset, sort)),
     dbQuery: (server: string, db: string, sql: string) => (trustedRoot(), dbQuery(server, db, sql)),
     dbShell: (server: string, db: string) => dbShell(trustedRoot(), server, db),
+
+    // ---- conteneurs ----
+    containers: () => containers(trustedRoot()),
+    containerDo: (id: string, action: ContainerAction) => (trustedRoot(), containerDo(id, action)),
+    containerLogs: (id: string, times: boolean, since?: string) => containerLogs(trustedRoot(), id, times, since),
+    containerShell: (id: string, name: string) => containerShell(trustedRoot(), id, name),
 
     // ---- git ----
     gitStatus: () => git.status(trustedRoot()),

@@ -76,6 +76,7 @@ function menu(window: BrowserWindow, recents?: Recents): Menu {
         item('Aller au symbole du projet…', 'go.projectSymbol', 'Ctrl+T'),
         item('Toutes les commandes…', 'go.command', 'Ctrl+Shift+P'),
         item('Base de données (SQL)', 'view.database'),
+        item('Conteneurs Docker', 'view.docker'),
         item('Journal des erreurs', 'view.journal'),
         item('Rechercher dans le projet', 'view.search', 'Ctrl+Shift+F'),
         item('Remplacer dans le projet', 'view.replace', 'Ctrl+Shift+H'),

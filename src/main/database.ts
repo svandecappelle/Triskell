@@ -1,9 +1,8 @@
 /** Bases PostgreSQL des conteneurs Docker, lues par le psql du conteneur : ni port publié, ni mot de passe à saisir. */
-import { basename } from 'node:path';
 import { parseCsv } from '../shared/csv';
 import { quote } from '../shared/text';
 import type { DbOverview, DbResult, DbServer, DbTable, Task } from '../shared/types';
-import { exec, type ExecResult } from './exec';
+import { docker, namedAfter } from './docker';
 
 const PAGE = 200;
 const MAX_ROWS = 1000;
@@ -18,15 +17,6 @@ const identifier = (name: string) => `"${name.replace(/"/g, '""')}"`;
 /** Sous cette forme, psql ne prend pas le nom pour une adresse de connexion. */
 const database = (name: string) => `dbname='${name.replace(/[\\']/g, '\\$&')}'`;
 
-async function docker(args: string[], signal?: AbortSignal, onStdout?: (text: string) => void): Promise<ExecResult> {
-  try {
-    return await exec('docker', args, { signal, onStdout });
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('Docker est introuvable sur cette machine');
-    throw e;
-  }
-}
-
 /**
  * Conteneurs PostgreSQL démarrés ; `own` : celui de ce dossier, lancé par son docker compose, ou dont le nom contient celui du dossier.
  * Dans le doute (plusieurs copies du même projet), aucun n'est désigné : l'utilisateur choisit.
@@ -35,10 +25,9 @@ export async function dbServers(root: string): Promise<DbServer[]> {
   const r = await docker(['ps', '--format', '{{.Names}}\t{{.Image}}\t{{.Label "com.docker.compose.project.working_dir"}}']);
   if (r.code) throw new Error(r.stderr.trim() || 'Docker ne répond pas');
   const all = r.stdout.split('\n').map((l) => l.split('\t')).filter(([name, image]) => image && /postgres|postgis|timescale|pgvector/i.test(`${image} ${name}`));
-  const words = (text: string) => `-${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-')}-`;
-  const folder = words(basename(root));
+  const named = namedAfter(root);
   const composed = all.filter(([, , dir]) => dir === root);
-  const own = composed.length ? composed : all.filter(([name, , dir]) => !dir && words(name).includes(folder));
+  const own = composed.length ? composed : all.filter(([name, , dir]) => !dir && named(name));
   return all.map(([name]) => ({ name, own: own.length === 1 && own[0][0] === name }))
     .sort((a, b) => Number(b.own) - Number(a.own) || a.name.localeCompare(b.name));
 }
@@ -109,5 +98,5 @@ export async function dbQuery(server: string, db: string, sql: string): Promise<
 
 /** psql dans un terminal, sans la lecture seule. */
 export function dbShell(root: string, server: string, db: string): Task {
-  return { name: `psql ${db}`, command: ['exec docker', 'exec', '-it', quote(server), 'sh', '-c', quote(PSQL), 'sh', "''", '-d', quote(database(db))].join(' '), cwd: root, source: 'settings' };
+  return { name: `psql ${db}`, command: ['exec docker', 'exec', '-it', quote(server), 'sh', '-c', quote(PSQL), 'sh', "''", '-d', quote(database(db))].join(' '), cwd: root, source: 'settings', container: true };
 }

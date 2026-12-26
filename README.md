@@ -146,6 +146,16 @@ L'onglet **SQL** du panneau du bas (ou **Navigation > Base de données**) montre
 - **Transactions** : ce qu'un test écrit dans une transaction n'est visible qu'après son `COMMIT`. La vue signale les transactions en cours, et les tables verrouillées.
 - Si la relecture gêne un test sensible aux verrous, décochez **Suivre** ou changez d'onglet.
 
+## Conteneurs Docker
+
+L'onglet **Docker** du panneau du bas (ou **Navigation > Conteneurs Docker**) liste les conteneurs du poste, ou du serveur du dossier distant, et se relit toutes les 2 secondes. Ceux du dossier ouvert viennent en premier : lancés par son `docker compose`, ou dont le nom contient celui du dossier.
+
+- **Journaux** : un clic sur un conteneur affiche ses 1 000 dernières lignes puis suit la suite. Les `fichier.go:12` y sont cliquables. Après un redémarrage, ou si des tests recréent un conteneur du même nom, le suivi reprend tout seul et les lignes précédentes restent. **Heures** ajoute celle de chaque ligne.
+- **Actions** : démarrer, arrêter, redémarrer, ouvrir un terminal dans le conteneur. Arrêter ou redémarrer un conteneur qui ne vient pas du dossier demande une confirmation.
+- **Ports** : un clic sur un port donne son adresse. Dossier ouvert en SSH, il est d'abord redirigé vers le poste, même s'il n'est pas publié.
+- Votre compte doit avoir accès à Docker (groupe `docker`). Triskell ne supprime aucun conteneur et ne lit pas leurs variables d'environnement.
+- Fermer un terminal quitte le shell du conteneur. Si un programme y tourne encore, ou si Triskell est fermé avant, Docker le laisse tourner jusqu'à l'arrêt du conteneur.
+
 ## Journal des erreurs
 
 L'onglet **Journal** du panneau du bas garde les messages d'erreur affichés par Triskell, y compris après un redémarrage : date, dossier ouvert, et nombre de fois si la même erreur se répète. Le nombre entre parenthèses est celui des erreurs arrivées depuis votre dernier passage. On y trouve aussi les défauts internes de Triskell, avec leur détail, utile pour les signaler.

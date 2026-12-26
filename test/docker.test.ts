@@ -1,0 +1,64 @@
+/** Conteneurs : ce que Triskell comprend de Docker, et ce qu'il lui demande. */
+import { execFileSync } from 'node:child_process';
+import { afterEach, expect, test, vi } from 'vitest';
+import { containerDo, containerLogs, containers, containerShell, namedAfter } from '../src/main/docker';
+import { fakeDocker } from './fake-docker';
+
+afterEach(() => vi.unstubAllEnvs());
+const use = (list: Parameters<typeof fakeDocker>[0]) => {
+  const fake = fakeDocker(list);
+  vi.stubEnv('PATH', `${fake.bin}:${process.env.PATH}`);
+  return fake;
+};
+
+test('conteneurs : ceux du dossier d’abord, puis ceux qui tournent', async () => {
+  use([
+    { name: 'voisin', status: 'exited', code: 2 }, { name: 'autre', status: 'running' }, { name: 'cart-db-1', status: 'exited', code: 0 },
+    { name: 'front', status: 'running', dir: '/x/cart/front', health: 'healthy' }, { name: 'copie-cart', status: 'running', dir: '/y/cart' },
+  ]);
+  const list = await containers('/x/cart');
+  expect(list.map((c) => [c.name, c.own])).toEqual([['front', true], ['cart-db-1', true], ['autre', false], ['copie-cart', false], ['voisin', false]]);
+  expect(list[0]).toMatchObject({ status: 'running', health: 'healthy' });
+  expect(list[4]).toMatchObject({ status: 'exited', code: 2, health: '' });
+  expect(namedAfter('/x/cart')('cartes')).toBe(false);
+  use([]);
+  expect(await containers('/x')).toEqual([]);
+});
+
+test('ports : publié, réservé à une adresse, IPv6, non publié, UDP', async () => {
+  use([{ name: 'a', status: 'running', ip: '172.17.0.2', ports: {
+    '80/tcp': [{ HostIp: '0.0.0.0', HostPort: '8080' }, { HostIp: '::', HostPort: '8080' }],
+    '81/tcp': [{ HostIp: '10.0.0.5', HostPort: '8081' }], '82/tcp': [{ HostIp: 'fd00::1', HostPort: '8082' }], '5432/tcp': null, '53/udp': null,
+  } }, { name: 'b', status: 'running', ports: { '9/tcp': null } }]);
+  const [a, b] = await containers('/x');
+  expect(a.ports.map((p) => [p.port, p.published, p.target])).toEqual([[80, true, '8080'], [81, true, '10.0.0.5:8081'], [82, true, '[fd00::1]:8082'], [5432, false, '172.17.0.2:5432']]);
+  // Sans adresse, rien à joindre.
+  expect(b.ports).toEqual([]);
+});
+
+test('un conteneur effacé entre-temps ne cache pas les autres ; les pannes sont expliquées', async () => {
+  const fake = use([{ name: 'a', status: 'running' }, { name: 'b', status: 'running', vanishing: true }]);
+  expect((await containers('/x')).map((c) => c.name)).toEqual(['a']);
+  fake.fail('permission denied while trying to connect to the docker API');
+  await expect(containers('/x')).rejects.toThrow('groupe « docker »');
+  fake.fail('Cannot connect to the Docker daemon');
+  await expect(containers('/x')).rejects.toThrow('Cannot connect');
+  vi.stubEnv('PATH', '/absent');
+  await expect(containers('/x')).rejects.toThrow('Docker est introuvable');
+});
+
+test('actions, journaux et terminal : seuls des identifiants passent', async () => {
+  const fake = use([{ name: 'a', status: 'running' }]);
+  const [{ id }] = await containers('/x');
+  await containerDo(id, 'stop');
+  expect(fake.read()[0].status).toBe('exited');
+  await expect(containerDo('--help', 'stop')).rejects.toThrow('invalide');
+  await expect(containerDo(id, 'rm' as never)).rejects.toThrow('Action inconnue');
+  expect(() => containerLogs('/x', 'a; ls', false)).toThrow('invalide');
+  expect(() => containerLogs('/x', id, false, '$(ls)')).toThrow('Date invalide');
+  expect(containerLogs('/x', id, false).command).toBe(`exec docker logs -f --tail 1000 ${id}`);
+  expect(containerLogs('/x', id, true, '2026-12-26T15:45:51.88Z').command).toBe(`exec docker logs -f -t --since 2026-12-26T15:45:51.88Z ${id}`);
+  const shell = containerShell('/x', id, 'a');
+  expect(shell.container).toBe(true);
+  expect(execFileSync('/bin/sh', ['-c', shell.command.replace('docker exec -it', 'echo')], { encoding: 'utf8' })).toBe(`${id} sh -c command -v bash >/dev/null && exec bash; exec sh\n`);
+});
