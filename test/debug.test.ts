@@ -1,4 +1,6 @@
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readlinkSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { expect, test as base, type TestContext } from 'vitest';
 import { debugPlan, type DebugRequest, preflight } from '../src/main/debug';
 import { Processes } from '../src/main/processes';
@@ -153,6 +155,36 @@ testIf(has('dlv'))('Go : arrêt, variables, fin (Delve)', async (ctx) => {
   await s.c.resume('continue');
   await s.ended();
 });
+
+for (const when of ['pendant la compilation', 'pendant le test', 'Delve tué'] as const) {
+  testIf(has('dlv'))(`Go : aucun exécutable laissé dans le projet, arrêt ${when}`, async (ctx) => {
+    const root = project();
+    const before = readdirSync(root).sort();
+    const plan = debugPlan(root, settings(), { name: 'test', language: 'go', program: join(root, 'main_test.go'), test: '.' });
+    const messages: any[] = [];
+    let over = false;
+    const processes = new Processes((event, p) => {
+      if (event === 'proc-message') messages.push(p.msg);
+      if (event === 'proc-exit') over = true;
+    });
+    track(ctx, processes);
+    const id = await processes.start(plan.spec);
+    processes.send(id, { seq: 1, type: 'request', command: 'initialize', arguments: { adapterID: 'go' } });
+    processes.send(id, { seq: 2, type: 'request', command: 'launch', arguments: plan.launch });
+    // « initialized » : le programme est compilé et prêt.
+    if (when === 'pendant la compilation') await sleep(100);
+    else await until(() => messages.some((m) => m.event === 'initialized') && existsSync(plan.launch.output as string), 'programme prêt', 30_000);
+    if (when === 'Delve tué') {
+      const children = execFileSync('ps', ['-o', 'pid=', '--ppid', String(process.pid)], { encoding: 'utf8' }).split('\n').map(Number).filter(Boolean);
+      process.kill(children.find((pid) => existsSync(`/proc/${pid}/cwd`) && readlinkSync(`/proc/${pid}/cwd`) === root)!, 'SIGKILL');
+    } else processes.stop(id);
+    await until(() => over && !existsSync(dirname(plan.launch.output as string)), 'dossier effacé');
+    // Une compilation orpheline peut encore finir.
+    await sleep(1500);
+    expect(readdirSync(root).sort()).toEqual(before);
+    expect(existsSync(dirname(plan.launch.output as string))).toBe(false);
+  });
+}
 
 test('Python sans ctypes : refus expliqué au lieu d’un blocage', async () => {
   const { chmodSync, writeFileSync } = await import('node:fs');

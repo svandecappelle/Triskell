@@ -1,5 +1,7 @@
 /** Serveurs de langage et adaptateurs de débogage : transport vers l'interface. */
 import { type ChildProcess, spawn } from 'node:child_process';
+import { rm } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { connect, type Socket } from 'node:net';
 import { encodeMessage, MessageDecoder } from '../shared/framing';
 
@@ -10,8 +12,22 @@ export interface ProcSpec {
   env?: NodeJS.ProcessEnv;
   /** Delve annonce une adresse TCP au lieu de parler sur stdio. */
   tcp?: RegExp;
+  /** Dossier effacé à la fin du programme. */
+  temp?: string;
 }
 type Emit = (event: 'proc-message' | 'proc-log' | 'proc-exit', payload: any) => void;
+
+/** Delve arrêté pendant qu'il compile laisse « go build » continuer, et écrire son résultat. */
+async function clean(group: number, dir: string): Promise<void> {
+  try {
+    if (process.platform !== 'win32') process.kill(-group, 'SIGTERM');
+  } catch {
+    // Plus personne : le cas normal.
+  }
+  await rm(dir, { recursive: true, force: true }).catch(() => {});
+  await delay(500);
+  await rm(dir, { recursive: true, force: true }).catch(() => {});
+}
 
 export class Processes {
   private next = 0;
@@ -21,7 +37,7 @@ export class Processes {
 
   async start(spec: ProcSpec): Promise<number> {
     const id = ++this.next;
-    const child = spawn(spec.command, spec.args, { cwd: spec.cwd, env: { ...process.env, ...spec.env }, stdio: 'pipe' });
+    const child = spawn(spec.command, spec.args, { cwd: spec.cwd, env: { ...process.env, ...spec.env }, stdio: 'pipe', detached: !!spec.temp && process.platform !== 'win32' });
     const decoder = new MessageDecoder((msg) => this.emit('proc-message', { id, msg }));
     const log = (d: Buffer | string) => this.emit('proc-log', { id, text: d.toString() });
     child.stdin.on('error', () => {});
@@ -30,6 +46,7 @@ export class Processes {
       const entry = this.live.get(id);
       this.live.delete(id);
       entry?.socket?.destroy();
+      if (spec.temp) void clean(child.pid!, spec.temp);
       this.emit('proc-exit', { id, code });
     });
     await new Promise<void>((resolve, reject) => {

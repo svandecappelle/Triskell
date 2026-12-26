@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { LaunchConfig, Settings } from '../shared/types';
 import type { ProcSpec } from './processes';
@@ -24,6 +25,21 @@ export function expand(root: string, path: string): string {
 export const perlIncludes = (root: string, settings: Settings) =>
   settings.perlInclude.map((p) => expand(root, p)).filter((p) => existsSync(p));
 
+/**
+ * Dossier de l'exécutable compilé par Delve. Par défaut il serait dans le projet, et y resterait si Delve est arrêté pendant la compilation.
+ * Pas dans /tmp, où l'exécution est parfois interdite.
+ */
+function binaryDir(): string {
+  const base = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'triskell');
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  // Restes d'un IDE tué brutalement.
+  for (const name of readdirSync(base).filter((n) => n.startsWith('debug-'))) {
+    const old = statSync(join(base, name), { throwIfNoEntry: false });
+    if (old && Date.now() - old.mtimeMs > 86_400_000) rmSync(join(base, name), { recursive: true, force: true });
+  }
+  return mkdtempSync(join(base, 'debug-'));
+}
+
 export function debugPlan(root: string, settings: Settings, req: DebugRequest): DebugPlan {
   const program = expand(root, req.program);
   const cwd = req.cwd ? expand(root, req.cwd) : req.language === 'go' ? dirname(program) : root;
@@ -35,10 +51,11 @@ export function debugPlan(root: string, settings: Settings, req: DebugRequest): 
       if (!dlv) throw new Error('Delve n’est pas installé : ouvrez « Outils de langage » pour l’ajouter');
       const go = resolveTool('go', settings, root);
       const pkg = program.endsWith('.go') ? dirname(program) : program;
+      const temp = binaryDir();
       return {
         adapter: 'go',
-        spec: { command: dlv, args: ['dap', '--listen=127.0.0.1:0'], cwd: pkg, env: go ? goEnv(go) : undefined, tcp: /listening at: ([\d.]+):(\d+)/ },
-        launch: { ...common, name: req.name, mode: isTest ? 'test' : 'debug', program: pkg, args: isTest ? ['-test.v', ...(req.test ? ['-test.run', req.test] : [])] : common.args },
+        spec: { command: dlv, args: ['dap', '--listen=127.0.0.1:0'], cwd: pkg, env: go ? goEnv(go) : undefined, tcp: /listening at: ([\d.]+):(\d+)/, temp },
+        launch: { ...common, name: req.name, mode: isTest ? 'test' : 'debug', program: pkg, output: join(temp, process.platform === 'win32' ? 'debug.exe' : 'debug'), args: isTest ? ['-test.v', ...(req.test ? ['-test.run', req.test] : [])] : common.args },
       };
     }
     case 'python': {
