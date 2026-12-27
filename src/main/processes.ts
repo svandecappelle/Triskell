@@ -1,9 +1,11 @@
 /** Serveurs de langage et adaptateurs de débogage : transport vers l'interface. */
-import { type ChildProcess, spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { rm } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { connect, type Socket } from 'node:net';
 import { encodeMessage, MessageDecoder } from '../shared/framing';
+import { WINDOWS } from './paths';
+import { spawn, stopTree } from './spawn';
 
 export interface ProcSpec {
   command: string;
@@ -20,7 +22,7 @@ type Emit = (event: 'proc-message' | 'proc-log' | 'proc-exit', payload: any) => 
 /** Delve arrêté pendant qu'il compile laisse « go build » continuer, et écrire son résultat. */
 async function clean(group: number, dir: string): Promise<void> {
   try {
-    if (process.platform !== 'win32') process.kill(-group, 'SIGTERM');
+    if (!WINDOWS) process.kill(-group, 'SIGTERM');
   } catch {
     // Plus personne : le cas normal.
   }
@@ -38,11 +40,11 @@ export class Processes {
   /** `label` : nom montré dans la charge. */
   async start(spec: ProcSpec, label = 'Débogueur'): Promise<number> {
     const id = ++this.next;
-    const child = spawn(spec.command, spec.args, { cwd: spec.cwd, env: { ...process.env, ...spec.env }, stdio: 'pipe', detached: !!spec.temp && process.platform !== 'win32' });
+    const child = spawn(spec.command, spec.args, { cwd: spec.cwd, env: { ...process.env, ...spec.env }, stdio: 'pipe', detached: !!spec.temp });
     const decoder = new MessageDecoder((msg) => this.emit('proc-message', { id, msg }));
     const log = (d: Buffer | string) => this.emit('proc-log', { id, text: d.toString() });
-    child.stdin.on('error', () => {});
-    child.stderr.on('data', log);
+    child.stdin!.on('error', () => {});
+    child.stderr!.on('data', log);
     child.on('exit', (code) => {
       const entry = this.live.get(id);
       this.live.delete(id);
@@ -55,8 +57,8 @@ export class Processes {
       child.once('error', reject);
     });
     if (!spec.tcp) {
-      child.stdout.on('data', (d: Buffer) => decoder.push(d));
-      this.live.set(id, { label, child, write: (b) => child.stdin.write(b) });
+      child.stdout!.on('data', (d: Buffer) => decoder.push(d));
+      this.live.set(id, { label, child, write: (b) => child.stdin!.write(b) });
       return id;
     }
     const socket = await this.connectTo(child, spec.tcp, log);
@@ -90,7 +92,7 @@ export class Processes {
       const timer = setTimeout(() => fail('Le débogueur ne répond pas'), 15_000);
       const fail = (m: string) => {
         clearTimeout(timer);
-        child.kill();
+        stopTree(child);
         reject(new Error(m));
       };
       child.once('exit', () => fail(text.trim() || 'Le débogueur s’est arrêté'));
@@ -123,8 +125,10 @@ export class Processes {
     if (!entry) return;
     const { child, socket } = entry;
     if (!child) return void socket?.destroy();
-    child.kill('SIGTERM');
-    const timer = setTimeout(() => child.kill('SIGKILL'), 3000);
+    // Windows n'a pas de demande d'arrêt : un serveur de langage finit quand son entrée se ferme, et efface alors ses fichiers temporaires.
+    if (WINDOWS && !socket) child.stdin!.end();
+    else stopTree(child);
+    const timer = setTimeout(() => stopTree(child, 'SIGKILL'), WINDOWS ? 1500 : 3000);
     child.once('exit', () => clearTimeout(timer));
   }
 

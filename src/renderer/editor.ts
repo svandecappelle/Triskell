@@ -5,7 +5,7 @@ import { BUILTIN, COLOR_KEYS, SECRET_THEME, SYNTAX_KEYS } from '../shared/themes
 import { parseConflicts } from '../shared/conflicts';
 import type { Edit } from '../shared/search';
 import type { Session } from '../shared/types';
-import { api, basename, languageOf, workspace } from './context';
+import { api, basename, languageOf, pathOf, workspace } from './context';
 import { type Doc, Group, isReadOnly, type Tab } from './editor-group';
 import { disposeMerge, type Merge } from './merge';
 import { ask, attempt, cleanError, h, resizable, toast } from './ui';
@@ -54,6 +54,7 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
         keymap: { enum: Object.keys(KEYMAPS), description: 'Raccourcis de l’éditeur : par défaut, Neovim ou Emacs' },
         theme: { type: 'string', description: '« auto », un thème intégré ou une clé de « themes »', examples: ['auto', ...THEMES] },
         themes: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { label: { type: 'string' }, extends: { type: 'string', examples: THEMES }, colors: colors(COLOR_KEYS), syntax: colors(SYNTAX_KEYS) } } },
+        shell: { type: 'string', description: 'Shell des terminaux du poste : « bash », « pwsh » ou un chemin. Vide : celui du compte, ou PowerShell sous Windows.' },
         tools: { type: 'object' }, lsp: { type: 'object' }, perlInclude: { type: 'array', items: { type: 'string' } }, launch: { type: 'array' }, tasks: { type: 'array' },
         testCommands: { ...testCommands(true), description: 'Commande qui remplace le lanceur de tests. Paramètres : {File}, {Dir}, {TestName}, et selon le cas {Port} ou {Profile}' },
         testTemplates: { type: 'object', additionalProperties: testCommands(false), description: 'Modèles proposés par l’assistant des commandes de test, par nom' },
@@ -114,7 +115,7 @@ export class EditorArea {
         const from = this.groups.find((g) => g.editor === source);
         if (from) this.focus(from);
         const at = target && ('startLineNumber' in target ? { line: target.startLineNumber, column: target.startColumn } : { line: target.lineNumber, column: target.column });
-        await attempt(() => this.open(resource.fsPath, at));
+        await attempt(() => this.open(pathOf(resource), at));
         return true;
       },
     });
@@ -281,7 +282,7 @@ export class EditorArea {
   async ensureModel(uri: monaco.Uri): Promise<monaco.editor.ITextModel> {
     const existing = monaco.editor.getModel(uri);
     if (existing) return existing;
-    const { text } = await api.readFile(uri.fsPath);
+    const { text } = await api.readFile(pathOf(uri));
     return monaco.editor.getModel(uri) ?? this.createModel(uri, text);
   }
 
@@ -290,7 +291,7 @@ export class EditorArea {
     if (model.getLanguageId() === 'plaintext' && /^#!.*\b(python|perl)/.test(text)) {
       monaco.editor.setModelLanguage(model, /^#!.*perl/.test(text) ? 'perl' : 'python');
     }
-    const go = languageOf(uri.fsPath) === 'go';
+    const go = languageOf(pathOf(uri)) === 'go';
     model.updateOptions({ tabSize: workspace.settings.tabSize, insertSpaces: !go });
     if (!go) model.detectIndentation(true, workspace.settings.tabSize);
     return model;

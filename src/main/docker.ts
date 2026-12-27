@@ -1,7 +1,8 @@
 /** Conteneurs Docker de la machine du dossier : état, actions, journaux et terminal. */
-import { basename } from 'node:path';
+import { quote } from '../shared/text';
 import type { Container, ContainerAction, ContainerPort, Task } from '../shared/types';
 import { exec, type ExecResult } from './exec';
+import { basename, slash, WINDOWS } from './paths';
 
 const COMPOSE_DIR = 'com.docker.compose.project.working_dir';
 /** Seuls ces champs sortent de Docker : l'environnement d'un conteneur contient souvent des mots de passe. */
@@ -75,7 +76,7 @@ export async function containers(root: string): Promise<Container[]> {
     const name = c.name.replace(/^\//, '');
     return {
       id: c.id, name, image: c.image, status: c.status, code: c.code, health: c.health, started: c.started,
-      own: c.dir ? c.dir === root || c.dir.startsWith(`${root}/`) : named(name),
+      own: c.dir ? slash(c.dir) === root || slash(c.dir).startsWith(`${root}/`) : named(name),
       ports: reachable(c),
     };
   }).sort((a, b) => Number(b.own) - Number(a.own) || Number(b.status === 'running') - Number(a.status === 'running') || a.name.localeCompare(b.name));
@@ -93,12 +94,16 @@ export async function containerDo(id: string, action: ContainerAction): Promise<
   if (r.code) throw new Error(explain(r));
 }
 
+/** Docker remplace le shell de la tâche : il reçoit lui-même Ctrl+C. */
+export const dockerTask = (task: Pick<Task, 'name' | 'cwd' | 'container'>, args: string[]): Task =>
+  ({ ...task, command: `exec docker ${args.map(quote).join(' ')}`, source: 'settings', ...(WINDOWS && { argv: ['docker', ...args] }) });
+
 /** Suit les journaux. `since` : date de départ, pour reprendre après un redémarrage sans répéter les précédents. */
 export function containerLogs(root: string, id: string, times: boolean, since?: string): Task {
   if (since && !/^[\d:.TZ+-]+$/.test(since)) throw new Error(`Date invalide : ${since}`);
-  return { name: 'Journaux', command: `exec docker logs -f ${times ? '-t ' : ''}${since ? `--since ${since}` : `--tail ${TAIL}`} ${checked(id)}`, cwd: root, source: 'settings' };
+  return dockerTask({ name: 'Journaux', cwd: root }, ['logs', '-f', ...(times ? ['-t'] : []), ...(since ? ['--since', since] : ['--tail', String(TAIL)]), checked(id)]);
 }
 
 export function containerShell(root: string, id: string, name: string): Task {
-  return { name, command: `exec docker exec -it ${checked(id)} sh -c 'command -v bash >/dev/null && exec bash; exec sh'`, cwd: root, source: 'settings', container: true };
+  return dockerTask({ name, cwd: root, container: true }, ['exec', '-it', checked(id), 'sh', '-c', 'command -v bash >/dev/null && exec bash; exec sh']);
 }

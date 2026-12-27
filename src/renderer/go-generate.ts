@@ -1,7 +1,7 @@
 /** Génère du Go : squelette de test d'une fonction, méthodes manquantes d'une interface. */
 import * as monaco from 'monaco-editor';
 import type { Generated } from '../go-lsp/analyze';
-import { api, workspace } from './context';
+import { api, pathOf, workspace } from './context';
 import type { EditorArea } from './editor';
 import { attempt, pick, toast } from './ui';
 
@@ -16,7 +16,7 @@ export class GoGenerator {
     monaco.languages.registerCodeActionProvider({ language: 'go', scheme: 'file' }, {
       provideCodeActions: (model, range, context) => {
         const actions: monaco.languages.CodeAction[] = [];
-        const path = model.uri.fsPath;
+        const path = pathOf(model.uri);
         const add = (title: string, kind: string, ...args: unknown[]) => actions.push({ title, kind, command: { id: 'triskell.go', title, arguments: args } });
         if (!isGo(path)) return { actions, dispose() {} };
         for (const m of context.markers) {

@@ -1,7 +1,7 @@
 /** Paquets qu'un fichier Go pourrait importer : bibliothèque standard, projet et ses dépendances. */
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { exec } from '../main/exec';
+import { join } from '../main/paths';
 import { symbolsIn } from '../shared/symbols';
 import { goOptions, parseStream } from './check';
 

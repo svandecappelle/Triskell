@@ -1,6 +1,5 @@
 /** Serveur de langage Go minimal : erreurs, complétion, navigation, renommage et mise en forme, quand gopls n'est pas installé. */
-import { dirname } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dirname, fileURLToPath, pathToFileURL, slash } from '../main/paths';
 import { encodeMessage, MessageDecoder } from '../shared/framing';
 import { RpcClient } from '../shared/rpc';
 import { checkPackage, checkProject } from './check';
@@ -9,7 +8,7 @@ import { Analyzer, type Answer, byteOffset, format, type NavigateAction } from '
 const [, , go, helperSources] = process.argv;
 const rpc = new RpcClient((msg) => process.stdout.write(encodeMessage(msg)));
 const docs = new Map<string, { uri: string; text: string }>();
-let root = process.cwd();
+let root = slash(process.cwd());
 const stopping = new AbortController();
 const analyzer = new Analyzer(go, helperSources, stopping.signal);
 
@@ -78,7 +77,7 @@ async function runProject(): Promise<void> {
 }
 
 rpc.on('initialize', ({ rootPath }) => {
-  root = rootPath || root;
+  root = slash(rootPath || root);
   return {
     capabilities: {
       textDocumentSync: { openClose: true, change: 1, save: true }, completionProvider: { triggerCharacters: ['.'] },

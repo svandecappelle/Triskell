@@ -24,7 +24,7 @@ const FORMS = [
   // Perl : « at lib/Calc.pm line 5. »
   /(?<=\bat )(\S+) line (\d+)/g,
   // Go, make, ruff, gcc, pytest… : « chemin:ligne » ou « chemin:ligne:colonne ».
-  /(?<![^\s:"'`()[\]<>«»,;=|])([^\s:"'`()[\]<>«»,;=|]+):(\d+)(?::(\d+))?/g,
+  /(?<![^\s:"'`()[\]<>«»,;=|])((?:[A-Za-z]:(?=[\\/]))?[^\s:"'`()[\]<>«»,;=|]+):(\d+)(?::(\d+))?/g,
 ];
 
 /** Le texte seul ne dit pas si le fichier existe : à vérifier ensuite. */

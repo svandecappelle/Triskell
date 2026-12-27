@@ -1,8 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { type AddressInfo, createServer } from 'node:net';
-import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative } from 'node:path';
 import type { CoverageReport, Settings, Task, TestEvent, TestItem, TestPurpose, TestState } from '../shared/types';
 import { fillCommand, testCommand } from '../shared/test-command';
 import { testLines } from '../shared/test-lines';
@@ -10,6 +9,9 @@ import { Coverage } from './coverage';
 import { perlIncludes } from './debug';
 import { exec, lines } from './exec';
 import { allFiles } from './files';
+import { basename, delimiter, dirname, join, relative, slash, tmpdir, WINDOWS } from './paths';
+import { taskStyle } from './shells';
+import { spawn, stopTree } from './spawn';
 import { resolveTool } from './tools';
 
 export const testId = (language: string, target: string, name = '') => `${language}\0${target}\0${name}`;
@@ -72,9 +74,10 @@ export class TestRunner {
     const problems: string[] = [];
     const run = await this.pytest(['--collect-only', '-q'], (e) => {
       if (e.state) return void problems.push(`${e.node} : ${e.output}`);
-      if (!items.has(e.path)) items.set(e.path, [{ id: testId('python', e.path), language: 'python', target: e.path, name: '' }]);
+      const path = slash(e.path);
+      if (!items.has(path)) items.set(path, [{ id: testId('python', path), language: 'python', target: path, name: '' }]);
       const name = e.node.slice(e.node.indexOf('::') + 2);
-      items.get(e.path)!.push({ id: testId('python', e.path, name), language: 'python', target: e.path, name });
+      items.get(path)!.push({ id: testId('python', path, name), language: 'python', target: path, name });
     });
     if (!items.size && run.code !== 5) throw new Error(problems[0] ?? lastLine(run.stderr || run.stdout) ?? 'pytest a échoué');
     return [...items.values()].flat();
@@ -85,29 +88,42 @@ export class TestRunner {
   }
 
   private async pytest(args: string[], onEvent: (e: any) => void, signal?: AbortSignal, cover?: Coverage) {
-    // Les événements passent par un descripteur dédié, à l'abri de ce que les tests affichent.
-    const { spawn } = await import('node:child_process');
-    return new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
-      const child = spawn(this.tool('python'), ['-m', 'pytest', '-p', 'triskell_pytest', '--rootdir', this.root, ...args], {
-        cwd: this.root,
-        env: { ...process.env, TRISKELL_FD: '3', TRISKELL_COVER: cover ? this.root : '', PYTHONPATH: [this.resources, process.env.PYTHONPATH].filter(Boolean).join(':') },
-        stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
-        signal,
-      });
-      let stdout = '';
-      let stderr = '';
-      child.stdout!.setEncoding('utf8').on('data', (d) => (stdout += d));
-      child.stderr!.setEncoding('utf8').on('data', (d) => (stderr += d));
-      const feed = lines((l) => {
-        if (!l) return;
-        const event = JSON.parse(l);
-        if ('coverage' in event) cover?.python(event.coverage);
-        else onEvent(event);
-      });
-      (child.stdio[3] as NodeJS.ReadableStream).setEncoding('utf8').on('data', feed);
-      child.on('error', (e) => (e.name === 'AbortError' ? undefined : reject(e)));
-      child.on('close', (code) => resolve({ code: code ?? -1, stdout, stderr }));
+    const feed = lines((l) => {
+      if (!l) return;
+      const event = JSON.parse(l);
+      if ('coverage' in event) cover?.python(event.coverage);
+      else onEvent(event);
     });
+    // Les événements ont leur propre canal, à l'abri de ce que les tests affichent : un descripteur, ou sous Windows, où le lanceur de Python peut ne pas le transmettre, un tube nommé.
+    const pipe = WINDOWS ? await eventPipe(feed) : undefined;
+    try {
+      return await new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
+        const child = spawn(this.tool('python'), ['-m', 'pytest', '-p', 'triskell_pytest', '--rootdir', this.root, ...args], {
+          cwd: this.root,
+          env: {
+            ...process.env, ...(pipe ? { TRISKELL_PIPE: pipe.path, PYTHONIOENCODING: 'utf-8' } : { TRISKELL_FD: '3' }), TRISKELL_COVER: cover ? this.root : '',
+            PYTHONPATH: [this.resources, process.env.PYTHONPATH].filter(Boolean).join(delimiter),
+          },
+          stdio: ['ignore', 'pipe', 'pipe', ...(pipe ? [] : ['pipe' as const])],
+        });
+        const stop = () => stopTree(child);
+        signal?.addEventListener('abort', stop, { once: true });
+        if (signal?.aborted) stop();
+        let stdout = '';
+        let stderr = '';
+        child.stdout!.setEncoding('utf8').on('data', (d) => (stdout += d));
+        child.stderr!.setEncoding('utf8').on('data', (d) => (stderr += d));
+        if (!pipe) (child.stdio[3] as NodeJS.ReadableStream).setEncoding('utf8').on('data', feed);
+        child.on('error', reject);
+        child.on('close', async (code) => {
+          signal?.removeEventListener('abort', stop);
+          await pipe?.done();
+          resolve({ code: signal?.aborted ? -1 : (code ?? -1), stdout, stderr });
+        });
+      });
+    } finally {
+      pipe?.close();
+    }
   }
 
   /** `coverage` : mesurer les lignes atteintes ; « all » quand `items` contient tous les tests du projet. */
@@ -216,7 +232,7 @@ export class TestRunner {
     const r = await withTemp(cover, async (temp) => {
       const env = temp && {
         TRISKELL_COVER: temp,
-        PERL5LIB: [join(this.resources, 'perl'), process.env.PERL5LIB].filter(Boolean).join(':'),
+        PERL5LIB: [join(this.resources, 'perl'), process.env.PERL5LIB].filter(Boolean).join(delimiter),
         HARNESS_PERL_SWITCHES: [process.env.HARNESS_PERL_SWITCHES, '-d:TriskellCover'].filter(Boolean).join(' '),
       };
       const result = await exec(this.tool('prove'), ['-v', '--nocolor', ...blib, ...includes, relative(this.root, file)], { cwd: this.root, signal, env: env || {} });
@@ -226,6 +242,20 @@ export class TestRunner {
     const skipped = /\.\. skipped/.test(r.stdout);
     return { state: r.code !== 0 ? 'failed' : skipped ? 'skipped' : 'passed', ms: Date.now() - started, output: r.stdout + r.stderr };
   }
+}
+
+/** Tube nommé de Windows : le programme lancé l'ouvre comme un fichier. */
+async function eventPipe(onText: (text: string) => void): Promise<{ path: string; done(): Promise<void>; close(): void }> {
+  const path = `\\\\.\\pipe\\triskell-${randomUUID()}`;
+  const open = new Set<Promise<void>>();
+  const server = createServer((socket) => {
+    open.add(new Promise((resolve) => socket.on('close', () => resolve())));
+    socket.on('error', () => {});
+    socket.setEncoding('utf8').on('data', onText);
+  });
+  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(path, resolve));
+  // Tout ce qui a été écrit doit être lu avant de rendre les résultats.
+  return { path, done: async () => void (await Promise.all(open)), close: () => void server.close() };
 }
 
 /** Dossier d'où partent les commandes Go : le dossier ouvert s'il est un module, sinon le module qui contient `dir`. */
@@ -286,7 +316,7 @@ export async function testTask(root: string, settings: Settings, items: TestItem
     ...(all ? {} : { File: relative(cwd, file), Dir: relative(cwd, dirname(file)) || '.', TestName: name || (language === 'go' ? '.*' : '') }),
     ...(port && { Port: String(port) }),
     ...(profile && { Profile: profile }),
-  });
+  }, taskStyle());
   const targets: Record<string, string> = {};
   for (const t of new Set(items.map((i) => i.target))) targets[(language === 'go' && (await importPath(t))) || relative(cwd, t)] = t;
   const label = all ? 'Tous les tests' : several ? `${items.length} tests de ${relative(root, target) || '.'}` : name || `Tests de ${relative(root, target) || '.'}`;

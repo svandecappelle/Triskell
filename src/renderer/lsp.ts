@@ -3,7 +3,7 @@ import * as monaco from 'monaco-editor';
 import type * as lsp from 'vscode-languageserver-protocol';
 import { RpcClient } from '../shared/rpc';
 import type { LspServer } from '../shared/types';
-import { api, on, workspace } from './context';
+import { api, on, pathOf, workspace } from './context';
 import type { EditorArea } from './editor';
 import { cleanError, toast } from './ui';
 
@@ -336,7 +336,7 @@ export class LanguageClients {
     }
     for (const [uri, edits] of files) {
       // Ouvert en onglet : l'utilisateur voit et enregistre lui-même chaque fichier touché.
-      const { model } = await this.editors.load(monaco.Uri.parse(uri).fsPath);
+      const { model } = await this.editors.load(pathOf(monaco.Uri.parse(uri)));
       model.pushStackElement();
       model.pushEditOperations([], edits.map(fromEdit), () => null);
       model.pushStackElement();

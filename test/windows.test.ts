@@ -1,0 +1,87 @@
+/** Règles propres à Windows, vérifiables sur tous les systèmes. */
+import { expect, test } from 'vitest';
+import { parseWindows } from '../src/main/load';
+import { pathsOf } from '../src/main/paths';
+import { batch } from '../src/main/spawn';
+import { fileLinks } from '../src/shared/file-links';
+import { chain, commandLine, enter, quoteFor, withEnv } from '../src/shared/shell';
+import { fillCommand } from '../src/shared/test-command';
+import { templates } from '../src/shared/test-setup';
+import { DEFAULTS } from '../src/main/settings';
+
+test('chemins : une seule écriture, avec « / » et une lettre de lecteur majuscule', () => {
+  const p = pathsOf(true);
+  expect(p.slash('c:\\Projet\\main.go')).toBe('C:/Projet/main.go');
+  expect(p.join('C:/projet', '..', 'autre\\x')).toBe('C:/autre/x');
+  expect(p.dirname('C:/main.go')).toBe('C:/');
+  expect(p.isAbsolute('C:\\a') && p.isAbsolute('C:/a')).toBe(true);
+  expect(p.isAbsolute('a/b')).toBe(false);
+  expect(p.relative('C:/projet', 'c:\\projet\\lib\\Calc.pm')).toBe('lib/Calc.pm');
+  // Autre lecteur : pas de chemin relatif.
+  expect(p.isAbsolute(p.relative('C:/projet', 'D:/x'))).toBe(true);
+  expect(p.slash('\\\\serveur\\partage\\a')).toBe('//serveur/partage/a');
+});
+
+test('chemins : rien ne change ailleurs', () => {
+  const p = pathsOf(false);
+  expect(p.slash('/a\\b')).toBe('/a\\b');
+  expect(p.join('/a', 'b')).toBe('/a/b');
+});
+
+test('.bat et .cmd : aucun argument ne peut lancer une commande', () => {
+  const p = batch('C:/Program Files/x y/npm.cmd', ['run', 'a&calc', '%PATH%', 'x"y'], 'cmd.exe');
+  expect(p.file).toBe('cmd.exe');
+  expect(p.verbatim).toBe(true);
+  const line = p.args.at(-1)!;
+  expect(line.startsWith('"C:\\Program^ Files\\x^ y\\npm.cmd ')).toBe(true);
+  // Chaque caractère spécial est annulé.
+  for (const c of ['&', '%']) expect(line.replaceAll(`^${c}`, '')).not.toContain(c);
+  expect(() => batch('a.bat', ['a\nb'])).toThrow(/plusieurs lignes/);
+});
+
+test('PowerShell : mots protégés, enchaînement et variables', () => {
+  const ps = 'powershell' as const;
+  expect(quoteFor(ps, 'main.go')).toBe('main.go');
+  expect(quoteFor(ps, 'C:/projet/x.py')).toBe('C:/projet/x.py');
+  expect(quoteFor(ps, '-test.v')).toBe("'-test.v'");
+  expect(quoteFor(ps, 'a,b')).toBe("'a,b'");
+  expect(quoteFor(ps, "l'été")).toBe("'l''été'");
+  // L'apostrophe typographique y ferme aussi un texte.
+  expect(quoteFor(ps, 'a’; calc; ’')).toBe("'a’’; calc; ’’'");
+  expect(quoteFor(ps, '$HOME')).toBe("'$HOME'");
+  expect(quoteFor(ps, '')).toBe("''");
+  expect(commandLine(ps, ['C:/Program Files/Go/bin/go.exe', 'run', '.'])).toBe("& 'C:/Program Files/Go/bin/go.exe' run .");
+  expect(chain(ps, [enter(ps, "C:/l'été"), withEnv(ps, { A: "x'y" }, 'go run .')])).toBe("Set-Location -LiteralPath 'C:/l''été'; if ($?) { $env:A = 'x''y'; go run . }");
+  expect(chain('sh', [enter('sh', '/a b'), withEnv('sh', { A: 'x y' }, 'go run .')])).toBe("cd '/a b' && A='x y' go run .");
+});
+
+test('PowerShell : commandes de test', () => {
+  const fill = (command: string, TestName: string) => fillCommand(command, { TestName }, 'powershell');
+  expect(fill('t {TestName}', "a'b")).toBe("t 'a''b'");
+  expect(fill("t '{TestName}'", "a'b")).toBe("t 'a''b'");
+  expect(fill('t "{TestName}"', 'a"$(calc)`')).toBe('t "a`"`$(calc)``"');
+  expect(fill('t "{TestName}"', 'a”; calc')).toBe('t "a`”; calc"');
+  // « \ » n'annule rien : le guillemet qui suit ferme bien le texte.
+  expect(fill('t "C:\\" {TestName}', 'a b')).toBe("t \"C:\\\" 'a b'");
+});
+
+test('commandes habituelles : « python » sous Windows', () => {
+  const commands = (windows: boolean) => templates(DEFAULTS, 'python', windows).at(-1)!.commands.all;
+  expect(commands(true)).toBe('python -m pytest -v');
+  expect(commands(false)).toBe('python3 -m pytest -v');
+});
+
+test('emplacements cliquables avec une lettre de lecteur', () => {
+  const [a] = fileLinks('C:\\projet\\main.go:12:3: undefined: x');
+  expect(a).toMatchObject({ path: 'C:\\projet\\main.go', line: 12, column: 3 });
+  expect(fileLinks('voir C:/projet/a.go:4')[0]).toMatchObject({ path: 'C:/projet/a.go', line: 4 });
+  expect(fileLinks('File "C:\\un projet\\a.py", line 3')[0]).toMatchObject({ path: 'C:\\un projet\\a.py', line: 3 });
+});
+
+test('charge : liste des processus donnée par PowerShell', () => {
+  const found = parseWindows('4 0 1234.5 1000 5 0 System|812 4 20 4096 900 1 Triskell.exe|900 812 1,5 10 901 0 un nom.exe|illisible');
+  expect(found.size).toBe(3);
+  expect(found.get(812)).toEqual({ parent: 4, cpu: 0.02, memory: 4096, start: '900', electron: true, name: 'Triskell' });
+  // Virgule décimale des Windows en français.
+  expect(found.get(900)).toMatchObject({ cpu: 0.0015, name: 'un nom', electron: false });
+});

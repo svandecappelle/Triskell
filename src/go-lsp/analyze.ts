@@ -1,10 +1,9 @@
 /** Complétion et navigation Go : rassemble ce que `go list` sait des paquets, puis interroge l'assistant de resources/go. */
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, globSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from 'node:fs';
 import type { CompletionItem, DocumentSymbol, Range, SignatureHelp, TextEdit } from 'vscode-languageserver-protocol';
 import { exec } from '../main/exec';
+import { cacheDir, dirname, exe, isAbsolute, join, slash } from '../main/paths';
 import { diffLines } from '../shared/line-diff';
 import { gofmt, goOptions, parseStream, targets, withOverlay } from './check';
 import { type Importable, ImportIndex, visible } from './imports';
@@ -50,8 +49,6 @@ export interface Generated {
 /** Proposées même si le projet ne s'en sert pas encore. */
 const USUAL_PACKAGES = ['context', 'database/sql', 'database/sql/driver', 'encoding', 'encoding/json', 'flag', 'fmt', 'io', 'io/fs', 'log/slog', 'net/http', 'sort'];
 
-const cacheDir = () => join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'triskell');
-
 export class Analyzer {
   private helpers = new Map<string, Promise<string>>();
   private builds = new Map<string, Promise<string>>();
@@ -76,7 +73,7 @@ export class Analyzer {
   private async build(dir: string): Promise<string> {
     const version = (await exec(this.go, ['env', 'GOVERSION'], goOptions(dir, this.signal))).stdout.trim();
     const key = createHash('sha256').update(version).update(this.files().map((f) => readFileSync(f, 'utf8')).join('\0')).digest('hex').slice(0, 16);
-    const binary = join(cacheDir(), `go-assistant-${key}`);
+    const binary = join(cacheDir(), exe(`go-assistant-${key}`));
     if (existsSync(binary)) return binary;
     // Plusieurs dossiers ouverts ensemble partagent la même compilation.
     let building = this.builds.get(binary);
@@ -87,11 +84,11 @@ export class Analyzer {
     return building;
   }
 
-  private files = () => globSync(join(this.sources, '*.go')).sort();
+  private files = () => readdirSync(this.sources).filter((f) => f.endsWith('.go')).sort().map((f) => join(this.sources, f));
 
   private async compile(binary: string, version: string): Promise<string> {
     mkdirSync(cacheDir(), { recursive: true });
-    const temp = `${binary}.${randomUUID()}`;
+    const temp = join(cacheDir(), exe(`go-${randomUUID()}`));
     const options = goOptions(this.sources, this.signal);
     const toolchain = /^go[\d.]+(rc\d+)?$/.test(version) ? version : 'local';
     const r = await exec(this.go, ['build', '-o', temp, ...this.files()], { ...options, env: { ...options.env, GOTOOLCHAIN: toolchain, GOWORK: 'off', GOFLAGS: '' } });
@@ -117,7 +114,7 @@ export class Analyzer {
       found = withOverlay(open, async (overlay) => {
         const r = await exec(this.go, ['list', '-e', '-deps', '-test', '-export', '-overlay', overlay,
           '-json=Dir,ImportPath,ForTest,Export,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles,ImportMap,Imports,IgnoredGoFiles,Module', ...patterns], goOptions(dir, this.signal));
-        return parseStream(r.stdout) as Listed[];
+        return (parseStream(r.stdout) as Listed[]).map((p) => ({ ...p, Dir: slash(p.Dir ?? '') }));
       });
       this.packages.set(key, found);
       found.catch(() => this.packages.delete(key));
@@ -281,7 +278,7 @@ export class Analyzer {
   /** Tous les paquets du module, ou des modules réunis par go.work. */
   private async everything(dir: string): Promise<string[]> {
     const r = await exec(this.go, ['list', '-m', '-f', '{{if .Main}}{{.Dir}}{{end}}'], goOptions(dir, this.signal));
-    const dirs = r.code === 0 ? r.stdout.split('\n').filter((d) => d.startsWith('/')) : [];
+    const dirs = r.code === 0 ? r.stdout.split(/\r?\n/).filter(isAbsolute).map(slash) : [];
     return dirs.length ? dirs.map((d) => join(d, '...')) : ['.'];
   }
 }

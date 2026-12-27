@@ -19,10 +19,10 @@ test.skipIf(process.platform !== 'linux')('charge : processeur et mémoire par p
   await new Promise<void>((resolve) => shell.stdout.on('data', (d) => String(d).includes('prêt') && resolve()));
   const meter = new LoadMeter('Moi');
   const programs = [{ pid: shell.pid!, label: 'gopls' }];
-  const first = meter.read(programs)!;
+  const first = (await meter.read(programs))!;
   expect(first.cpu).toBeNull();
   await delay(700);
-  const load = meter.read(programs)!;
+  const load = (await meter.read(programs))!;
   const part = (label: string) => load.parts.find((p) => p.label === label)!;
   expect(part('gopls').count).toBe(2);
   expect(part('gopls').cpu).toBeGreaterThan(30);
@@ -37,7 +37,7 @@ test.skipIf(process.platform !== 'linux')('charge : processeur et mémoire par p
 
   process.kill(-shell.pid!, 'SIGKILL');
   await once(shell, 'exit');
-  expect(meter.read(programs)!.parts.map((p) => p.label)).not.toContain('gopls');
+  expect((await meter.read(programs))!.parts.map((p) => p.label)).not.toContain('gopls');
 });
 
 test('charge : échelles rondes, textes et historique de quinze minutes', () => {

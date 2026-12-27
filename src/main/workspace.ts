@@ -1,6 +1,5 @@
 /** Dossier ouvert : tout ce qui lit ses fichiers ou lance ses programmes. Tourne sur le poste, ou sur le serveur dans l'agent SSH. */
-import { existsSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import type { ContainerAction, GitStash, Language, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem, TestPurpose } from '../shared/types';
 import { dbOverview, dbQuery, dbRows, dbServers, dbShell } from './database';
 import { containerDo, containerLogs, containers, containerShell } from './docker';
@@ -8,8 +7,11 @@ import { debugPlan, type DebugRequest, expand, goAttach, perlIncludes, preflight
 import * as files from './files';
 import * as git from './git';
 import type { SearchOptions, SearchResult } from '../shared/search';
+import { chain, commandLine, enter, withEnv } from '../shared/shell';
 import { quote } from '../shared/text';
 import { type Program, TERMINALS } from './load';
+import { dirname, join, realpath, resolve } from './paths';
+import { terminalStyle } from './shells';
 import { Processes } from './processes';
 import { Analyzer, byteOffset, type Generated, type GoInterface } from '../go-lsp/analyze';
 import { missingServers, resourcesDir, serverSpecs } from './servers';
@@ -64,7 +66,7 @@ export function createWorkspace(host: WorkspaceHost) {
     // Résout les liens symboliques du plus proche dossier existant.
     let base = p;
     while (!existsSync(base)) base = dirname(base);
-    if (root && files.isInside(root, realpathSync(base)) && files.isInside(root, p)) return p;
+    if (root && files.isInside(root, realpath(base)) && files.isInside(root, p)) return p;
     throw new Error('Écriture refusée : fichier hors du dossier ouvert');
   };
 
@@ -163,13 +165,14 @@ export function createWorkspace(host: WorkspaceHost) {
       const program = expand(r, config.program);
       const tool = resolveTool(config.language, settings(), r) ?? config.language;
       const cwd = config.cwd ? expand(r, config.cwd) : config.language === 'go' ? dirname(program) : r;
-      const env = Object.entries(config.env ?? {}).map(([k, v]) => `${k}=${quote(v)}`);
       const head = {
         go: [tool, 'run', '.'],
         python: [tool, program],
         perl: [tool, ...perlIncludes(r, settings()).map((p) => `-I${p}`), program],
       }[config.language];
-      return `cd ${quote(cwd)} && ${[...env, ...[...head, ...(config.args ?? [])].map(quote)].join(' ')}`;
+      const style = host.runDir ? 'sh' : terminalStyle(settings());
+      // Efface d'abord une éventuelle saisie en attente : Ctrl+U, ou Ctrl+Début pour PowerShell.
+      return `${style === 'sh' ? '\x15' : '\x1b[1;5H'}${chain(style, [enter(style, cwd), withEnv(style, config.env ?? {}, commandLine(style, [...head, ...(config.args ?? [])]))])}`;
     },
 
     // ---- tests ----

@@ -1,14 +1,15 @@
-import { delimiter, dirname, join } from 'node:path';
 import type { Language, LspServer, Settings } from '../shared/types';
+import { delimiter, dirname, isAbsolute, join, slash } from './paths';
 import type { ProcSpec } from './processes';
 import { merge } from './settings';
-import { resolveTool, which } from './tools';
+import { resolveTool } from './tools';
+import { which } from './which';
 
 /** Une fois empaqueté, les modules lancés comme processus sont hors de l'archive asar. */
 const modulePath = (...p: string[]) => join(__dirname, '..', 'node_modules', ...p).replace(/app\.asar(?=\/)/, 'app.asar.unpacked');
 export const resourcesDir = () => join(__dirname, 'resources').replace(/app\.asar(?=\/)/, 'app.asar.unpacked');
 export const nodeProcess = (script: string, args: string[] = []) => ({
-  command: process.execPath,
+  command: slash(process.execPath),
   args: [script, ...args],
   env: { ELECTRON_RUN_AS_NODE: '1' },
 });
@@ -58,7 +59,7 @@ export function serverSpecs(root: string, settings: Settings): { server: LspServ
         perlPath: perl,
         enableWarnings: true,
         perlParams: [`-I${join(resourcesDir(), 'perl')}`, '-MTriskellLib'],
-        includePaths: settings.perlInclude.map((p) => (p.startsWith('/') ? p : join(root, p))),
+        includePaths: settings.perlInclude.map((p) => (isAbsolute(p) ? p : join(root, p))),
         includeLib: true,
         perlcriticEnabled: !!which('perlcritic'),
         perltidyEnabled: true,

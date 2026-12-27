@@ -27,10 +27,12 @@ const USUAL: Record<Language, TestCommands> = {
 };
 
 /** Modèles de commandes : ceux des réglages (`testTemplates`) d'abord, puis les commandes habituelles. */
-export function templates(settings: Settings, language: Language): { name: string; commands: TestCommands }[] {
+export function templates(settings: Settings, language: Language, windows = false): { name: string; commands: TestCommands }[] {
   const own = Object.entries(settings.testTemplates ?? {}).filter(([, t]) => t?.[language])
     .map(([name, t]) => ({ name, commands: currentCommands({ ...settings, testCommands: { [language]: t[language] } }, language, false) }));
-  return [...own, { name: 'Commandes habituelles', commands: USUAL[language] }];
+  // Sous Windows, Python s'appelle « python ».
+  const usual = !windows ? USUAL[language] : (Object.fromEntries(Object.entries(USUAL[language]).map(([k, v]) => [k, v.replace(/^python3 /, 'python ')])) as unknown as TestCommands);
+  return [...own, { name: 'Commandes habituelles', commands: usual }];
 }
 
 const isObject = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object';

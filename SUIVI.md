@@ -43,6 +43,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
   - [ ] installation du `.deb`
   - [ ] gopls
   - [x] Delve (tout le débogage Go en dépend)
+  - [ ] vrai Windows : fenêtre et installateur, terminaux (PowerShell, Git Bash), charge, corbeille, Delve, SSH avec le client OpenSSH de Windows
   - [ ] SSH vers un vrai serveur : latence, rebond, mot de passe, code à usage unique
   - [ ] raccourcis sur un clavier AZERTY : Ctrl+`*`, Ctrl+1, Ctrl+2
 
@@ -67,4 +68,5 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - Journal des erreurs, gardé d'un lancement à l'autre.
 - Raccourcis Neovim ou Emacs au choix.
 - Réglages globaux, y compris les commandes de test, que chaque projet peut redéfinir.
+- Windows sans WSL, essayé sous Wine seulement.
 - Un secret, à trouver.

@@ -1,10 +1,9 @@
 /** Agent lancé par SSH sur le serveur : ouvre le dossier là-bas et répond à l'IDE, une ligne JSON par message. */
-import { mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { loadShellEnv } from '../main/env';
 import { LoadMeter } from '../main/load';
+import { homedir, join, realpath, tmpdir } from '../main/paths';
 import { userSettings } from '../main/settings';
 import { createWorkspace } from '../main/workspace';
 import { AGENT_READY, type AgentRequest } from '../shared/agent';
@@ -33,7 +32,7 @@ const own = {
   ping: () => null,
   /** Chemin réel d'un dossier. */
   folder(path: string): string {
-    const real = realpathSync(home(path));
+    const real = realpath(home(path));
     if (!statSync(real).isDirectory()) throw new Error(`Ce n’est pas un dossier : ${path}`);
     return real;
   },

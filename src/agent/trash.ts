@@ -1,7 +1,6 @@
 /** Corbeille du bureau (spécification freedesktop), pour un serveur sans Electron. */
 import { cp, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, homedir, join } from '../main/paths';
 
 export async function trash(path: string): Promise<void> {
   const base = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'Trash');

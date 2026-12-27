@@ -540,7 +540,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	req.File = filepath.Clean(req.File)
+	// Triskell écrit tous les chemins avec des « / », même sous Windows.
+	req.File = filepath.ToSlash(filepath.Clean(req.File))
 	if slices.Contains([]string{"signature", "organize", "imports"}, req.Action) {
 		json.NewEncoder(os.Stdout).Encode(assist(req))
 		return

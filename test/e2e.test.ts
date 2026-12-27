@@ -794,6 +794,8 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(await text()).toBe('quatre cinq\n deuxsix\n');
     await press('Alt+y');
     expect(await text()).toBe('quatre cinq\nun trois\nsix\n');
+    // Les copies de l'éditeur partent en différé : la dernière effacerait celle-ci.
+    await page.waitForTimeout(500);
     await page.evaluate(() => navigator.clipboard.writeText('dehors '));
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await page.waitForTimeout(150);
@@ -2578,8 +2580,13 @@ else csv([['requete'], [sql]]);
 describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
   // Un serveur par test : le premier coupe toutes les connexions du sien.
   let servers: Server[] = [];
-  beforeAll(async () => void (servers = await Promise.all([startServer(), startServer(), startServer(), startServer(), startServer(), startServer()])));
+  beforeAll(async () => void (servers = await Promise.all(Array.from({ length: 8 }, () => startServer()))));
   afterAll(() => servers.forEach((s) => s.stop()));
+  /** Le ssh de Windows ne partage pas ses connexions : ce mode s'essaie aussi ici, chacun avec son serveur. */
+  const modes = (shared: number, separate: number): { mode: string; index: number; more: Record<string, string> }[] => [
+    { mode: 'connexion partagée', index: shared, more: {} },
+    { mode: 'connexions séparées', index: separate, more: { TRISKELL_SSH_SEPARATE: '1' } },
+  ];
   const connected = (page: Page) => page.waitForSelector('.workbench:not([hidden]) .tree .row', { timeout: 45_000 });
   const terminal = (page: Page) => page.evaluate(() => [...document.querySelectorAll('.term:not([hidden]) .xterm-rows > div')].map((d) => d.textContent).join('\n'));
 
@@ -2627,8 +2634,8 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     expect(errors).toEqual([]);
   });
 
-  test('ports redirigés, liens du terminal, anciennes copies effacées', async (ctx) => {
-    const server = servers[4];
+  test.for(modes(4, 6))('ports redirigés, liens du terminal, anciennes copies effacées ($mode)', async ({ index, more }, ctx) => {
+    const server = servers[index];
     const root = project();
     const cache = join(server.cache, 'triskell');
     const old = new Date(Date.now() - 3 * 86_400_000);
@@ -2645,7 +2652,7 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     const [web, second] = await Promise.all([listen('127.0.0.1', 'service'), listen('127.0.0.2', 'autre')]);
     ctx.onTestFinished(() => (other.kill(), web.close(), second.close()));
 
-    const { app, page, errors, shot } = await launch(ctx, `ssh://essai${root}`, { env: server.env, wait: false });
+    const { app, page, errors, shot } = await launch(ctx, `ssh://essai${root}`, { env: { ...server.env, ...more }, wait: false });
     await connected(page);
     await until(() => !existsSync(join(cache, 'agent-vieux')) && !existsSync(join(cache, 'node-v1')), 'anciennes copies effacées');
     expect(readdirSync(cache).filter((n) => /recent|ouvert/.test(n)).sort()).toEqual(['agent-ouvert', 'agent-recent']);
@@ -2946,10 +2953,10 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     expect(errors.filter((e) => !/perdue/.test(e))).toEqual([]);
   });
 
-  test('choix du serveur et du dossier, empreinte, phrase secrète, échecs', async (ctx) => {
-    const [, server] = servers;
+  test.for(modes(1, 7))('choix du serveur et du dossier, empreinte, phrase secrète, échecs ($mode)', async ({ index, more }, ctx) => {
+    const server = servers[index];
     const root = project();
-    const { page, errors, shot } = await launch(ctx, project(), { env: server.env });
+    const { page, errors, shot } = await launch(ctx, project(), { env: { ...server.env, ...more } });
     const connect = async (host: string) => {
       await page.keyboard.press('Control+Shift+R');
       await page.waitForSelector('.pick-item:has-text("protege")');

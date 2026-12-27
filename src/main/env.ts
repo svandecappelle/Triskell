@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, homedir, join, WINDOWS } from './paths';
 
 const MARK = '__TRISKELL_ENV__';
 /** Propres à la session où le shell a tourné. */
@@ -67,6 +66,6 @@ export async function shellEnv(shell: string, home = homedir()): Promise<Record<
 /** Lancé depuis le bureau ou par SSH, l'IDE n'hérite pas du PATH défini dans .zshrc/.bashrc : on le demande au shell. */
 export async function loadShellEnv(): Promise<void> {
   const shell = process.env.SHELL;
-  if (!shell || process.platform === 'win32' || process.env.TRISKELL_NO_SHELL_ENV) return;
+  if (!shell || WINDOWS || process.env.TRISKELL_NO_SHELL_ENV) return;
   Object.assign(process.env, await shellEnv(shell));
 }

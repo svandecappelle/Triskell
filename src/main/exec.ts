@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process';
+import { WINDOWS } from './paths';
+import { spawn, stopTree } from './spawn';
 
 export interface ExecResult {
   code: number;
@@ -21,22 +22,29 @@ export function exec(command: string, args: string[], options: ExecOptions = {})
       cwd: options.cwd,
       env: { ...process.env, ...options.env },
       stdio: ['pipe', 'pipe', 'pipe'],
-      signal: options.signal,
+      // Sous Windows, « signal » n'arrêterait que ce programme, pas ceux qu'il a lancés.
+      signal: WINDOWS ? undefined : options.signal,
     });
+    const stop = () => stopTree(child);
+    if (WINDOWS) options.signal?.addEventListener('abort', stop, { once: true });
+    if (WINDOWS && options.signal?.aborted) stop();
     let stdout = '';
     let stderr = '';
-    child.stdout.setEncoding('utf8').on('data', (d) => {
+    child.stdout!.setEncoding('utf8').on('data', (d: string) => {
       stdout += d;
       options.onStdout?.(d);
     });
-    child.stderr.setEncoding('utf8').on('data', (d) => {
+    child.stderr!.setEncoding('utf8').on('data', (d: string) => {
       stderr += d;
       options.onStderr?.(d);
     });
-    child.stdin.on('error', () => {});
-    child.stdin.end(options.input);
+    child.stdin!.on('error', () => {});
+    child.stdin!.end(options.input);
     child.on('error', (e) => (e.name === 'AbortError' ? resolve({ code: -1, stdout, stderr }) : reject(e)));
-    child.on('close', (code) => resolve({ code: code ?? -1, stdout, stderr }));
+    child.on('close', (code) => {
+      options.signal?.removeEventListener('abort', stop);
+      resolve({ code: WINDOWS && options.signal?.aborted ? -1 : (code ?? -1), stdout, stderr });
+    });
   });
 }
 

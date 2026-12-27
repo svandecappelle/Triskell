@@ -1,9 +1,9 @@
 /** Lignes atteintes par les tests. Go : profil de `go test` ; Python et Perl : mesures de resources/. */
 import { existsSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { basename, dirname, join, relative } from 'node:path';
 import type { CoverageReport, FileCoverage, Language, TestItem } from '../shared/types';
 import { isInside } from './files';
+import { basename, dirname, join, relative, slash } from './paths';
 
 const HIT = 3;
 const PARTIAL = 2;
@@ -34,15 +34,16 @@ export class Coverage {
 
   python(files: { path: string; hit: number[]; miss: number[] }[] | null): void {
     if (!files) this.errors.add('Python : un autre outil a pris la place de la mesure, la couverture de ce lancement est écartée');
-    for (const f of files ?? []) this.add(f.path, f.hit, f.miss);
+    for (const f of files ?? []) this.add(slash(f.path), f.hit, f.miss);
   }
 
   /** Un fichier par processus Perl. */
   async perl(dir: string): Promise<void> {
     const numbers = (list: string) => list.split(',').filter(Boolean).map(Number);
     for (const name of await readdir(dir)) {
-      for (const line of (await readFile(join(dir, name), 'utf8')).split('\n').filter(Boolean)) {
-        const [file, hit, miss] = line.split('\t');
+      for (const line of (await readFile(join(dir, name), 'utf8')).split(/\r?\n/).filter(Boolean)) {
+        const [name, hit, miss] = line.split('\t');
+        const file = slash(name);
         const source = join(this.root, relative(join(this.root, 'blib'), file));
         const path = isInside(join(this.root, 'blib'), file) && existsSync(source) ? source : file;
         if (isInside(this.root, path) && !isTest('perl', relative(this.root, path))) this.add(path, numbers(hit), numbers(miss));
@@ -136,7 +137,7 @@ export interface GoBlock {
 }
 
 export function parseGoProfile(text: string): GoBlock[] {
-  return [...text.matchAll(/^(.+):(\d+)\.(\d+),(\d+)\.(\d+) (\d+) (\d+)$/gm)].map((m) => ({
+  return [...text.replaceAll('\r', '').matchAll(/^(.+):(\d+)\.(\d+),(\d+)\.(\d+) (\d+) (\d+)$/gm)].map((m) => ({
     file: m[1],
     from: [Number(m[2]), Number(m[3])],
     to: [Number(m[4]), Number(m[5])],

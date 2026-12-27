@@ -1,19 +1,22 @@
 /**
  * Connexion à un serveur par le programme ssh du poste : ~/.ssh/config, agent de clés et rebonds fonctionnent comme dans un terminal.
  * Une connexion principale porte l'agent et les terminaux ; l'authentification n'a lieu qu'une fois.
+ * Le ssh de Windows ne sait pas partager une connexion : l'agent, chaque terminal et chaque port redirigé y ont la leur, et les réponses déjà données resservent.
  */
-import { type ChildProcess, execFile, spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { connect, createServer, type Server } from 'node:net';
-import { homedir, tmpdir } from 'node:os';
-import { isAbsolute, join, matchesGlob } from 'node:path';
-import { Transform } from 'node:stream';
+import { Transform, type Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { AGENT_READY } from '../shared/agent';
 import { encodeLine, jsonLines } from '../shared/json-lines';
 import { configHosts, forwardTarget, sshTarget } from '../shared/remote';
 import type { Forward } from '../shared/types';
+import { exec, lines } from './exec';
+import { homedir, isAbsolute, join, matchesGlob, slash, tmpdir, WINDOWS } from './paths';
+import { spawn } from './spawn';
 import { resourcesDir } from './servers';
 
 export interface ConnectUi {
@@ -31,12 +34,53 @@ interface Bundle {
 const MIN_NODE = 22;
 const PING = 60_000;
 const COMMON = ['-T', '-o', 'RemoteCommand=none'];
+const PATIENT = ['-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3'];
+/** Un ~/.ssh/config qui demande le partage ferait échouer le ssh de Windows. */
+const SEPARATE = [...PATIENT, '-o', 'ControlMaster=no', '-o', 'ControlPath=none'];
+/** Connexion partagée (ControlMaster). La variable permet d'essayer ailleurs le mode de Windows. */
+const shared = () => !WINDOWS && !process.env.TRISKELL_SSH_SEPARATE;
 
 const unpacked = (...p: string[]) => join(__dirname, ...p).replace(/app\.asar(?=\/)/, 'app.asar.unpacked');
 
 /** Le shell de connexion peut être fish ou csh : le script lui arrive sans caractère à interpréter. */
 const wrap = (script: string) => `/bin/sh -c 'eval "$(printf %s ${Buffer.from(script).toString('base64')} | base64 -d)"'`;
 const DIR = 'umask 077; d="${XDG_CACHE_HOME:-$HOME/.cache}/triskell"; ';
+
+/** Ce que le serveur a déjà : son système, l'agent, un Node.js. */
+const probe = (bundle: Bundle) => `mkdir -p "$d" || exit 1
+printf '\\n@@os %s\\n' "$(uname -sm)"
+[ -f "$d/agent-${bundle.agent}/dist/agent.js" ] && echo '@@agent'
+for n in "$(command -v node 2>/dev/null)" "$d/node-${bundle.node}"; do
+  if [ -x "$n" ] && "$n" -e 'process.exit(parseInt(process.versions.node) >= ${MIN_NODE} ? 0 : 1)' >/dev/null 2>&1; then printf '@@node %s\\n' "$n"; break; fi
+done`;
+function readProbe(text: string, bundle: Bundle): { node?: string; agent: boolean } {
+  const system = /^@@os (.*)$/m.exec(text)?.[1];
+  if (!system) throw new Error(`Réponse inattendue du serveur : ${text.trim().slice(-300) || 'aucune'}`);
+  const node = /^@@node (.*)$/m.exec(text)?.[1];
+  if (!node && (!bundle.node || system !== bundle.platform)) {
+    throw new Error(`Node.js ${MIN_NODE} ou plus récent est nécessaire sur ce serveur (${system})${bundle.node ? ` : Triskell ne fournit que celui de ${bundle.platform}` : ''}`);
+  }
+  return { node, agent: /^@@agent$/m.test(text) };
+}
+/** Installation à partir de ce que lit `source` ; rien n'est gardé d'un envoi coupé. */
+const installNode = (bundle: Bundle, source = '') => [
+  't=$(mktemp "$d/tmp.XXXXXX")', `trap 'rm -f "$t"' EXIT`, `${source}gzip -dc > "$t"`, 'chmod 700 "$t"', '"$t" -v >/dev/null',
+  `mv "$t" "$d/node-${bundle.node}"`, `printf '\\n@@node %s\\n' "$d/node-${bundle.node}"`,
+].join(' && ');
+const installAgent = (bundle: Bundle, source = '') => [
+  't=$(mktemp -d "$d/tmp.XXXXXX")', `trap 'rm -rf "$t"' EXIT`, `${source}tar -xzf - -C "$t"`, `{ [ -e "$d/agent-${bundle.agent}" ] || mv "$t" "$d/agent-${bundle.agent}"; }`,
+].join(' && ');
+const noNode = (e: Error) => new Error(`Node.js ne s’installe pas sur ce serveur. Installez-y Node.js ${MIN_NODE} ou plus récent.\n${e.message}`);
+/** Efface les anciennes versions, puis laisse la place à l'agent. `node` : son chemin, déjà protégé pour le shell. */
+const launch = (bundle: Bundle, node: string) => `touch "$d/agent-${bundle.agent}"
+[ ! -e "$d/node-${bundle.node}" ] || touch "$d/node-${bundle.node}"
+find "$d" -maxdepth 1 -name 'tmp.*' -mtime +1 -exec rm -rf {} + 2>/dev/null
+if p=$(ps -ww -eo args 2>/dev/null); then
+  find "$d" -maxdepth 1 \\( -name 'agent-*' -o -name 'node-*' \\) -mtime +0 2>/dev/null | while IFS= read -r f; do
+    case "$p" in *"/\${f##*/}"[/\\ ]*) ;; *) rm -rf "$f" ;; esac
+  done
+fi
+exec ${node} "$d/agent-${bundle.agent}/dist/agent.js"`;
 
 export class RemoteHost {
   onEvent: (event: string, payload: any) => void = () => {};
@@ -48,40 +92,37 @@ export class RemoteHost {
   private ping?: NodeJS.Timeout;
   private errors = '';
 
-  private constructor(readonly host: string, private readonly target: string[], private readonly dir: string, private readonly master: ChildProcess) {}
+  private constructor(readonly host: string, private readonly target: string[], private readonly dir: string, private readonly questions: Questions, private readonly master?: ChildProcess) {}
 
   static async connect(host: string, ui: ConnectUi, signal: AbortSignal): Promise<RemoteHost> {
     const target = sshTarget(host);
     const dir = privateDir();
     const cancel = new AbortController();
     const stop = AbortSignal.any([signal, cancel.signal]);
-    const questions = askServer(join(dir, 'ask'), ui, () => cancel.abort());
+    const questions = new Questions(WINDOWS ? `\\\\.\\pipe\\triskell-${randomUUID()}` : join(dir, 'ask'), ui, () => cancel.abort());
     let remote: RemoteHost | undefined;
     let master: ChildProcess | undefined;
     try {
       ui.progress(`Connexion à ${host}…`);
+      if (!shared()) {
+        remote = new RemoteHost(host, target, dir, questions);
+        await remote.startSeparate(ui, stop);
+        return remote;
+      }
       master = spawn('ssh', [
         '-M', '-S', join(dir, 'c'), ...COMMON,
-        '-o', 'ControlPersist=no', '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
+        '-o', 'ControlPersist=no', ...PATIENT,
         // « cat » s'arrête avec l'IDE, même tué brutalement : la connexion ne lui survit pas.
         ...target, wrap('exec cat >/dev/null'),
       ], {
         // Sans terminal de contrôle, ssh pose toutes ses questions par SSH_ASKPASS.
         detached: true,
         stdio: ['pipe', 'ignore', 'pipe'],
-        env: {
-          ...process.env,
-          DISPLAY: process.env.DISPLAY || ':0',
-          SSH_ASKPASS: join(resourcesDir(), 'ssh', 'askpass.sh'),
-          SSH_ASKPASS_REQUIRE: 'force',
-          TRISKELL_ASKPASS_NODE: process.execPath,
-          TRISKELL_ASKPASS_SCRIPT: join(__dirname, 'askpass.js'),
-          TRISKELL_ASKPASS_SOCKET: join(dir, 'ask'),
-        },
+        env: { ...process.env, ...questions.env() },
       });
       await opened(master, join(dir, 'c'), stop);
       questions.close();
-      remote = new RemoteHost(host, target, dir, master);
+      remote = new RemoteHost(host, target, dir, questions, master);
       await remote.start(ui, stop);
       return remote;
     } catch (e) {
@@ -99,49 +140,84 @@ export class RemoteHost {
   // ---- mise en place ----
   private async start(ui: ConnectUi, signal: AbortSignal): Promise<void> {
     ui.progress('Vérification du serveur…');
-    const bundle: Bundle = JSON.parse(readFileSync(unpacked('remote', 'manifest.json'), 'utf8'));
-    const probe = await this.run(`${DIR}
-mkdir -p "$d" || exit 1
-printf '\\n@@os %s\\n' "$(uname -sm)"
-[ -f "$d/agent-${bundle.agent}/dist/agent.js" ] && echo '@@agent'
-for n in "$(command -v node 2>/dev/null)" "$d/node-${bundle.node}"; do
-  if [ -x "$n" ] && "$n" -e 'process.exit(parseInt(process.versions.node) >= ${MIN_NODE} ? 0 : 1)' >/dev/null 2>&1; then printf '@@node %s\\n' "$n"; break; fi
-done
-exit 0`, signal);
-    const system = /^@@os (.*)$/m.exec(probe)?.[1];
-    if (!system) throw new Error(`Réponse inattendue du serveur : ${probe.trim().slice(-300) || 'aucune'}`);
-    let node = /^@@node (.*)$/m.exec(probe)?.[1];
+    const bundle = readBundle();
+    let { node, agent } = readProbe(await this.run(`${DIR}\n${probe(bundle)}\nexit 0`, signal), bundle);
     if (!node) {
-      if (system !== bundle.platform) throw new Error(`Node.js ${MIN_NODE} ou plus récent est nécessaire sur ce serveur (${system}) : Triskell ne fournit que celui de ${bundle.platform}`);
-      const out = await this.upload('node.gz', 'Envoi de Node.js', `${DIR}set -e
-t=$(mktemp "$d/tmp.XXXXXX"); trap 'rm -f "$t"' EXIT
-gzip -dc > "$t"; chmod 700 "$t"
-"$t" -v >/dev/null
-mv "$t" "$d/node-${bundle.node}"
-printf '\\n@@node %s\\n' "$d/node-${bundle.node}"`, ui, signal).catch((e) => {
-        throw new Error(`Node.js ne s’installe pas sur ce serveur. Installez-y Node.js ${MIN_NODE} ou plus récent.\n${e.message}`);
+      const out = await this.upload('node.gz', 'Envoi de Node.js', `${DIR}${installNode(bundle)}`, ui, signal).catch((e) => {
+        throw noNode(e);
       });
       node = /^@@node (.*)$/m.exec(out)![1];
     }
-    if (!/^@@agent$/m.test(probe)) {
-      await this.upload('agent.tgz', 'Envoi de Triskell', `${DIR}set -e
-t=$(mktemp -d "$d/tmp.XXXXXX"); trap 'rm -rf "$t"' EXIT
-tar -xzf - -C "$t"
-[ -e "$d/agent-${bundle.agent}" ] || mv "$t" "$d/agent-${bundle.agent}"`, ui, signal);
-    }
+    if (!agent) await this.upload('agent.tgz', 'Envoi de Triskell', `${DIR}${installAgent(bundle)}`, ui, signal);
     ui.progress('Démarrage…');
     // Les versions inutilisées depuis un jour, sauf celles d'une autre fenêtre encore ouverte, et les envois interrompus sont effacés.
-    this.agent = this.ssh(`${DIR}
-touch "$d/agent-${bundle.agent}"
-[ ! -e "$d/node-${bundle.node}" ] || touch "$d/node-${bundle.node}"
-find "$d" -maxdepth 1 -name 'tmp.*' -mtime +1 -exec rm -rf {} + 2>/dev/null
-if p=$(ps -ww -eo args 2>/dev/null); then
-  find "$d" -maxdepth 1 \\( -name 'agent-*' -o -name 'node-*' \\) -mtime +0 2>/dev/null | while IFS= read -r f; do
-    case "$p" in *"/\${f##*/}"[/\\ ]*) ;; *) rm -rf "$f" ;; esac
-  done
-fi
-exec '${node.replace(/'/g, `'\\''`)}' "$d/agent-${bundle.agent}/dist/agent.js"`, 'pipe');
+    this.agent = this.ssh(`${DIR}\n${launch(bundle, `'${node.replace(/'/g, `'\\''`)}'`)}`, 'pipe');
     await this.listen(signal);
+    this.ping = setInterval(() => void this.call('ping').catch(() => {}), PING);
+  }
+
+  /** Tout passe par une seule connexion, celle de l'agent : le serveur lit les ordres un à un, chacun suivi de ses octets. */
+  private async startSeparate(ui: ConnectUi, signal: AbortSignal): Promise<void> {
+    const bundle = readBundle();
+    this.agent = this.ssh(`${DIR}
+${probe(bundle)}
+echo '@@pret'
+while IFS=' ' read -r order size; do
+  case "$order" in
+    node) (${installNode(bundle, 'head -c "$size" | ')}) && n="$d/node-${bundle.node}" || exit 1 ;;
+    agent) (${installAgent(bundle, 'head -c "$size" | ')}) || exit 1 ;;
+    start) ${launch(bundle, '"$n"')} ;;
+  esac
+  echo '@@pret'
+done`, 'pipe');
+    const { stdout, stderr, stdin } = this.agent;
+    stdout!.setEncoding('utf8');
+    stderr!.setEncoding('utf8');
+    stdin!.on('error', () => {});
+    /** Réponse à un ordre : tout ce qui précède « @@pret ». */
+    const answer = () => new Promise<string>((resolve, reject) => {
+      let out = '';
+      let err = '';
+      const onOut = (d: string) => {
+        out += d;
+        if (/^@@pret$/m.test(out)) finish();
+      };
+      const onErr = (d: string) => (err = (err + d).slice(-4000));
+      const onClose = () => finish(new Error(lastLines(err) || 'La connexion SSH a échoué'));
+      const onError = (e: NodeJS.ErrnoException) => finish(e.code === 'ENOENT' ? new Error(NO_SSH) : e);
+      const onAbort = () => finish(new Error('Connexion annulée'));
+      const finish = (error?: Error) => {
+        stdout!.off('data', onOut);
+        stderr!.off('data', onErr);
+        this.agent.off('close', onClose).off('error', onError);
+        signal.removeEventListener('abort', onAbort);
+        if (error) reject(error);
+        else resolve(out);
+      };
+      stdout!.on('data', onOut);
+      stderr!.on('data', onErr);
+      this.agent.on('close', onClose).on('error', onError);
+      signal.addEventListener('abort', onAbort);
+      if (signal.aborted) onAbort();
+    });
+    const send = async (order: string, file: string, label: string) => {
+      const done = answer();
+      done.catch(() => {});
+      stdin!.write(`${order} ${statSync(unpacked('remote', file)).size}\n`);
+      // Un envoi coupé fait échouer le script distant, dont le message est plus utile.
+      await feed(file, label, ui, stdin!, false).catch(() => {});
+      await done;
+    };
+    const { node, agent } = readProbe(await answer(), bundle);
+    this.questions.settled();
+    if (!node) await send('node', 'node.gz', 'Envoi de Node.js').catch((e) => {
+      throw signal.aborted ? e : noNode(e);
+    });
+    if (!agent) await send('agent', 'agent.tgz', 'Envoi de Triskell');
+    ui.progress('Démarrage…');
+    const listening = this.listen(signal);
+    stdin!.write('start\n');
+    await listening;
     this.ping = setInterval(() => void this.call('ping').catch(() => {}), PING);
   }
 
@@ -177,14 +253,18 @@ exec '${node.replace(/'/g, `'\\''`)}' "$d/agent-${bundle.agent}/dist/agent.js"`,
         this.lost();
       };
       this.agent.on('error', lost).on('close', lost);
-      this.master.on('exit', lost);
+      this.master?.on('exit', lost);
     });
   }
 
   /** `BatchMode` : si la connexion principale tombe, ne pas en ouvrir une autre qui redemanderait un mot de passe. */
-  private ssh(script: string, stdin: 'pipe' | 'ignore'): ChildProcess {
+  private ssh(script: string, stdin: 'pipe' | 'ignore', more = ['-o', 'ClearAllForwardings=yes']): ChildProcess {
+    if (!shared()) return spawn('ssh', [...COMMON, ...SEPARATE, ...more, ...this.target, wrap(script)], { stdio: [stdin, 'pipe', 'pipe'], detached: true, env: { ...process.env, ...this.askEnv() } });
     return spawn('ssh', ['-S', join(this.dir, 'c'), ...COMMON, '-o', 'ControlMaster=no', '-o', 'BatchMode=yes', '-o', 'ClearAllForwardings=yes', '-o', 'LogLevel=ERROR', ...this.target, wrap(script)], { stdio: [stdin, 'pipe', 'pipe'], detached: true });
   }
+
+  /** Variables qui font poser à Triskell les questions de ssh ; rien quand la connexion principale est déjà ouverte. */
+  askEnv = (): Record<string, string> => (shared() ? {} : this.questions.env());
 
   private run(script: string, signal: AbortSignal, feed?: (child: ChildProcess) => Promise<void>): Promise<string> {
     return new Promise((resolve, reject) => {
@@ -208,19 +288,7 @@ exec '${node.replace(/'/g, `'\\''`)}' "$d/agent-${bundle.agent}/dist/agent.js"`,
   }
 
   private upload(file: string, label: string, script: string, ui: ConnectUi, signal: AbortSignal): Promise<string> {
-    const path = unpacked('remote', file);
-    const total = statSync(path).size;
-    let sent = 0;
-    let shown = -1;
-    const count = new Transform({
-      transform(chunk: Buffer, _enc, done) {
-        sent += chunk.length;
-        const percent = Math.floor((sent / total) * 100);
-        if (percent !== shown) ui.progress(`${label} (première connexion seulement) : ${(shown = percent)} % de ${Math.ceil(total / 1e6)} Mo`);
-        done(null, chunk);
-      },
-    });
-    return this.run(script, signal, (child) => pipeline(createReadStream(path), count, child.stdin!));
+    return this.run(script, signal, (child) => feed(file, label, ui, child.stdin!, true));
   }
 
   // ---- usage ----
@@ -236,7 +304,7 @@ exec '${node.replace(/'/g, `'\\''`)}' "$d/agent-${bundle.agent}/dist/agent.js"`,
   /** Arguments de ssh pour un terminal qui lance ce script. */
   terminalArgs(script: string): string[] {
     // « -e none » : sinon « ~. » en début de ligne couperait la session.
-    return ['-S', join(this.dir, 'c'), '-tt', '-e', 'none', '-o', 'RemoteCommand=none', '-o', 'ControlMaster=no', '-o', 'ClearAllForwardings=yes', '-o', 'LogLevel=ERROR', ...this.target, wrap(`exec /bin/sh '${script.replace(/'/g, `'\\''`)}'`)];
+    return [...(shared() ? ['-S', join(this.dir, 'c'), '-o', 'ControlMaster=no'] : SEPARATE), '-tt', '-e', 'none', '-o', 'RemoteCommand=none', '-o', 'ClearAllForwardings=yes', '-o', 'LogLevel=ERROR', ...this.target, wrap(`exec /bin/sh '${script.replace(/'/g, `'\\''`)}'`)];
   }
 
   // ---- redirection de ports ----
@@ -250,7 +318,8 @@ exec '${node.replace(/'/g, `'\\''`)}' "$d/agent-${bundle.agent}/dist/agent.js"`,
     if (known) return known;
     const open = async () => {
       const local = (await freePort(wanted ?? port)) ?? (await freePort(0))!;
-      await this.control('forward', `127.0.0.1:${local}:${host}:${port}`);
+      const spec = `127.0.0.1:${local}:${host}:${port}`;
+      await (shared() ? this.control('forward', spec) : this.tunnel(target, local, spec));
       const forward = { target, local };
       this.forwards = [...this.forwards, forward];
       return forward;
@@ -265,7 +334,9 @@ exec '${node.replace(/'/g, `'\\''`)}' "$d/agent-${bundle.agent}/dist/agent.js"`,
     const found = this.forwards.find((f) => f.target === target);
     if (!found) return;
     const { host, port } = forwardTarget(target);
-    await this.control('cancel', `127.0.0.1:${found.local}:${host}:${port}`);
+    if (shared()) await this.control('cancel', `127.0.0.1:${found.local}:${host}:${port}`);
+    this.tunnels.get(target)?.kill();
+    this.tunnels.delete(target);
     this.forwards = this.forwards.filter((f) => f !== found);
     this.opening.delete(target);
   }
@@ -273,12 +344,37 @@ exec '${node.replace(/'/g, `'\\''`)}' "$d/agent-${bundle.agent}/dist/agent.js"`,
   /** Ordre à la connexion principale. « -F none » : sinon les redirections de ~/.ssh/config seraient demandées ou annulées avec. */
   private control(order: 'forward' | 'cancel', spec: string): Promise<void> {
     if (!this.alive) return Promise.reject(new Error(`Connexion à ${this.host} perdue`));
-    return new Promise((resolve, reject) => {
-      execFile('ssh', ['-F', 'none', '-S', join(this.dir, 'c'), '-O', order, '-L', spec, ...this.target], { timeout: 15_000 }, (error, _out, err) => {
-        if (error) reject(new Error(`La redirection de port a échoué : ${lastLines(err) || error.message}`));
-        else resolve();
+    return exec('ssh', ['-F', 'none', '-S', join(this.dir, 'c'), '-O', order, '-L', spec, ...this.target], { signal: AbortSignal.timeout(15_000) }).then((r) => {
+      if (r.code) throw new Error(`La redirection de port a échoué : ${lastLines(r.stderr) || `code ${r.code}`}`);
+    });
+  }
+
+  private readonly tunnels = new Map<string, ChildProcess>();
+  /** Connexion réservée à un port. « cat » s'arrête avec l'IDE, et elle avec lui. */
+  private async tunnel(target: string, local: number, spec: string): Promise<void> {
+    if (!this.alive) throw new Error(`Connexion à ${this.host} perdue`);
+    const child = this.ssh("echo '@@pret'; exec cat >/dev/null", 'pipe', ['-L', spec]);
+    this.tunnels.set(target, child);
+    let err = '';
+    child.stdin!.on('error', () => {});
+    child.stderr!.setEncoding('utf8').on('data', (d) => (err = (err + d).slice(-4000)));
+    const fail = () => {
+      child.kill();
+      this.tunnels.delete(target);
+      return new Error(`La redirection de port a échoué : ${lastLines(err) || 'ssh s’est arrêté'}`);
+    };
+    let out = '';
+    await new Promise<void>((resolve, reject) => {
+      child.stdout!.setEncoding('utf8').on('data', (d) => /^@@pret$/m.test((out += d)) && resolve());
+      child.on('error', reject).on('close', () => {
+        reject(fail());
+        // Tombée plus tard : à rouvrir à la prochaine demande.
+        this.forwards = this.forwards.filter((f) => f.target !== target);
+        this.opening.delete(target);
       });
     });
+    // ssh ouvre la session même s'il n'a pas pu prendre le port.
+    if ((await freePort(local)) !== undefined) throw fail();
   }
 
   private lost(): void {
@@ -295,7 +391,9 @@ exec '${node.replace(/'/g, `'\\''`)}' "$d/agent-${bundle.agent}/dist/agent.js"`,
     this.waiting.clear();
     // L'agent voit son entrée se fermer et arrête ce qu'il a lancé.
     this.agent?.stdin?.end();
-    this.master.kill();
+    (this.master ?? this.agent)?.kill();
+    for (const t of this.tunnels.values()) t.kill();
+    this.questions.close();
     rmSync(this.dir, { recursive: true, force: true });
   }
 }
@@ -327,6 +425,10 @@ export function answers(port: number): Promise<boolean> {
   });
 }
 
+const NO_SSH = WINDOWS
+  ? 'Le programme ssh est introuvable : ajoutez « Client OpenSSH » dans Paramètres > Système > Fonctionnalités facultatives'
+  : 'Le programme ssh est introuvable : installez le paquet openssh-client';
+
 const lastLines = (text: string) => text.trim().split(/\r?\n/).slice(-6).join('\n');
 
 /** Dossier au chemin court : celui d'une prise locale est limité à 108 caractères. */
@@ -357,27 +459,79 @@ function opened(master: ChildProcess, socket: string, signal: AbortSignal): Prom
     if (signal.aborted) abort();
     master.stdin!.on('error', () => {});
     master.stderr!.setEncoding('utf8').on('data', (d) => (errors = (errors + d).slice(-4000)));
-    master.on('error', (e: NodeJS.ErrnoException) => finish(e.code === 'ENOENT' ? new Error('Le programme ssh est introuvable : installez le paquet openssh-client') : e));
+    master.on('error', (e: NodeJS.ErrnoException) => finish(e.code === 'ENOENT' ? new Error(NO_SSH) : e));
     master.on('close', () => finish(new Error(lastLines(errors) || 'La connexion SSH a échoué')));
   });
 }
 
-function askServer(path: string, ui: ConnectUi, cancel: () => void): Server {
-  const server = createServer({ allowHalfOpen: true }, (socket) => {
-    let text = '';
-    socket.on('error', () => {});
-    socket.setEncoding('utf8').on('data', (d) => (text += d));
-    socket.on('end', async () => {
-      const { question, notice } = JSON.parse(text) as { question: string; notice: boolean };
-      if (notice) return ui.progress(question.trim());
-      const answer = await ui.ask(question.trim());
-      socket.end(JSON.stringify(answer));
-      if (answer === null) cancel();
+/** Questions de ssh (mot de passe, empreinte…), reçues par une prise locale privée ; l'IDE les pose. */
+class Questions {
+  private readonly server: Server;
+  /** Réponses acceptées, gardées en mémoire le temps de la connexion : avec le ssh de Windows, chaque terminal les redemande. */
+  private readonly known = new Map<string, string>();
+  private readonly given = new Map<string, string>();
+  /** Questions déjà posées par chaque ssh : posée deux fois, la réponse était mauvaise. */
+  private readonly asked = new Set<string>();
+
+  constructor(private readonly path: string, ui: ConnectUi, cancel: () => void) {
+    this.server = createServer((socket) => {
+      socket.on('error', () => {});
+      socket.setEncoding('utf8').on('data', lines(async (text) => {
+        const { question, notice, turn } = JSON.parse(text) as { question: string; notice: boolean; turn: string };
+        if (notice) return ui.progress(question.trim());
+        const first = !this.asked.has(`${turn} ${question}`);
+        this.asked.add(`${turn} ${question}`);
+        const known = first ? this.known.get(question) : undefined;
+        const answer = known ?? (await ui.ask(question.trim()));
+        // Un code à usage unique ne resservira pas.
+        if (answer !== null && !/\b(?:code|otp|token|one-time|passcode)\b/i.test(question)) this.given.set(question, answer);
+        socket.end(JSON.stringify(answer));
+        if (answer === null) cancel();
+      }));
     });
+    this.server.on('error', () => {});
+    this.server.listen(path);
+  }
+
+  /** La connexion est ouverte : les réponses données étaient les bonnes. */
+  settled(): void {
+    for (const [q, a] of this.given) this.known.set(q, a);
+  }
+
+  env(): Record<string, string> {
+    const common = { DISPLAY: process.env.DISPLAY || ':0', SSH_ASKPASS_REQUIRE: 'force', TRISKELL_ASKPASS_SOCKET: this.path, TRISKELL_ASKPASS_TURN: randomUUID() };
+    if (shared()) return { ...common, SSH_ASKPASS: join(resourcesDir(), 'ssh', 'askpass.sh'), TRISKELL_ASKPASS_NODE: process.execPath, TRISKELL_ASKPASS_SCRIPT: join(__dirname, 'askpass.js') };
+    // ssh ne lance qu'un exécutable, sans argument, et Windows couperait à la première ligne une question passée à un .bat :
+    // Triskell est lancé comme un Node.js ordinaire, et le script chargé par NODE_OPTIONS lit la question.
+    return { ...common, SSH_ASKPASS: process.execPath, ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: `--require "${slash(join(__dirname, 'askpass.js'))}"`, TRISKELL_ASKPASS_LOADED: '1' };
+  }
+
+  close(): void {
+    this.server.close();
+    this.known.clear();
+    this.given.clear();
+  }
+}
+
+function readBundle(): Bundle {
+  return JSON.parse(readFileSync(unpacked('remote', 'manifest.json'), 'utf8'));
+}
+
+/** Envoie un fichier en annonçant sa progression. */
+function feed(file: string, label: string, ui: ConnectUi, to: Writable, end: boolean): Promise<void> {
+  const path = unpacked('remote', file);
+  const total = statSync(path).size;
+  let sent = 0;
+  let shown = -1;
+  const count = new Transform({
+    transform(chunk: Buffer, _enc, done) {
+      sent += chunk.length;
+      const percent = Math.floor((sent / total) * 100);
+      if (percent !== shown) ui.progress(`${label} (première connexion seulement) : ${(shown = percent)} % de ${Math.ceil(total / 1e6)} Mo`);
+      done(null, chunk);
+    },
   });
-  server.on('error', () => {});
-  server.listen(path);
-  return server;
+  return pipeline(createReadStream(path), count, to, { end });
 }
 
 /** Hôtes de ~/.ssh/config et des fichiers qu'il inclut. */
@@ -392,7 +546,7 @@ export async function knownHosts(): Promise<string[]> {
     const { hosts, includes } = configHosts(text);
     for (const h of hosts) if (isTarget(h)) found.add(h);
     for (const pattern of includes) {
-      const full = pattern.startsWith('~/') ? join(homedir(), pattern.slice(2)) : isAbsolute(pattern) ? pattern : join(base, pattern);
+      const full = pattern.startsWith('~/') ? join(homedir(), pattern.slice(2)) : isAbsolute(pattern) ? slash(pattern) : join(base, pattern);
       // Comme ssh, sans « ** » : les motifs ne portent en pratique que sur le nom du fichier.
       const dir = full.slice(0, full.lastIndexOf('/'));
       const names = /[*?[]/.test(full) ? (await readdir(dir).catch(() => [])).map((n) => join(dir, n)).filter((p) => matchesGlob(p, full)) : [full];

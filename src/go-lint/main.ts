@@ -1,7 +1,7 @@
 /** golangci-lint vu comme un serveur de langage : vérifie le projet à l'ouverture, puis après chaque enregistrement. */
 import { setPriority } from 'node:os';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Diagnostic } from 'vscode-languageserver-protocol';
+import { delimiter, fileURLToPath, pathToFileURL, slash } from '../main/paths';
 import { encodeMessage, MessageDecoder } from '../shared/framing';
 import { RpcClient } from '../shared/rpc';
 import { actionsOf, lint } from './lint';
@@ -10,7 +10,7 @@ const [, , tool, goDir] = process.argv;
 const rpc = new RpcClient((msg) => process.stdout.write(encodeMessage(msg)));
 const docs = new Map<string, { uri: string; text: string }>();
 const stopping = new AbortController();
-let root = process.cwd();
+let root = slash(process.cwd());
 let extra: string[] = [];
 let reported = new Map<string, Diagnostic[]>();
 /** Texte vérifié de chaque fichier signalé : les corrections ne valent que pour lui. */
@@ -36,7 +36,7 @@ async function run(): Promise<void> {
   const token = `lint-${++runs}`;
   rpc.notify('$/progress', { token, value: { kind: 'begin', title: 'Vérification du projet' } });
   try {
-    const { files, skipped, problems } = await lint(tool, { PATH: `${goDir}:${process.env.PATH}` }, root, extra, stopping.signal);
+    const { files, skipped, problems } = await lint(tool, { PATH: `${goDir}${delimiter}${process.env.PATH}` }, root, extra, stopping.signal);
     if (stopping.signal.aborted) return;
     const next = new Map([...files].map(([f, r]) => [f, r.diagnostics]));
     for (const [f, d] of reported) if (!next.has(f) && skipped.some((dir) => f.startsWith(`${dir}/`))) next.set(f, d);
@@ -69,7 +69,7 @@ async function run(): Promise<void> {
 }
 
 rpc.on('initialize', ({ rootPath, initializationOptions }) => {
-  root = rootPath || root;
+  root = slash(rootPath || root);
   const args = initializationOptions?.args;
   extra = Array.isArray(args) ? args.map(String) : [];
   return { capabilities: { textDocumentSync: { openClose: true, change: 1, save: true }, codeActionProvider: { codeActionKinds: ['quickfix'] } }, serverInfo: { name: 'golangci-lint' } };

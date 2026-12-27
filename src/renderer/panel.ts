@@ -2,7 +2,7 @@ import type { Problem } from './lsp';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
 import * as monaco from 'monaco-editor';
-import { api, on, relative, workspace } from './context';
+import { api, on, pathOf, relative, workspace } from './context';
 import type { FileLink } from '../shared/file-links';
 import type { Task } from '../shared/types';
 import { DatabaseView } from './database';
@@ -178,8 +178,7 @@ export class Panel {
     // Le terminal d'une tâche n'a pas de shell pour recevoir la commande.
     const term = [this.current, ...this.terms].find((t) => t && !t.task) ?? (await this.newTerminal());
     this.select(term);
-    // Ctrl+U : efface une éventuelle saisie en attente.
-    await api.termWrite(term.id, `\x15${command}\r`);
+    await api.termWrite(term.id, `${command}\r`);
   }
 
   /** Une tâche relancée reprend sa place ; si elle tourne encore, elle est d'abord arrêtée. */
@@ -321,10 +320,10 @@ export class Panel {
     this.counts = markers.length ? ` (${markers.length})` : '';
     this.onProblems(errors, warnings);
     this.problems.replaceChildren(...(markers.length ? markers.slice(0, 1000).map((m) => {
-      const open = () => this.onOpenProblem(m.resource.fsPath, m.startLineNumber, m.startColumn);
+      const open = () => this.onOpenProblem(pathOf(m.resource), m.startLineNumber, m.startColumn);
       const kind = m.severity === S.Error ? 'error' : m.severity === S.Warning ? 'warning' : 'info';
       return h('div', { class: 'row', tabIndex: 0, title: m.message, onclick: open, onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && open() },
-        icon(kind, `m-${kind}`), h('span', {}, m.message.split('\n')[0]), h('small', {}, `${relative(m.resource.fsPath)}:${m.startLineNumber} · ${m.source ?? ''}`));
+        icon(kind, `m-${kind}`), h('span', {}, m.message.split('\n')[0]), h('small', {}, `${relative(pathOf(m.resource))}:${m.startLineNumber} · ${m.source ?? ''}`));
     }) : [h('p', { class: 'hint' }, 'Aucun problème trouvé.')]));
     this.renderTabs();
   }

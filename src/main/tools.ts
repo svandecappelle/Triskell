@@ -1,28 +1,10 @@
-import { accessSync, constants, existsSync, mkdirSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { existsSync, mkdirSync } from 'node:fs';
 import type { Language, Settings, ToolStatus } from '../shared/types';
 import { exec } from './exec';
+import { dataDir, exe, homedir, join, slash, venvBin, WINDOWS } from './paths';
+import { executable, which } from './which';
 
-export const toolsDir = () =>
-  process.env.TRISKELL_TOOLS || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'triskell', 'tools');
-
-function executable(path: string): boolean {
-  try {
-    accessSync(path, constants.X_OK);
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
-
-export function which(name: string): string | null {
-  if (name.includes('/')) return executable(name) ? name : null;
-  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
-    if (dir && executable(join(dir, name))) return join(dir, name);
-  }
-  return null;
-}
+export const toolsDir = () => slash(process.env.TRISKELL_TOOLS || join(dataDir(), 'tools'));
 
 interface Tool {
   label: string;
@@ -32,9 +14,11 @@ interface Tool {
 }
 
 const goInstall = (pkg: string) => async (): Promise<[string, string[]][]> => [['go', ['install', pkg]]];
-const venvPython = () => join(toolsDir(), 'python', 'bin', 'python');
+const venvPython = () => venvBin(join(toolsDir(), 'python'), 'python');
+/** Le nom « python3 » n'existe pas sous Windows ; « py » y est le lanceur installé avec Python. */
+const systemPython = () => (WINDOWS ? ['python', 'python3', 'py'] : ['python3', 'python']).map(which).find((p) => !!p) ?? null;
 const pipInstall = (pkg: string) => async (): Promise<[string, string[]][]> => [
-  ...(existsSync(venvPython()) ? [] : ([['python3', ['-m', 'venv', join(toolsDir(), 'python')]]] as [string, string[]][])),
+  ...(existsSync(venvPython()) ? [] : ([[systemPython() ?? 'python3', ['-m', 'venv', join(toolsDir(), 'python')]]] as [string, string[]][])),
   [venvPython(), ['-m', 'pip', 'install', '--upgrade', '--disable-pip-version-check', pkg]],
 ];
 
@@ -54,20 +38,20 @@ const TOOLS: Record<string, Tool> = {
 
 export function resolveTool(id: string, settings: Settings, root: string | null): string | null {
   const explicit = settings.tools[id];
-  if (explicit) return which(explicit.replace(/^~(?=\/)/, homedir()).replace('${workspace}', root ?? ''));
+  if (explicit) return which(slash(explicit).replace(/^~(?=\/)/, homedir()).replace('${workspace}', root ?? ''));
   if (id === 'python') {
     for (const dir of ['.venv', 'venv']) {
-      const p = root && join(root, dir, 'bin', 'python');
+      const p = root && venvBin(join(root, dir), 'python');
       if (p && executable(p)) return p;
     }
-    return which('python3') ?? which('python');
+    return systemPython();
   }
-  if (id === 'debugpy') return existsSync(join(toolsDir(), 'python', 'bin', 'python')) && hasDebugpy() ? venvPython() : null;
-  const own = [join(toolsDir(), 'bin', id), join(toolsDir(), 'python', 'bin', id)].find(executable);
-  return own ?? which(id) ?? (executable(join(homedir(), 'go', 'bin', id)) ? join(homedir(), 'go', 'bin', id) : null);
+  if (id === 'debugpy') return existsSync(venvPython()) && hasDebugpy() ? venvPython() : null;
+  const own = [join(toolsDir(), 'bin', exe(id)), venvBin(join(toolsDir(), 'python'), id)].find(executable);
+  return own ?? which(id) ?? [join(homedir(), 'go', 'bin', exe(id))].find(executable) ?? null;
 }
 
-const hasDebugpy = () => executable(join(toolsDir(), 'python', 'bin', 'debugpy'));
+const hasDebugpy = () => executable(venvBin(join(toolsDir(), 'python'), 'debugpy'));
 
 export function toolStatus(settings: Settings, root: string | null): ToolStatus[] {
   return Object.entries(TOOLS).map(([id, t]) => ({

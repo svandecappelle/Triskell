@@ -1,14 +1,19 @@
 /** Commandes proposées pour un projet : réglages, Makefile, package.json, scripts et vérifications usuelles. */
 import { existsSync } from 'node:fs';
 import { open, readdir, readFile, stat } from 'node:fs/promises';
-import { basename, dirname, join, normalize } from 'node:path';
 import { makeTargets } from '../shared/makefile';
+import { chain, commandLine } from '../shared/shell';
 import { quote } from '../shared/text';
 import type { Settings, Task } from '../shared/types';
 import { expand } from './debug';
+import { basename, dirname, isAbsolute, join, normalize, slash, WINDOWS } from './paths';
+import { gitShell, taskStyle } from './shells';
 import { resolveTool } from './tools';
 
 const SCRIPT_DIRS = ['', 'bin', 'script', 'scripts'];
+
+/** Sous Windows, le programme est lancé sans shell : la commande n'est là que pour l'affichage. */
+const direct = (argv: string[]): Pick<Task, 'command' | 'argv'> => ({ command: commandLine(taskStyle(), argv), ...(WINDOWS && { argv }) });
 
 export async function projectTasks(root: string, settings: Settings, files: string[]): Promise<Task[]> {
   const own = settingsTasks(root, settings);
@@ -22,7 +27,8 @@ export function goDownload(root: string, settings: Settings, files: string[]): T
   if (!go) throw new Error('La commande « go » est introuvable');
   const modules = files.filter((f) => basename(f) === 'go.mod' && !/\/(vendor|testdata)\//.test(f.slice(root.length))).map((f) => dirname(f)).sort();
   // -x montre chaque adresse demandée : un proxy qui ne répond pas se voit tout de suite.
-  const command = (modules.length ? modules : [root]).map((dir) => `(cd ${quote(dir)} && ${quote(go)} mod download -x)`).join(' && ');
+  const style = taskStyle();
+  const command = chain(style, (modules.length ? modules : [root]).map((dir) => (style === 'sh' ? `(cd ${quote(dir)} && ${quote(go)} mod download -x)` : commandLine(style, [go, '-C', dir, 'mod', 'download', '-x']))));
   return { name: 'Dépendances Go', source: 'check', command, cwd: root };
 }
 
@@ -46,7 +52,7 @@ async function make(root: string): Promise<Task[]> {
   const file = ['GNUmakefile', 'makefile', 'Makefile'].map((f) => join(root, f)).find((f) => existsSync(f));
   if (!file) return [];
   const text = await readFile(file, 'utf8').catch(() => '');
-  return makeTargets(text).map(({ name, description }) => ({ name: `make ${name}`, source: 'make', command: `make ${quote(name)}`, cwd: root, description }));
+  return makeTargets(text).map(({ name, description }) => ({ name: `make ${name}`, source: 'make', ...direct(['make', name]), cwd: root, description }));
 }
 
 async function npm(root: string): Promise<Task[]> {
@@ -58,16 +64,18 @@ async function npm(root: string): Promise<Task[]> {
   }
   if (!scripts || typeof scripts !== 'object') return [];
   const tool = existsSync(join(root, 'pnpm-lock.yaml')) ? 'pnpm' : existsSync(join(root, 'yarn.lock')) ? 'yarn' : 'npm';
-  return Object.entries(scripts).map(([name, line]) => ({ name: `${tool} run ${name}`, source: 'npm', command: `${tool} run ${quote(name)}`, cwd: root, description: String(line) }));
+  return Object.entries(scripts).map(([name, line]) => ({ name: `${tool} run ${name}`, source: 'npm', ...direct([tool, 'run', name]), cwd: root, description: String(line) }));
 }
 
 /** Fichiers exécutables qui commencent par « #! ». */
 async function scripts(root: string, dir: string): Promise<Task[]> {
+  const shell = WINDOWS ? gitShell() : null;
+  if (WINDOWS && !shell) return [];
   const names = (await readdir(join(root, dir)).catch(() => [])).sort();
   const tasks = await Promise.all(names.map(async (name): Promise<Task | undefined> => {
     const path = join(root, dir, name);
     const info = await stat(path).catch(() => undefined);
-    if (!info?.isFile() || !(info.mode & 0o111)) return;
+    if (!info?.isFile() || !(WINDOWS || info.mode & 0o111)) return;
     const file = await open(path).catch(() => undefined);
     if (!file) return;
     try {
@@ -77,25 +85,25 @@ async function scripts(root: string, dir: string): Promise<Task[]> {
       await file.close();
     }
     const local = join(dir, name);
-    return { name: local, source: 'script', command: quote(`./${local}`), cwd: root };
+    return { name: local, source: 'script', command: quote(`./${local}`), cwd: root, ...(shell && { argv: [shell, '-c', quote(`./${local}`)] }) };
   }));
   return tasks.filter((t) => !!t);
 }
 
 function checks(root: string, settings: Settings, files: string[]): Task[] {
   const out: Task[] = [];
-  const add = (id: string, name: string, args: string, description: string) => {
+  const add = (id: string, name: string, args: string[], description: string) => {
     const tool = resolveTool(id, settings, root);
-    if (tool) out.push({ name, source: 'check', command: `${quote(tool)} ${args}`, cwd: root, description });
+    if (tool) out.push({ name, source: 'check', ...direct([tool, ...args]), cwd: root, description });
   };
   if (existsSync(join(root, 'go.mod')) || existsSync(join(root, 'go.work'))) {
-    add('go', 'go build', 'build ./...', 'Compiler tous les paquets Go');
-    add('go', 'go vet', 'vet ./...', 'Erreurs probables en Go');
-    add('golangci-lint', 'golangci-lint', 'run', 'Linter Go');
+    add('go', 'go build', ['build', './...'], 'Compiler tous les paquets Go');
+    add('go', 'go vet', ['vet', './...'], 'Erreurs probables en Go');
+    add('golangci-lint', 'golangci-lint', ['run'], 'Linter Go');
   }
-  if (files.some((f) => f.endsWith('.py'))) add('ruff', 'ruff', 'check', 'Linter Python');
+  if (files.some((f) => f.endsWith('.py'))) add('ruff', 'ruff', ['check'], 'Linter Python');
   // Par défaut, perlcritic ne nomme pas le fichier : le format 1 donne « fichier:ligne:colonne ».
-  if (files.some((f) => /\.(pl|pm)$/.test(f))) add('perlcritic', 'perlcritic', '--verbose 1 .', 'Linter Perl');
+  if (files.some((f) => /\.(pl|pm)$/.test(f))) add('perlcritic', 'perlcritic', ['--verbose', '1', '.'], 'Linter Perl');
   return out;
 }
 
@@ -103,10 +111,12 @@ function checks(root: string, settings: Settings, files: string[]): Task[] {
  * Fichiers que peut désigner un chemin affiché dans un terminal, le plus probable d'abord.
  * `folders` : dossiers d'où le chemin peut partir. À défaut, on cherche dans le projet un fichier qui finit ainsi.
  */
-export async function locate(path: string, folders: string[], files: () => Promise<string[]>): Promise<string[]> {
+export async function locate(shown: string, folders: string[], files: () => Promise<string[]>): Promise<string[]> {
+  // Le sh de Git pour Windows écrit « /c/projet » pour « C:/projet ».
+  const path = WINDOWS ? slash(shown.replace(/^\/([a-z])\//i, '$1:/')) : shown;
   const isFile = (p: string) => stat(p).then((s) => s.isFile(), () => false);
   const exact: string[] = [];
-  for (const p of path.startsWith('/') ? [normalize(path)] : new Set(folders.map((f) => join(f, path)))) if (await isFile(p)) exact.push(p);
+  for (const p of isAbsolute(path) ? [normalize(path)] : new Set(folders.map((f) => join(f, path)))) if (await isFile(p)) exact.push(p);
   // « go test » n'affiche que le nom du fichier, sans son paquet : plusieurs peuvent convenir.
   const vague = path === basename(path) && path.endsWith('_test.go');
   if (exact.length && !vague) return exact.slice(0, 1);

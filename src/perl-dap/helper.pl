@@ -5,6 +5,7 @@ no strict 'refs';
 no warnings;
 use B ();
 use Cwd ();
+use File::Spec ();
 use Scalar::Util ();
 
 our (@refs, %want, $r);
@@ -93,7 +94,21 @@ sub frames {
     $out[-1]{sub} = 'main';
     return @out;
 }
-sub path { my $p = $_[0]; return -e $p ? Cwd::abs_path($p) : $p }
+# Même écriture que Triskell sous Windows : « C:/projet/main.pl ».
+sub path {
+    my $p = $_[0];
+    $p = Cwd::abs_path($p) if -e $p;
+    if ($^O eq 'MSWin32') {
+        # Perl y nomme les fichiers dans le codage de la machine.
+        if ($p =~ /[^\x00-\x7f]/) {
+            require Encode;
+            $p = Encode::encode('UTF-8', Encode::decode('cp' . Win32::GetACP(), $p));
+        }
+        $p =~ tr{\\}{/};
+        $p =~ s/^([a-z]):/\u$1:/;
+    }
+    return $p;
+}
 sub stack {
     @refs = ();
     reply([ map { { name => $_->{sub}, file => path($_->{file}), line => num($_->{line}) } } frames() ]);
@@ -177,7 +192,7 @@ sub set {
     my $done = {};
     for my $key (grep { /^_</ } keys %main::) {
         my $name = substr($key, 2);
-        next if $name =~ /^\(eval/ || !-e $name || Cwd::abs_path($name) ne $path;
+        next if $name =~ /^\(eval/ || !-e $name || path($name) ne $path;
         $done = apply($name, $path);
     }
     reply([ map { num($done->{ $_->[0] }) } @bps ]);
@@ -190,7 +205,7 @@ sub set {
             my $name = "$_[0]";
             $name =~ s/^\*(?:main::)?_<//;
             if (-e $name) {
-                my $path = Cwd::abs_path($name);
+                my $path = path($name);
                 if ($want{$path}) {
                     my $done = apply($name, $path);
                     print {$DB::OUT} "\x03" . json({ path => $path, lines => [ map { num($_) } values %$done ] }) . "\x02";

@@ -1,7 +1,7 @@
 /** Fenêtre qui remplit « testCommands », dans les réglages du projet ou dans les réglages globaux. */
 import { checkCommands, currentCommands, templates, type TestCommands, writeCommands } from '../shared/test-setup';
 import type { Language } from '../shared/types';
-import { api, workspace } from './context';
+import { api, onWindows, workspace } from './context';
 import { attempt, h, toast } from './ui';
 
 export const LANGUAGES: Record<Language, string> = { go: 'Go', python: 'Python', perl: 'Perl' };
@@ -66,7 +66,7 @@ export async function openTestSetup(languages: Language[], onSaved: () => Promis
       notes.set(key, note);
       return h('label', {}, h('span', {}, label), area, note);
     });
-    const models = templates(workspace.settings, language);
+    const models = templates(workspace.settings, language, onWindows());
     const model = h('select', { ariaLabel: 'Modèle de commandes' }, ...models.map((m, i) => h('option', { value: String(i) }, m.name)));
     const fill = h('button', { type: 'button', onclick: () => {
       const { commands } = models[Number(model.value)];

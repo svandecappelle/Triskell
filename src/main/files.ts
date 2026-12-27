@@ -1,8 +1,8 @@
 import { type FSWatcher, watch } from 'node:fs';
 import { mkdir, readdir, readFile, rename, stat, writeFile, access } from 'node:fs/promises';
-import { dirname, join, matchesGlob, relative, sep } from 'node:path';
 import { type FileHits, fingerprint, findHits, matcher, type SearchOptions, type SearchResult } from '../shared/search';
 import type { Entry, FileData } from '../shared/types';
+import { dirname, join, matchesGlob, relative, isAbsolute, slash } from './paths';
 
 export const IGNORED = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', '.mypy_cache', '.pytest_cache', '.ruff_cache', 'blib']);
 const MAX_SIZE = 20 << 20;
@@ -151,7 +151,7 @@ export function watchTree(root: string, onChange: (paths: string[]) => void): ()
   try {
     watcher = watch(root, { recursive: true }, (_type, name) => {
       if (!name) return;
-      const parts = name.split(sep);
+      const parts = slash(name).split('/');
       // De .git, seuls HEAD et l'index intéressent la vue Git.
       if (parts[0] === '.git' ? !/^(HEAD|index)$/.test(parts[1] ?? '') || parts.length > 2 : parts.some((p) => IGNORED.has(p))) return;
       pending.add(join(root, name));
@@ -174,5 +174,5 @@ export function watchTree(root: string, onChange: (paths: string[]) => void): ()
 
 export function isInside(root: string, path: string): boolean {
   const rel = relative(root, path);
-  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !rel.startsWith(sep));
+  return rel === '' || (!rel.startsWith('../') && rel !== '..' && !isAbsolute(rel));
 }

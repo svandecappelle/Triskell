@@ -1,11 +1,10 @@
 /** Erreurs Go obtenues du seul outil `go` : syntaxe, références introuvables, types, imports. */
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
 import type { Diagnostic } from 'vscode-languageserver-protocol';
 import { exec, type ExecResult } from '../main/exec';
 import { walk } from '../main/files';
+import { basename, dirname, exe, join, native, relative, resolve, tmpdir } from '../main/paths';
 
 export interface GoError {
   file: string;
@@ -66,9 +65,19 @@ export async function withOverlay<T>(open: Map<string, string>, use: (overlay: s
   }
 }
 
+/** Le compilateur cite les copies temporaires, en chemin absolu ou relatif, avec les séparateurs du système. */
+const originals = (replace: Record<string, string>, dir: string) => {
+  const parent = dirname(dir);
+  return (text: string) => Object.entries(replace).reduce((all, [file, copy]) => {
+    // Dans un dossier à la racine du disque, `go` abrège « C:\Temp » en « ..Temp ».
+    const short = parent.endsWith('/') && copy.startsWith(parent) ? `..${copy.slice(parent.length)}` : copy;
+    return [copy, short, relative(dir, copy)].flatMap((n) => [n, native(n)]).reduce((t, name, i) => t.replaceAll(name, i < 4 ? file : relative(dir, file)), all);
+  }, text);
+};
+
 /** gofmt voisin de `go`, ou celui du PATH. */
 export function gofmt(go: string): string {
-  const own = join(dirname(go), 'gofmt');
+  const own = join(dirname(go), exe('gofmt'));
   return existsSync(own) ? own : 'gofmt';
 }
 
@@ -117,7 +126,7 @@ export async function checkProject(go: string, root: string, open: Map<string, s
   };
   await withOverlay(open, async (overlay, Replace) => {
     for (const dir of modules) {
-      const original = (text: string) => Object.entries(Replace).reduce((t, [file, copy]) => t.replaceAll(copy, file).replaceAll(relative(dir, copy), relative(dir, file)), text);
+      const original = originals(Replace, dir);
       const r = await exec(go, ['list', '-e', '-test', '-export', '-gcflags=-e', '-overlay', overlay, '-json=Error,DepsErrors', './...'], goOptions(dir, signal));
       if (signal?.aborted) return;
       const { errors, general } = readErrors([r], original, dir, onMissing);
@@ -149,9 +158,7 @@ export async function checkPackage(go: string, dir: string, open: Map<string, st
       const r = await exec(gofmt(go), ['-e'], { ...options, input });
       return parseErrors(r.stderr.replaceAll('<standard input>', file), dir);
     }));
-    // Le compilateur cite les copies temporaires, en chemin absolu ou relatif.
-    const original = (text: string) => Object.entries(Replace).reduce(
-      (t, [file, copy]) => t.replaceAll(copy, file).replaceAll(relative(dir, copy), relative(dir, file)), text);
+    const original = originals(Replace, dir);
     const { errors, general } = readErrors(await list, original, dir);
     for (const list of await syntax) {
       for (const e of list) if (!errors.some((x) => x.file === e.file && /^syntax error/.test(x.message))) errors.push({ ...e, message: `syntax error: ${e.message}` });

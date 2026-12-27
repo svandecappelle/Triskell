@@ -13,7 +13,7 @@ my $import = \&lib::import;
     no warnings 'redefine';
     *lib::import = sub {
         my $class = shift;
-        return $import->($class, map { !ref && !m{^/} && -d $_ ? Cwd::abs_path($_) : $_ } @_);
+        return $import->($class, map { !ref && !m{^(?:[A-Za-z]:)?[/\\]} && -d $_ ? Cwd::abs_path($_) : $_ } @_);
     };
 }
 

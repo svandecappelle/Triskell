@@ -217,17 +217,17 @@ func internal(pkg *types.Package, fn *types.Func, recv types.Type, sig *types.Si
 
 // testFile choisit le fichier et le paquet du test ; home est nul pour un paquet externe (« p_test »).
 func (s *session) testFile(pkg *types.Package, name string, private bool) (target string, home *types.Package, message string) {
-	dir := filepath.Dir(s.req.File)
+	dir := filepath.ToSlash(filepath.Dir(s.req.File))
 	stem := strings.TrimSuffix(s.req.File, ".go")
 	kinds := map[string]string{} // fichier → paquet
 	external := 0
 	var files []string
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
-		files = append(files, filepath.Join(dir, e.Name()))
+		files = append(files, dir+"/"+e.Name())
 	}
 	for f := range s.req.Overlay {
-		if filepath.Dir(f) == dir && !slices.Contains(files, f) {
+		if filepath.ToSlash(filepath.Dir(f)) == dir && !slices.Contains(files, f) {
 			files = append(files, f)
 		}
 	}

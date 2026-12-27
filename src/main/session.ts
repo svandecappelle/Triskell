@@ -1,8 +1,8 @@
 /** Session de chaque dossier : un fichier par dossier, hors du projet. */
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { Session } from '../shared/types';
+import { join } from './paths';
 
 export class Sessions {
   private queue: Promise<void> = Promise.resolve();

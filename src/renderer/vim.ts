@@ -2,7 +2,7 @@
 import { VimMode } from 'monaco-vim';
 import { vimOwns } from '../shared/keymap';
 import { clipboard } from './clipboard';
-import { workspace } from './context';
+import { isAbsolute, onWindows, withSlashes, workspace } from './context';
 import type { Group } from './editor-group';
 import { type Host, type Mode, suggesting } from './keymap';
 import { h } from './ui';
@@ -54,8 +54,8 @@ function setup(host: Host): void {
   ready = true;
   const { editors, run } = host;
   const path = (p: Params) => {
-    const name = p.argString?.trim();
-    return name && (name.startsWith('/') ? name : `${workspace.root}/${name.replace(/^\.\//, '')}`);
+    const name = onWindows() ? withSlashes(p.argString?.trim() ?? '') : p.argString?.trim();
+    return name && (isAbsolute(name) ? name : `${workspace.root}/${name.replace(/^\.\//, '')}`);
   };
   const quit = (p: Params) => editors.requestClose(undefined, undefined, p.argString?.trim() === '!');
   const saveQuit = async () => {

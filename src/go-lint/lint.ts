@@ -1,12 +1,11 @@
 /** Lance golangci-lint, avec la configuration du projet, et lit ses remarques. */
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
 import type { CodeAction, Diagnostic, Range } from 'vscode-languageserver-protocol';
 import { goOptions, inModule, toDiagnostic } from '../go-lsp/check';
 import { exec } from '../main/exec';
 import { walk } from '../main/files';
+import { basename, cacheDir, dirname, join, resolve } from '../main/paths';
 
 interface Edit {
   /** Octets depuis le début du fichier. */
@@ -44,7 +43,7 @@ export const OLD_FLAGS = 'trop ancien pour Triskell, qui demande la version 2.1 
  * Un cache par dossier : avec le cache commun, une seconde copie du même projet (clone, git worktree)
  * reçoit les remarques avec les chemins de la première.
  */
-const cacheOf = (dir: string) => join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'triskell', 'golangci-lint', createHash('sha256').update(dir).digest('hex').slice(0, 16));
+const cacheOf = (dir: string) => join(cacheDir(), 'golangci-lint', createHash('sha256').update(dir).digest('hex').slice(0, 16));
 
 /** Raison d'un échec, ou undefined s'il n'y a rien à en dire. */
 export function failure(stderr: string): string | undefined {

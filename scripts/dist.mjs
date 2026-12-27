@@ -1,13 +1,14 @@
 /**
  * Paquets pour un ou plusieurs systèmes : npm run dist -- [linux] [win] [--arm64] [--dir]
- * Sans système : Linux. À lancer sous Linux ou dans WSL : la compilation emploie ses outils, et embarque son Node.js pour les serveurs SSH.
+ * Sans système : celui du poste. Linux construit les deux ; Windows, le sien seulement.
  */
 import { listPackage } from '@electron/asar';
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readdirSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 
-const NAMES = { linux: 'Linux', win: 'Windows (expérimental)' };
+const NAMES = { linux: 'Linux', win: 'Windows' };
+const WINDOWS = process.platform === 'win32';
 const OPTIONS = ['--arm64', '--x64', '--dir'];
 const output = process.env.TRISKELL_RELEASE || 'release';
 
@@ -31,19 +32,20 @@ const inPath = (name) => (process.env.PATH ?? '').split(delimiter).some((d) => {
 const args = process.argv.slice(2);
 const wrong = args.filter((a) => !Object.hasOwn(NAMES, a) && !OPTIONS.includes(a));
 if (wrong.length) stop(`Argument inconnu : ${wrong.join(', ')}. Possibles : ${[...Object.keys(NAMES), ...OPTIONS].join(', ')}`);
-if (process.platform !== 'linux') stop('Les paquets se construisent sous Linux, ou dans WSL sous Windows, y compris celui de Windows.');
+if (!['linux', 'win32'].includes(process.platform)) stop('Les paquets se construisent sous Linux ou sous Windows.');
 
 const asked = [...new Set(args.filter((a) => !a.startsWith('--')))];
-const targets = asked.length ? asked : ['linux'];
+const targets = asked.length ? asked : [WINDOWS ? 'win' : 'linux'];
 const arch = args.includes('--arm64') ? 'arm64' : args.includes('--x64') ? 'x64' : process.arch;
 if (targets.includes('linux')) {
+  if (WINDOWS) stop('Le paquet Linux se construit sous Linux : node-pty doit y être compilé.');
   // node-pty n'est pas fourni compilé pour Linux : « npm install » le compile, pour cette machine.
   if (arch !== process.arch) stop(`Le paquet Linux ${arch} se construit sur une machine ${arch}.`);
   if (!existsSync('node_modules/node-pty/build/Release/pty.node')) stop('node-pty n’est pas compilé : installez build-essential et python3, puis lancez « npm rebuild node-pty ».');
 }
 
-// L'installateur Windows et l'icône de l'exécutable demandent un programme Windows, donc Wine.
-const wine = inPath('wine');
+// L'installateur et l'icône de l'exécutable demandent des programmes Windows : ailleurs, il faut Wine.
+const wine = WINDOWS || inPath('wine');
 const formats = { linux: ['deb', 'AppImage'], win: wine ? ['nsis', 'zip'] : ['zip'] };
 const extra = { linux: [], win: wine ? [] : ['-c.win.signAndEditExecutable=false'] };
 
@@ -54,7 +56,7 @@ for (const target of targets) {
   if (!run('node_modules/electron-builder/cli.js', params)) stop(`Échec du paquet ${NAMES[target]}.`);
   // Un motif « files » mal écrit dans package.json embarquerait tout le dossier du projet.
   const folder = `${target}${arch === 'x64' ? '' : `-${arch}`}-unpacked`;
-  const strangers = new Set(listPackage(join(output, folder, 'resources', 'app.asar')).map((f) => f.split('/')[1]).filter((f) => !['dist', 'node_modules', 'package.json'].includes(f)));
+  const strangers = new Set(listPackage(join(output, folder, 'resources', 'app.asar')).map((f) => f.split(/[\\/]/)[1]).filter((f) => !['dist', 'node_modules', 'package.json'].includes(f)));
   if (strangers.size) stop(`Paquet à ne pas diffuser, il contient aussi : ${[...strangers].join(', ')}`);
 }
 console.log(`\nDans ${output}/ : ${readdirSync(output).filter((f) => /\.(deb|AppImage|exe|zip)$/.test(f)).join(', ') || 'dossiers seulement'}`);

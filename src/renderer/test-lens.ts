@@ -3,7 +3,7 @@ import * as monaco from 'monaco-editor';
 import { isTestFile, testLines } from '../shared/test-lines';
 import { runnerName } from '../shared/test-setup';
 import type { TestItem } from '../shared/types';
-import { dirname, languageOf, relative, workspace } from './context';
+import { dirname, languageOf, pathOf, relative, workspace } from './context';
 import type { EditorArea } from './editor';
 import { ICONS, NAMES, type TestsView } from './tests';
 import { toast } from './ui';
@@ -42,7 +42,7 @@ export class TestLenses {
   }
 
   private items(model: monaco.editor.ITextModel): { line: number; item: TestItem }[] {
-    const path = model.uri.fsPath;
+    const path = pathOf(model.uri);
     const language = languageOf(path);
     if (!language || !workspace.trusted || !path.startsWith(`${workspace.root}/`) || !isTestFile(language, relative(path))) return [];
     const target = language === 'go' ? dirname(path) : path;

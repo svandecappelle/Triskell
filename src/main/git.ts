@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import type { GitBlameCommit, GitBranch, GitChange, GitCommit, GitFile, GitHunk, GitOperation, GitStash, GitStatus } from '../shared/types';
 import { exec } from './exec';
+import { join, relative, slash } from './paths';
 
 /** Un nom venu de l'interface ne doit jamais passer pour une option. */
 function name(value: string): string {
@@ -53,7 +53,9 @@ export function parseStatus(raw: string): Omit<GitStatus, 'repo' | 'root'> {
 export async function status(cwd: string): Promise<GitStatus> {
   const none: GitStatus = { repo: false, root: cwd, branch: '', upstream: '', ahead: 0, behind: 0, files: [] };
   try {
-    const [root, dir] = (await git(cwd, ['rev-parse', '--show-toplevel', '--absolute-git-dir'])).split('\n');
+    const [top, dir] = (await git(cwd, ['rev-parse', '--show-toplevel', '--absolute-git-dir'])).split('\n');
+    // Windows ignore la casse : garder l'écriture du dossier ouvert, à laquelle l'interface compare les chemins.
+    const root = relative(cwd, slash(top)) ? slash(top) : cwd;
     // Sans verrou optionnel : sinon « status » réécrit l'index et relance la surveillance.
     const raw = await git(root, ['--no-optional-locks', 'status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all']);
     const markers: [string, GitOperation][] = [['rebase-merge', 'rebase'], ['rebase-apply', 'rebase'], ['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']];

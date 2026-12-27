@@ -21,6 +21,13 @@ export function on<K extends keyof MainEvents>(event: K, callback: (payload: Mai
 
 export const workspace = { root: '', name: '', trusted: false, remote: null as string | null, settings: {} as Settings };
 
+/** Chemin d'une adresse de Monaco, écrit comme partout dans Triskell : « C:/projet », même sous Windows. */
+export const pathOf = navigator.userAgent.includes('Windows') ? (uri: { fsPath: string }) => withSlashes(uri.fsPath) : (uri: { fsPath: string }) => uri.fsPath;
+export const withSlashes = (path: string) => path.replaceAll('\\', '/').replace(/^[a-z]:/, (d) => d.toUpperCase());
+export const isAbsolute = (path: string) => /^(?:[a-z]:)?\//i.test(path);
+/** Le dossier ouvert est sur un poste Windows. */
+export const onWindows = () => /^(?:[A-Z]:|\/\/)/.test(workspace.root);
+
 export const relative = (path: string) => (path === workspace.root ? '.' : workspace.root && path.startsWith(`${workspace.root}/`) ? path.slice(workspace.root.length + 1) : path);
 export const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 export const dirname = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/';

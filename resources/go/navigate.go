@@ -460,7 +460,7 @@ func (s *session) line(e types.Error) string {
 	if err != nil {
 		rel = p.Filename
 	}
-	return fmt.Sprintf("%s:%d", rel, p.Line)
+	return fmt.Sprintf("%s:%d", filepath.ToSlash(rel), p.Line)
 }
 
 func word(src any, name string) bool {

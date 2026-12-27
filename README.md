@@ -1,19 +1,40 @@
 # Triskell
 
-IDE de bureau pour Go, Python et Perl (Electron + Monaco), sous Linux.
+IDE de bureau pour Go, Python et Perl (Electron + Monaco), pour Linux et Windows.
 
 ## Démarrer
 
 ```sh
 npm install
 npx install-electron     # télécharge le binaire Electron
-npm run setup:sandbox    # Ubuntu 24.04+, une fois : active le bac à sable (sudo)
+npm run setup:sandbox    # Ubuntu 24.04+ seulement, une fois : active le bac à sable (sudo)
 npm start                # ou : npm start -- /chemin/du/projet
 ```
 
-Sans accès à sudo : `npm run start:no-sandbox`. Chromium perd alors son isolation ; à réserver aux projets de confiance.
+Sous Linux, sans accès à sudo : `npm run start:no-sandbox`. Chromium perd alors son isolation ; à réserver aux projets de confiance.
 
-### Sous Windows, avec WSL
+### Sous Windows
+
+Les mêmes commandes, dans PowerShell (sans `setup:sandbox`), sur Windows 10 ou 11 en 64 bits avec Node.js. WSL n'est pas nécessaire.
+
+```powershell
+npm install
+npx install-electron
+npm start                # ou : npm start -- C:\chemin\du\projet
+npm run dist             # installateur et .zip dans release\
+```
+
+À installer selon vos besoins : Go, Python (python.org), Strawberry Perl, et **[Git pour Windows](https://gitforwindows.org)**, recommandé même sans Git : son `sh` lit les tâches et les commandes de test, qui s'écrivent alors comme sous Linux. Sans lui, c'est PowerShell qui les lit.
+
+- **Terminaux** : PowerShell 7 s'il est installé, sinon celui de Windows. `"shell": "C:/Program Files/Git/bin/bash.exe"` dans les réglages choisit Git Bash ; `cmd` n'est pas pris en charge.
+- **Réglages globaux** : `%APPDATA%\triskell\settings.json`. Outils installés par Triskell : `%LOCALAPPDATA%\triskell\tools`.
+- **Chemins** dans les réglages : avec `/` (`C:/projet`), ou `\\` en JSON.
+- **SSH** : avec le « Client OpenSSH » de Windows (Fonctionnalités facultatives), version 8.4 ou plus récente, donc Windows 11 ou une mise à jour. Il ne partage pas ses connexions : chaque terminal et chaque port redirigé ouvre la sienne. Mot de passe et phrase secrète sont gardés en mémoire jusqu'à la déconnexion ; un code à usage unique est redemandé.
+- **Débogueur Perl** : pas de pause en cours d'exécution, seulement des points d'arrêt.
+
+*Essayé avec les programmes Windows de Node.js, Go, Python, Perl et Git sous Wine, pas encore sur un vrai Windows : voir SUIVI.md.*
+
+### Avec WSL
 
 Il faut WSL 2, sur Windows 11 ou un Windows 10 à jour (`wsl --update` dans PowerShell, puis `wsl -l -v` pour vérifier la version) : la fenêtre s'affiche dans Windows grâce à WSLg. *Étapes pas encore essayées.*
 
@@ -208,7 +229,7 @@ Les sessions sont dans `~/.config/Triskell/sessions`, lisibles par vous seul.
 **Ctrl+Maj+B** liste ce que le projet sait faire ; la dernière tâche lancée vient en tête. Les fichiers modifiés sont enregistrés avant.
 
 - **Trouvées toutes seules**, à la racine : cibles du `Makefile` (avec leur commentaire `##`), scripts de `package.json`, fichiers exécutables de la racine et de `bin`, `script`, `scripts`, puis `go build`, `go vet`, golangci-lint, ruff et perlcritic s'ils sont installés.
-- **Ajoutées par vous**, dans les réglages. `command` est lue par `/bin/sh` ; globaux ou du projet. La liste du projet, si elle n'est pas vide, remplace la liste globale :
+- **Ajoutées par vous**, dans les réglages. `command` est lue par `/bin/sh` (sous Windows, celui de Git, sinon PowerShell) ; globaux ou du projet. La liste du projet, si elle n'est pas vide, remplace la liste globale :
 
 ```json
 {
@@ -315,6 +336,8 @@ Deux fichiers, avec les mêmes clés :
 - **globaux**, pour tous les projets : `~/.config/triskell/settings.json` (Ctrl+,) ;
 - **du projet**, à partager avec l'équipe dans Git : `.triskell/settings.json`.
 
+`shell` choisit le shell des terminaux du poste (`bash`, `pwsh`, ou un chemin) ; vide, c'est celui du compte.
+
 Ce que le projet redéfinit l'emporte ; le reste vient des réglages globaux. Les objets (`tools`, `lsp`, `testCommands`, `themes`…) se complètent clé par clé ; les listes (`launch`, `tasks`, `perlInclude`) se remplacent en entier. Une liste `launch` ou `tasks` vide ne redéfinit rien, et `null` annule une clé globale de `testCommands`.
 
 ```json
@@ -360,13 +383,13 @@ Triskell demande donc l'accord à la première ouverture d'un dossier ; sinon il
 ```sh
 npm run typecheck
 npm test          # les tests Delve et debugpy sont ignorés si l'outil manque
-npm run dist      # .deb et AppImage dans release/
-npm run dist:all  # la même chose, et le paquet Windows
+npm run dist      # paquets du système où l'on est : .deb et AppImage, ou installateur Windows, dans release/
+npm run dist:all  # sous Linux : les deux
 ```
 
-`npm run dist -- linux win --dir` choisit les systèmes ; `--dir` s'arrête au dossier de l'application, plus rapide. Tout se construit sous Linux ou dans WSL, y compris le paquet Windows : un `.zip`, plus un installateur si Wine est présent.
+`npm run dist -- linux win --dir` choisit les systèmes ; `--dir` s'arrête au dossier de l'application, plus rapide. Linux construit aussi le paquet Windows : un `.zip`, plus un installateur si Wine est présent. Windows ne construit que le sien, et télécharge alors sur nodejs.org le Node.js destiné aux serveurs SSH ; sans réseau, il faudra Node.js 22 sur le serveur. macOS n'est pas pris en charge.
 
-Le paquet Windows est **expérimental** : il n'a jamais été lancé, et Triskell y est encore écrit pour Linux (terminaux, tâches, recherche des outils, SSH). Sous Windows, utilisez WSL. macOS n'est pas pris en charge.
+Dans le code, les chemins s'écrivent toujours avec `/` : passer par `src/main/paths.ts`, `spawn.ts` et `which.ts` plutôt que par `node:path` et `node:child_process`.
 
 - `src/main` : fichiers, Git, tests, outils, processus
 - `src/agent` : partie envoyée sur un serveur pour ouvrir un dossier par SSH ; `src/main/workspace.ts` est commun aux deux

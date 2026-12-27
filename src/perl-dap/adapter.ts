@@ -1,9 +1,9 @@
 /** Adaptateur DAP pour Perl, bâti sur `perl -d` : aucun module CPAN requis. */
-import { type ChildProcess, spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, tmpdir, WINDOWS } from '../main/paths';
+import { spawn, stopTree } from '../main/spawn';
 import helper from './helper.pl';
 
 const PROMPT = / {2}DB<+\d+>+ $/;
@@ -81,6 +81,8 @@ export class PerlAdapter {
     stepIn: () => this.resume('s'),
     stepOut: () => this.resume('r'),
     pause: () => {
+      // perl -d ne s'interrompt que par un signal, que Windows n'a pas.
+      if (WINDOWS) throw new Error('Pause impossible en Perl sous Windows : posez un point d’arrêt, il sera pris en compte au prochain arrêt');
       this.pausing = true;
       this.child?.kill('SIGINT');
     },
@@ -105,7 +107,7 @@ export class PerlAdapter {
     const ready = this.nextPrompt();
     const child = spawn(a.perl ?? 'perl', ['-d', ...includes, a.program, ...(a.args ?? [])], {
       cwd: a.cwd,
-      env: { ...process.env, ...a.env, PERLDB_OPTS: `RemotePort=127.0.0.1:${port} inhibit_exit=0 ReadLine=0` },
+      env: { ...process.env, ...a.env, TRISKELL_HELPER: helperPath, PERLDB_OPTS: `RemotePort=127.0.0.1:${port} inhibit_exit=0 ReadLine=0` },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     this.child = child;
@@ -125,7 +127,7 @@ export class PerlAdapter {
     failed.catch(() => {});
     await Promise.race([ready, failed]);
     this.stopped = true;
-const loaded = await this.command(`print {$DB::OUT} do(${quote(helperPath)}) ? "\\x01ok\\x02" : "Erreur : $@ $!"`);
+const loaded = await this.command(`print {$DB::OUT} do($ENV{TRISKELL_HELPER}) ? "\\x01ok\\x02" : "Erreur : $@ $!"`);
     if (!loaded.includes('\x01ok')) throw new Error(`Débogueur Perl indisponible. ${loaded.trim()}`);
     this.event('initialized');
     await this.configurationDone;
@@ -278,7 +280,7 @@ const loaded = await this.command(`print {$DB::OUT} do(${quote(helperPath)}) ? "
 
   dispose(): void {
     this.ended = true;
-    this.child?.kill('SIGKILL');
+    if (this.child) stopTree(this.child, 'SIGKILL');
     this.cleanup();
   }
 }

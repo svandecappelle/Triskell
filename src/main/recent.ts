@@ -1,9 +1,8 @@
 /** Dossiers et fichiers récents : ce que garde state.json, et ce que montre le menu Fichier. */
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename } from 'node:path';
 import { parseRemote } from '../shared/remote';
 import type { RecentTarget } from '../shared/types';
+import { basename, homedir } from './paths';
 
 const MAX_FOLDERS = 10;
 const MAX_FILES = 15;

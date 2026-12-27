@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
 import type { LaunchConfig, Settings } from '../shared/types';
+import { cacheDir, dirname, exe, isAbsolute, join, slash } from './paths';
 import type { ProcSpec } from './processes';
 import { exec } from './exec';
 import { goEnv, nodeProcess } from './servers';
@@ -18,7 +17,7 @@ export interface DebugRequest extends LaunchConfig {
 }
 
 export function expand(root: string, path: string): string {
-  const p = path.replace('${workspace}', root);
+  const p = slash(path).replace('${workspace}', root);
   return isAbsolute(p) ? p : join(root, p);
 }
 
@@ -30,7 +29,7 @@ export const perlIncludes = (root: string, settings: Settings) =>
  * Pas dans /tmp, où l'exécution est parfois interdite.
  */
 function binaryDir(): string {
-  const base = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'triskell');
+  const base = cacheDir();
   mkdirSync(base, { recursive: true, mode: 0o700 });
   // Restes d'un IDE tué brutalement.
   for (const name of readdirSync(base).filter((n) => n.startsWith('debug-'))) {
@@ -55,7 +54,7 @@ export function debugPlan(root: string, settings: Settings, req: DebugRequest): 
       return {
         adapter: 'go',
         spec: { command: dlv, args: ['dap', '--listen=127.0.0.1:0'], cwd: pkg, env: go ? goEnv(go) : undefined, tcp: /listening at: ([\d.]+):(\d+)/, temp },
-        launch: { ...common, name: req.name, mode: isTest ? 'test' : 'debug', program: pkg, output: join(temp, process.platform === 'win32' ? 'debug.exe' : 'debug'), args: isTest ? ['-test.v', ...(req.test ? ['-test.run', req.test] : [])] : common.args },
+        launch: { ...common, name: req.name, mode: isTest ? 'test' : 'debug', program: pkg, output: join(temp, exe('debug')), args: isTest ? ['-test.v', ...(req.test ? ['-test.run', req.test] : [])] : common.args },
       };
     }
     case 'python': {
@@ -94,7 +93,7 @@ export async function goAttach(root: string, settings: Settings, dir: string): P
   const go = resolveTool('go', settings, root);
   const ask = async (...args: string[]) => {
     const r = go ? await exec(go, args, { cwd: dir, env: { ...goEnv(go), GOPROXY: 'off' } }) : undefined;
-    return r?.code === 0 ? r.stdout.trim() : '';
+    return r?.code === 0 ? slash(r.stdout.trim()) : '';
   };
   const format = ['-m', '-f', '{{if .Dir}}{{.Path}}\t{{.Dir}}{{end}}'];
   const [goroot, all] = await Promise.all([ask('env', 'GOROOT'), ask('list', ...format, 'all')]);

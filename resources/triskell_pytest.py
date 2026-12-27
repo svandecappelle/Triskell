@@ -4,7 +4,9 @@ import os
 
 import pytest
 
-_fd = int(os.environ["TRISKELL_FD"])
+# Sous Windows, le lanceur de Python peut ne pas transmettre un descripteur : un tube nommé le remplace.
+_pipe = os.environ.get("TRISKELL_PIPE")
+_fd = os.open(_pipe, os.O_WRONLY | os.O_BINARY) if _pipe else int(os.environ["TRISKELL_FD"])
 _cover = None
 if os.environ.get("TRISKELL_COVER"):
     # Dès maintenant : les modules du projet s'exécutent en partie à leur import.

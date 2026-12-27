@@ -51,13 +51,18 @@ sub write_report {
     for my $key (grep { /^_</ } keys %main::) {
         my $file = substr $key, 2;
         next if $file =~ /^\(eval|[\t\n]/;
-        my $path = $file =~ m{^/} ? $file : "$cwd/$file";
+        my $path = $file =~ m{^(?:[A-Za-z]:)?[/\\]} ? $file : "$cwd/$file";
         next unless -f $path;
         note($file, $#{"main::$key"});
         my $hits = $seen{$file} // {};
         my @known = sort { $a <=> $b } keys %{ $known{$file} };
         my @hit = grep { $hits->{$_} } @known;
         my @miss = grep { !$hits->{$_} } @known;
+        if ($^O eq 'MSWin32' && $path =~ /[^\x00-\x7f]/) {
+            # Perl y nomme les fichiers dans le codage de la machine.
+            require Encode;
+            $path = Encode::encode('UTF-8', Encode::decode('cp' . Win32::GetACP(), $path));
+        }
         print {$out} join("\t", $path, join(',', @hit), join(',', @miss)), "\n" if @hit || @miss;
     }
     close $out;

@@ -28,6 +28,8 @@ export class DapClient {
     private readonly send: (msg: unknown) => void,
     private readonly breakpoints: Breakpoints,
     private readonly events: DebugEvents,
+    /** Écrit un chemin de l'adaptateur comme Triskell le fait. */
+    private readonly path: (path: string) => string = (p) => p,
   ) {}
 
   request<T = any>(command: string, args?: unknown): Promise<T> {
@@ -89,6 +91,7 @@ export class DapClient {
           startFrame: 0,
           levels: 100,
         });
+        for (const f of stackFrames) if (f.source?.path) f.source.path = this.path(f.source.path);
         this.setState('stopped');
         this.events.stopped(stackFrames, body.reason, body.text ?? body.description);
         break;
@@ -101,7 +104,7 @@ export class DapClient {
         break;
       case 'breakpoint': {
         // Un adaptateur peut confirmer un point d'arrêt après coup (module chargé tardivement).
-        const file = body.breakpoint?.source?.path;
+        const file = this.path(body.breakpoint?.source?.path ?? '');
         const bp = this.breakpoints.get(file)?.find((b) => b.line === body.breakpoint.line);
         if (bp) {
           bp.verified = body.breakpoint.verified;

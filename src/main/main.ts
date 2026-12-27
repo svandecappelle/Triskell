@@ -1,10 +1,9 @@
 import { app, BrowserWindow, ipcMain, Menu, type MenuItemConstructorOptions, net, protocol, shell, dialog } from 'electron';
 import { statSync } from 'node:fs';
-import { join, normalize, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { parseRemote } from '../shared/remote';
 import { createApi } from './api';
 import { loadShellEnv } from './env';
+import { join, normalize, pathToFileURL, resolve, slash } from './paths';
 import type { RecentItem } from './recent';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'triskell', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -204,7 +203,7 @@ async function start(): Promise<void> {
 
 function initialFolder(): string | null {
   // En développement, le premier chemin est celui de l'application elle-même.
-  const arg = process.argv.slice(1).find((a) => !a.startsWith('-') && resolve(a) !== app.getAppPath());
+  const arg = process.argv.slice(1).find((a) => !a.startsWith('-') && resolve(a) !== slash(app.getAppPath()));
   if (!arg) return null;
   if (parseRemote(arg)) return arg;
   try {

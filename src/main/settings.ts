@@ -1,8 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { Language, Settings } from '../shared/types';
+import { configDir, dirname, join } from './paths';
 
 export const DEFAULTS: Settings = {
   fontSize: 14,
@@ -12,6 +11,7 @@ export const DEFAULTS: Settings = {
   formatOnSave: false,
   matrixRain: false,
   keymap: 'default',
+  shell: '',
   tools: {},
   lsp: {
     basedpyright: { analysis: { typeCheckingMode: 'standard', autoImportCompletions: true, diagnosticMode: 'openFilesOnly' } },
@@ -24,8 +24,7 @@ export const DEFAULTS: Settings = {
   testTemplates: {},
 };
 
-export const userSettingsPath = () =>
-  join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'triskell', 'settings.json');
+export const userSettingsPath = () => join(configDir(), 'settings.json');
 export const workspaceSettingsPath = (root: string) => join(root, '.triskell', 'settings.json');
 
 function read(path: string): Partial<Settings> {

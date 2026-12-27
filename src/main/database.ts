@@ -1,8 +1,8 @@
 /** Bases PostgreSQL des conteneurs Docker, lues par le psql du conteneur : ni port publié, ni mot de passe à saisir. */
 import { parseCsv } from '../shared/csv';
-import { quote } from '../shared/text';
 import type { DbOverview, DbResult, DbServer, DbTable, Task } from '../shared/types';
-import { docker, namedAfter } from './docker';
+import { docker, dockerTask, namedAfter } from './docker';
+import { slash } from './paths';
 
 const PAGE = 200;
 const MAX_ROWS = 1000;
@@ -26,7 +26,7 @@ export async function dbServers(root: string): Promise<DbServer[]> {
   if (r.code) throw new Error(r.stderr.trim() || 'Docker ne répond pas');
   const all = r.stdout.split('\n').map((l) => l.split('\t')).filter(([name, image]) => image && /postgres|postgis|timescale|pgvector/i.test(`${image} ${name}`));
   const named = namedAfter(root);
-  const composed = all.filter(([, , dir]) => dir === root);
+  const composed = all.filter(([, , dir]) => !!dir && slash(dir.trim()) === root);
   const own = composed.length ? composed : all.filter(([name, , dir]) => !dir && named(name));
   return all.map(([name]) => ({ name, own: own.length === 1 && own[0][0] === name }))
     .sort((a, b) => Number(b.own) - Number(a.own) || a.name.localeCompare(b.name));
@@ -98,5 +98,5 @@ export async function dbQuery(server: string, db: string, sql: string): Promise<
 
 /** psql dans un terminal, sans la lecture seule. */
 export function dbShell(root: string, server: string, db: string): Task {
-  return { name: `psql ${db}`, command: ['exec docker', 'exec', '-it', quote(server), 'sh', '-c', quote(PSQL), 'sh', "''", '-d', quote(database(db))].join(' '), cwd: root, source: 'settings', container: true };
+  return dockerTask({ name: `psql ${db}`, cwd: root, container: true }, ['exec', '-it', server, 'sh', '-c', PSQL, 'sh', '', '-d', database(db)]);
 }

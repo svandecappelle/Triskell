@@ -1,8 +1,6 @@
 /** Pont entre l'interface et le dossier ouvert : ici la fenêtre, la confiance et les terminaux ; le reste va au dossier, local ou distant. */
 import { dialog, shell, type BrowserWindow } from 'electron';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as pty from 'node-pty';
 import { parseRemote, remoteUri, sshTarget } from '../shared/remote';
@@ -11,6 +9,9 @@ import type { Keymap } from '../shared/keymap';
 import type { CustomTheme } from '../shared/themes';
 import * as files from './files';
 import { LoadMeter, TERMINALS } from './load';
+import { basename, homedir, join, native, realpath, WINDOWS } from './paths';
+import { terminalProgram } from './shells';
+import { which } from './which';
 import { addFile, addFolder, recentFolders, recentItems, type RecentState } from './recent';
 import { answers, knownHosts, RemoteHost } from './remote';
 import { Sessions } from './session';
@@ -21,8 +22,8 @@ interface State extends RecentState {
   trusted: string[];
 }
 
-/** Intervalle des mesures de charge, en ms. */
-const EVERY = 2000;
+/** Intervalle des mesures de charge, en ms. Windows met plus de temps à lister ses programmes. */
+const EVERY = WINDOWS ? 5000 : 2000;
 
 /** `onRecent` : les dossiers ou fichiers récents ont changé. */
 export function createApi(window: BrowserWindow, userData: string, onRecent: () => void) {
@@ -38,7 +39,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
   }
   const saveState = () => writeFileSync(statePath, JSON.stringify(state));
 
-  const local = createWorkspace({ emit, trash: (path) => shell.trashItem(path), userSettings });
+  const local = createWorkspace({ emit, trash: (path) => shell.trashItem(native(path)), userSettings });
   /** Serveur du dossier ouvert. */
   let remote: RemoteHost | undefined;
   /** Serveur dont on choisit le dossier. */
@@ -51,6 +52,8 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
   let root: string | null = null;
   let nextTerm = 0;
   const terms = new Map<number, pty.IPty>();
+  /** Terminaux arrêtés par l'utilisateur : Windows n'a pas de signal pour le dire. */
+  const killed = new Set<number>();
   const questions = new Map<number, (answer: string | null) => void>();
   let nextQuestion = 0;
   const meter = new LoadMeter('Triskell');
@@ -143,7 +146,8 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     async openFolder(path: string): Promise<{ root: string; name: string; trusted: boolean; remote: string | null }> {
       const distant = parseRemote(path);
       const host = distant ? propose(await connect(distant.host)) : undefined;
-      const real: string = host ? await host.call('folder', distant!.path) : realpathSync(path);
+      const real: string = host ? await host.call('folder', distant!.path) : realpath(path);
+      if (/^[A-Z]:\/$/.test(real)) throw new Error('Ouvrez un dossier du disque, pas le disque entier');
       const key = host ? remoteUri(host.host, real) : real;
       if (!state.trusted.includes(key)) {
         const { response } = await dialog.showMessageBox(window, {
@@ -270,13 +274,15 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
       let term: pty.IPty;
       if (remote) {
         const { script } = await remote.call('termPrepare', id, task);
-        term = pty.spawn('ssh', remote.terminalArgs(script), { ...size, cwd: homedir(), env: process.env as Record<string, string> });
+        term = pty.spawn(native(which('ssh') ?? 'ssh'), remote.terminalArgs(script), { ...size, cwd: homedir(), env: { ...process.env, ...remote.askEnv() } as Record<string, string> });
       } else {
         const { cwd } = local.control.termPrepare(id, task);
-        term = pty.spawn(task ? '/bin/sh' : process.env.SHELL || '/bin/bash', task ? ['-c', task.command] : [], {
+        const { file, args, verbatim } = terminalProgram(await local.methods.settings(), task);
+        term = pty.spawn(file, verbatim ? args.join(' ') : args, {
           ...size,
           cwd,
-          env: { ...process.env, TERM_PROGRAM: 'triskell', COLORTERM: 'truecolor', ...task?.env } as Record<string, string>,
+          // CHERE_INVOKING : Git Bash repartirait sinon du dossier personnel.
+          env: { ...process.env, ...(WINDOWS ? { CHERE_INVOKING: '1' } : {}), TERM_PROGRAM: 'triskell', COLORTERM: 'truecolor', ...task?.env } as Record<string, string>,
         });
         local.control.termPid(id, term.pid);
       }
@@ -284,7 +290,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
       term.onData((data) => emit('term-data', { id, data }));
       term.onExit(({ exitCode, signal }) => {
         terms.delete(id);
-        emit('term-exit', { id, code: exitCode, signal: signal ?? 0 });
+        emit('term-exit', { id, code: exitCode, signal: signal || Number(killed.delete(id)) });
       });
       return id;
     },
@@ -296,7 +302,10 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
         // Le programme vient de finir : son terminal est déjà fermé, « term-exit » va suivre.
       }
     },
-    termKill: (id: number) => terms.get(id)?.kill(),
+    termKill(id: number): void {
+      if (WINDOWS && terms.has(id)) killed.add(id);
+      terms.get(id)?.kill();
+    },
   };
 
   // ---- charge ----
@@ -312,7 +321,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
   }
   async function measure(): Promise<void> {
     const at = Date.now();
-    const desk = meter.read([...local.control.programs(), ...[...terms.values()].map(({ pid }) => ({ pid, label: TERMINALS }))]);
+    const desk = await meter.read([...local.control.programs(), ...[...terms.values()].map(({ pid }) => ({ pid, label: TERMINALS }))]);
     const host = remote;
     const server = host?.alive ? await serverLoad(host) : null;
     if (window.isDestroyed()) return;
@@ -323,6 +332,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
 
   const dispose = () => {
     clearTimeout(measuring);
+    meter.close();
     closeTerms();
     local.control.close();
     connecting?.abort();

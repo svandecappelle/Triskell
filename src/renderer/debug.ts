@@ -3,7 +3,7 @@ import { DapClient, type DebugState } from '../shared/dap';
 import { testCommand } from '../shared/test-command';
 import { splitArgs } from '../shared/text';
 import type { LaunchConfig, Task, TestItem } from '../shared/types';
-import { api, basename, languageOf, on, relative, workspace } from './context';
+import { api, basename, languageOf, on, onWindows, relative, withSlashes, workspace } from './context';
 import type { EditorArea } from './editor';
 import { attempt, cleanError, h, icon, iconButton, toast } from './ui';
 
@@ -152,7 +152,7 @@ export class DebugView {
         this.editors.renderBreakpoints();
         void this.render();
       },
-    });
+    }, onWindows() ? withSlashes : undefined);
     this.session = { client, id };
     void this.render();
     for (const m of this.early.splice(0)) if (m.id === id) void client.receive(m.msg);

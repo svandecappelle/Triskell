@@ -1,5 +1,5 @@
 /** Commande de test choisie par l'utilisateur : remplissage de ses paramètres, et lecture de ce qu'elle affiche. */
-import { quote } from './text';
+import { doubled, quoteFor, type ShellStyle } from './shell';
 import type { Language, Settings, TestCommand, TestEvent, TestItem, TestPurpose, TestState } from './types';
 
 /** Commande à employer ici ; rien : le lanceur intégré. */
@@ -26,7 +26,9 @@ export interface TestValues {
 }
 
 /** Remplace les paramètres, comme {File}, protégés selon les guillemets qui les entourent. */
-export function fillCommand(command: string, values: Partial<TestValues>): string {
+export function fillCommand(command: string, values: Partial<TestValues>, style: ShellStyle = 'sh'): string {
+  // Caractère qui annule le suivant, et caractères qu'il faut annuler entre guillemets doubles.
+  const [cancel, special] = style === 'sh' ? ['\\', /[\\$"`]/g] : ['`', /[$"`\u201c-\u201e]/g];
   let quoted = '';
   let out = '';
   for (let i = 0; i < command.length; i++) {
@@ -35,11 +37,11 @@ export function fillCommand(command: string, values: Partial<TestValues>): strin
     if (name) {
       const value = values[name];
       if (value === undefined) throw new Error(`Réglages : {${name}} n’a pas de sens dans cette commande de test : ${command}`);
-      out += quoted === "'" ? value.replace(/'/g, `'\\''`) : quoted ? value.replace(/[\\$"`]/g, '\\$&') : value && quote(value);
+      out += quoted === "'" ? (style === 'sh' ? value.replace(/'/g, `'\\''`) : doubled(value)) : quoted ? value.replace(special, (c) => cancel + c) : value && quoteFor(style, value);
       i += name.length + 1;
       continue;
     }
-    if (c === '\\' && quoted !== "'") {
+    if (c === cancel && quoted !== "'") {
       out += c + (command[++i] ?? '');
       continue;
     }

@@ -1,9 +1,8 @@
 /** Complète PerlNavigator, qui ne propose ni références ni renommage. */
 import { readFile, stat } from 'node:fs/promises';
-import { relative } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { allFiles, skipper } from '../main/files';
 import { ignored } from '../main/git';
+import { fileURLToPath, pathToFileURL, relative } from '../main/paths';
 import { DEPENDENCY } from '../main/symbols';
 import { encodeMessage, MessageDecoder } from '../shared/framing';
 import { RpcClient } from '../shared/rpc';

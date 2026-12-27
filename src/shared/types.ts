@@ -21,7 +21,7 @@ export interface LaunchConfig {
   cwd?: string;
   env?: Record<string, string>;
 }
-/** Tâche décrite dans les réglages ; `command` est lu par /bin/sh. */
+/** Tâche décrite dans les réglages ; `command` est lu par sh (celui de Git sous Windows, sinon PowerShell). */
 export interface TaskConfig {
   name: string;
   command: string;
@@ -32,6 +32,8 @@ export interface Task extends TaskConfig {
   source: 'settings' | 'make' | 'npm' | 'script' | 'check' | 'test';
   cwd: string;
   description?: string;
+  /** Programme à lancer sans passer par un shell, sous Windows où sh peut manquer. */
+  argv?: string[];
   /** Shell lancé dans un conteneur : à quitter avant de fermer son terminal. */
   container?: boolean;
 }
@@ -57,6 +59,8 @@ export interface Settings {
   matrixRain: boolean;
   /** Raccourcis de l'éditeur. */
   keymap: Keymap;
+  /** Shell des terminaux du poste ; vide : celui du compte, ou PowerShell sous Windows. */
+  shell: string;
   /** Chemins explicites vers les outils : { gopls: "/opt/gopls", python: "…" } */
   tools: Record<string, string>;
   /** Réglages transmis aux serveurs de langage, par section. */

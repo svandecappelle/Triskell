@@ -1,9 +1,9 @@
 /** Déclarations de tout un dossier ; un fichier inchangé n'est pas relu. */
 import { readFile, stat } from 'node:fs/promises';
-import { relative } from 'node:path';
 import { languageOf } from '../shared/language';
 import { type CodeSymbol, symbolsIn } from '../shared/symbols';
 import { allFiles, skipper } from './files';
+import { relative } from './paths';
 
 export interface FileSymbols {
   path: string;
