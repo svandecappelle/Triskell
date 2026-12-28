@@ -8,7 +8,7 @@ import { accessSync, constants, existsSync, readFileSync, writeFileSync } from '
 import type { UpdateState } from '../shared/types';
 import { exec } from './exec';
 import { dirname, join, realpath, slash, WINDOWS } from './paths';
-import { releasePage, replaceAppImage } from './release';
+import { githubRepo, releasePage, replaceAppImage } from './release';
 import { spawn } from './spawn';
 import { userSettings } from './settings';
 import { which } from './which';
@@ -93,12 +93,49 @@ export function createUpdates(userData: string, emit: (state: UpdateState) => vo
     return { version: info.version, notes: notes ?? '', date: info.releaseDate };
   }
 
+  const github = existsSync(configPath) ? githubRepo(readFileSync(configPath, 'utf8')) : null;
+  /** Le dépôt des versions est privé : GitHub ne répond qu'avec le compte de l'utilisateur. */
+  let isPrivate = false;
+  /** Jeton de l'outil « gh », gardé en mémoire et demandé à chaque recherche : Triskell n'en enregistre aucun. */
+  async function ghToken(): Promise<string> {
+    const gh = which('gh');
+    if (!gh) throw new Error('les versions sont introuvables. Si leur dépôt est privé, installez « gh », l’outil de GitHub, puis lancez « gh auth login »');
+    const { code, stdout } = await exec(gh, ['auth', 'token', '--hostname', github!.host && !github!.protocol ? github!.host : 'github.com'], { signal: AbortSignal.timeout(10_000) });
+    if (code !== 0 || !stdout.trim()) throw new Error('les versions sont introuvables. Si leur dépôt est privé, lancez « gh auth login » dans un terminal');
+    return stdout.trim();
+  }
+  async function search(): Promise<UpdateInfo | null> {
+    const latest = async () => {
+      const found = await updater!.checkForUpdates();
+      return found?.isUpdateAvailable ? found.updateInfo : null;
+    };
+    if (!isPrivate) {
+      try {
+        return await latest();
+      } catch (e) {
+        // GitHub ne distingue pas un dépôt privé d'un dépôt absent.
+        if (!github || (e as { statusCode?: number }).statusCode !== 404) throw e;
+      }
+    }
+    updater!.setFeedURL({ provider: 'github', ...github!, token: await ghToken() });
+    // Le téléchargement partiel suit lui-même les redirections : le jeton n'a pas à y passer.
+    updater!.disableDifferentialDownload = true;
+    isPrivate = true;
+    try {
+      return await latest();
+    } catch (e) {
+      if (/\b401\b/.test(String(e))) throw new Error('la connexion à GitHub a expiré, relancez « gh auth login »');
+      if (/\b40[34]\b/.test(String(e))) throw new Error(`votre compte GitHub n’a pas accès à ${github!.owner}/${github!.repo}, ou aucune version n’y est publiée`);
+      throw e;
+    }
+  }
+
   /** `asked` : demandé par l'utilisateur ; une version ignorée lui est alors montrée. */
   function check(asked: boolean): Promise<UpdateState> {
     if (reason) return Promise.reject(new Error(reason));
     // Un téléchargement ou une version prête ne sont pas remis en cause.
     if (state.status === 'downloading' || state.status === 'ready' || state.status === 'installing') return Promise.resolve(state);
-    checking ??= updater!.checkForUpdates().then((found) => (found?.isUpdateAvailable ? found.updateInfo : null), (e: Error) => {
+    checking ??= search().catch((e: Error) => {
       throw new Error(`Recherche de mise à jour impossible : ${e.message.split('\n')[0]}`);
     }).finally(() => (checking = undefined));
     return checking.then((info) => {

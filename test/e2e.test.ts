@@ -1126,6 +1126,54 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(readdirSync(join(home, 'sessions')).some((f) => readFileSync(join(home, 'sessions', f), 'utf8').includes('brouillon bonjour'))).toBe(true);
   });
 
+  test.skipIf(!!packaged)('mise à jour : dépôt GitHub privé, avec la connexion de gh', async (ctx) => {
+    const place = tempDir('triskell-maj-');
+    const image = join(place, 'Triskell.AppImage');
+    writeFileSync(image, 'ancienne');
+    const fresh = '#!/bin/sh\n';
+    const sum = createHash('sha512').update(fresh).digest('base64');
+    const seen: string[] = [];
+    let allowed = false;
+    let port = 0;
+    const server = createServer((req, res) => {
+      const { authorization = '', host = '' } = req.headers;
+      seen.push(`${host.split(':')[0]} ${req.url} ${authorization}`);
+      // « localhost » joue le serveur de fichiers vers lequel GitHub redirige.
+      if (host.startsWith('localhost')) return void res.end(req.url === '/yml' ? JSON.stringify({ version: '9.2.0', files: [{ url: 'T-9.2.0.AppImage', sha512: sum, size: fresh.length }], path: 'T-9.2.0.AppImage', sha512: sum, releaseNotes: 'Privé', releaseDate: '2027-01-05T10:00:00.000Z' }) : fresh);
+      if (authorization !== 'token jeton-essai' || !allowed) return void res.writeHead(404).end();
+      if (req.url === '/api/v3/repos/moi/prive/releases/latest') return void res.end(JSON.stringify({ name: 'v9.2.0', assets: [{ name: 'latest-linux.yml', url: `http://127.0.0.1:${port}/a/yml` }, { name: 'T-9.2.0.AppImage', url: `http://127.0.0.1:${port}/a/image` }] }));
+      res.writeHead(302, { location: `http://localhost:${port}${req.url!.slice(2)}` }).end();
+    });
+    await new Promise<void>((done) => server.listen(0, done));
+    port = (server.address() as { port: number }).port;
+    ctx.onTestFinished(() => void server.close());
+    const config = join(place, 'app-update.yml');
+    writeFileSync(config, `provider: github\nowner: moi\nrepo: prive\nhost: 127.0.0.1:${port}\nprotocol: http\nupdaterCacheDirName: triskell-updater\n`);
+    const bin = join(place, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\n[ "$*" = 'auth token --hostname github.com' ] && [ -e '${place}/connecte' ] || exit 1\necho jeton-essai\n`, { mode: 0o755 });
+    const env = { TRISKELL_UPDATE_CONFIG: config, APPIMAGE: image, APPDIR: join(repo, 'node_modules'), XDG_CACHE_HOME: join(place, 'cache'), PATH: `${bin}:${process.env.PATH}` };
+    const { page, home } = await launch(ctx, small({ 'a.txt': '' }), { env });
+    const check = () => page.evaluate(() => (window as any).__triskell.runCommand('update.check'));
+    // Au lancement, rien ne dérange ; à la demande, chaque obstacle est expliqué.
+    await until(() => seen.length > 0, 'recherche au lancement');
+    expect(await page.locator('.toast.error').count()).toBe(0);
+    await check();
+    await page.waitForSelector('.toast.error:has-text("gh auth login")');
+    writeFileSync(join(place, 'connecte'), '');
+    await check();
+    await page.waitForSelector('.toast.error:has-text("n’a pas accès à moi/prive")');
+    allowed = true;
+    await check();
+    await page.waitForSelector('.update-dialog:has-text("Privé")');
+    await page.click('text="Télécharger"');
+    await page.waitForSelector('text="Redémarrer et mettre à jour"');
+    // Le jeton ne va qu'à GitHub, et n'est écrit nulle part.
+    expect(seen.filter((s) => s.startsWith('localhost')).map((s) => s.trim()).sort()).toEqual(['localhost /image', 'localhost /yml']);
+    expect(seen[0].trim()).toBe('127.0.0.1 /moi/prive/releases.atom');
+    expect(sh(home, 'sh', '-c', `grep -rl jeton-essai '${home}' '${place}/cache' || true`)).toBe('');
+  });
+
   test('mise à jour : depuis les sources, la demande est expliquée', async (ctx) => {
     const { page, errors } = await launch(ctx, small({ 'a.txt': '' }));
     await page.evaluate(() => (window as any).__triskell.runCommand('update.check'));

@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { releasePage, replaceAppImage } from '../src/main/release';
+import { githubRepo, releasePage, replaceAppImage } from '../src/main/release';
 import { tempDir } from './fixture';
 
 test('page de téléchargement : dépôt GitHub, serveur, adresse refusée', () => {
@@ -9,6 +9,8 @@ test('page de téléchargement : dépôt GitHub, serveur, adresse refusée', () 
   expect(releasePage("provider: generic\nurl: 'https://paquets.example.com/triskell'\n", '1.2.0')).toBe('https://paquets.example.com/triskell');
   expect(releasePage('provider: generic\nurl: file:///etc/passwd\n', '1.2.0')).toBeNull();
   expect(releasePage('', '1.2.0')).toBeNull();
+  expect(githubRepo('owner: moi\nrepo: outil\nprovider: github\nupdaterCacheDirName: x\n')).toEqual({ owner: 'moi', repo: 'outil' });
+  expect(githubRepo('provider: generic\nurl: https://x.fr\n')).toBeNull();
 });
 
 test('AppImage remplacée d’un coup, et gardée si la nouvelle manque', async () => {

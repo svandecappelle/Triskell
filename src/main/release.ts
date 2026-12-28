@@ -1,10 +1,19 @@
 /** Ce qui, dans la mise à jour, ne dépend pas d'Electron. */
 import { chmod, copyFile, rename, rm } from 'node:fs/promises';
 
+const fieldOf = (config: string, name: string) => new RegExp(`^${name}:\\s*['"]?([^'"\\r\\n]+?)['"]?\\s*$`, 'm').exec(config)?.[1];
+
+/** Dépôt GitHub des versions, d'après l'adresse inscrite dans le paquet. `host` et `protocol` : essais, ou GitHub d'entreprise. */
+export function githubRepo(config: string): { owner: string; repo: string; host?: string; protocol?: 'http' | 'https' } | null {
+  const [owner, repo, host, protocol] = ['owner', 'repo', 'host', 'protocol'].map((n) => fieldOf(config, n));
+  if (fieldOf(config, 'provider') !== 'github' || !owner || !repo) return null;
+  return { owner, repo, ...(host ? { host } : {}), ...(protocol === 'http' ? { protocol } : {}) };
+}
+
 /** Page où télécharger une version, d'après l'adresse inscrite dans le paquet. */
 export function releasePage(config: string, version: string): string | null {
-  const field = (name: string) => new RegExp(`^${name}:\\s*['"]?([^'"\\r\\n]+?)['"]?\\s*$`, 'm').exec(config)?.[1];
-  const page = field('provider') === 'github' ? `https://github.com/${field('owner')}/${field('repo')}/releases/tag/v${version}` : field('url');
+  const github = githubRepo(config);
+  const page = github ? `https://github.com/${github.owner}/${github.repo}/releases/tag/v${version}` : fieldOf(config, 'url');
   return page && /^https?:\/\//.test(page) ? page : null;
 }
 
