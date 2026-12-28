@@ -33,18 +33,18 @@ test('JSON mis en forme sans arrondir les grands nombres', () => {
 });
 
 test('conteneurs PostgreSQL : celui du dossier d’abord', async () => {
-  docker("printf 'web\\tcaddy:2\\npostgres_autre\\tregistre/iaas/image:1\\npostgres_cart\\tregistre/iaas/postgres-18:master\\nbase\\tpostgis/postgis\\n'");
-  expect(await dbServers('/x/cart')).toEqual([{ name: 'postgres_cart', own: true }, { name: 'base', own: false }, { name: 'postgres_autre', own: false }]);
+  docker("printf 'web\\tcaddy:2\\npostgres_autre\\tregistre/equipe/image:1\\npostgres_blog\\tregistre/equipe/postgres-18:master\\nbase\\tpostgis/postgis\\n'");
+  expect(await dbServers('/x/blog')).toEqual([{ name: 'postgres_blog', own: true }, { name: 'base', own: false }, { name: 'postgres_autre', own: false }]);
   const own = async (root: string) => (await dbServers(root)).filter((s) => s.own).map((s) => s.name);
-  docker("printf 'postgres_cart_13725\\tx/postgres\\t\\npg_cartes\\tx/postgres\\t\\n'");
-  expect(await own('/x/cart')).toEqual(['postgres_cart_13725']);
+  docker("printf 'postgres_blog_12345\\tx/postgres\\t\\npg_blogueurs\\tx/postgres\\t\\n'");
+  expect(await own('/x/blog')).toEqual(['postgres_blog_12345']);
   // Deux copies du même projet : rien n'est deviné.
-  docker("printf 'postgres_cart_00000\\tx/postgres\\npostgres_cart_13725\\tx/postgres\\n'");
-  expect(await own('/x/cart')).toEqual([]);
+  docker("printf 'postgres_blog_00000\\tx/postgres\\npostgres_blog_12345\\tx/postgres\\n'");
+  expect(await own('/x/blog')).toEqual([]);
   // docker compose dit de quel dossier vient le conteneur.
-  docker("printf 'cart-db-1\\tpostgres:18\\t/autre/cart\\nbase-1\\tpostgres:18\\t/x/cart\\n'");
-  expect(await own('/x/cart')).toEqual(['base-1']);
-  expect(await own('/y/cart')).toEqual([]);
+  docker("printf 'blog-db-1\\tpostgres:18\\t/autre/blog\\nbase-1\\tpostgres:18\\t/x/blog\\n'");
+  expect(await own('/x/blog')).toEqual(['base-1']);
+  expect(await own('/y/blog')).toEqual([]);
   docker("echo 'permission denied' >&2; exit 1");
   await expect(dbServers('/x')).rejects.toThrow('permission denied');
   vi.stubEnv('PATH', '/absent');

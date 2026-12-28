@@ -2382,7 +2382,7 @@ require('fs').appendFileSync(${JSON.stringify(calls)}, 'x');
 const csv = (rows) => console.log(rows.map((r) => r.map((v) => v === null ? '\\x01' : '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\\n'));
 if (args[0] === 'ps') console.log(s.servers.map((n) => n + '\\tiaas/postgres-18:master').join('\\n'));
 else if (args[1] === '-it') { console.log('PSQL ' + args.at(-1)); setTimeout(() => {}, 60000); }
-else if (sql.includes('pg_database')) csv([['datname'], ...(s.early ? [] : [['cart']]), ['postgres']]);
+else if (sql.includes('pg_database')) csv([['datname'], ...(s.early ? [] : [['blog']]), ['postgres']]);
 else if (sql.includes('pg_class')) csv([['a','b','c','d','e'], ...s.tables.map(([n, c]) => ['public', n, 'r', c, s.pending || 0])]);
 else if (s.error) { console.error('ERROR:  ' + s.error); process.exit(1); }
 else if (sql.includes('"items"')) csv([['id', 'data'], ...s.items.slice(Number(/offset (\\d+)/.exec(sql)[1])).slice(0, 201)]);
@@ -2409,7 +2409,7 @@ else csv([['requete'], [sql]]);
     write({ servers: ['postgres_voisin', own], tables: [['items', 2], ['vide', 0]], items });
     await page.waitForSelector('.db-tables .row:has-text("items")');
     expect(await page.locator('.db-tools select').first().inputValue()).toBe(own);
-    expect(await page.locator('.db-tools select').last().inputValue()).toBe('cart');
+    expect(await page.locator('.db-tools select').last().inputValue()).toBe('blog');
     expect(await note.isHidden()).toBe(true);
     await page.click('.db-tables .row:has-text("items")');
     await until(async () => (await cells()).length === 2, 'lignes');
@@ -2443,7 +2443,7 @@ else csv([['requete'], [sql]]);
     await page.waitForTimeout(2500);
     expect(await cells()).toEqual(['show tout']);
     await page.click('[title^="Ouvrir psql"]');
-    await until(async () => (await page.locator('.term:not([hidden]) .xterm-rows').innerText()).includes("PSQL dbname='cart'"), 'psql');
+    await until(async () => (await page.locator('.term:not([hidden]) .xterm-rows').innerText()).includes("PSQL dbname='blog'"), 'psql');
     expect(errors).toEqual([]);
   });
 

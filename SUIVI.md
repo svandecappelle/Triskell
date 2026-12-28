@@ -39,7 +39,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 ## Git et équipe
 
 - [x] **7. Conflits en trois volets** : votre version, l'autre et le résultat côte à côte.
-- [ ] **8. Pull requests Stash** : lister, relire et commenter. *Il faut l'adresse du serveur et un accès pour tester.*
+- [ ] **8. Pull requests** : lister, relire et commenter. *Il faut choisir le service (GitHub, GitLab…) et un accès pour tester.*
 
 ## Avant de diffuser à l'équipe
 

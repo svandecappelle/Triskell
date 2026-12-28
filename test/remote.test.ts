@@ -28,15 +28,15 @@ test('ports à rediriger : saisie, puis liste du serveur avec le nom du programm
   expect(forwardTarget('172.18.0.2:5432')).toEqual({ target: '172.18.0.2:5432', host: '172.18.0.2', port: 5432 });
   for (const bad of ['', '0', '70000', '-oX:80', 'a b:80', '1:2:3', 'api']) expect(() => forwardTarget(bad), bad).toThrow('invalide');
   const sockets = [
-    'LISTEN 0      4096         0.0.0.0:43518      0.0.0.0:*',
+    'LISTEN 0      4096         0.0.0.0:40001      0.0.0.0:*',
     'LISTEN 0      128             [::]:22            [::]:*',
-    'LISTEN 0      4096       127.0.0.1:9000       0.0.0.0:* users:(("cart-api",pid=12,fd=3))',
-    'LISTEN 0      4096    10.19.66.168:5666       0.0.0.0:*',
+    'LISTEN 0      4096       127.0.0.1:9000       0.0.0.0:* users:(("blog-api",pid=12,fd=3))',
+    'LISTEN 0      4096      192.0.2.10:9100       0.0.0.0:*',
     'LISTEN 0      4096               *:8001             *:*',
-    'LISTEN 0      4096            [::]:43518         [::]:*',
+    'LISTEN 0      4096            [::]:40001         [::]:*',
   ].join('\n');
-  expect(parsePorts(sockets, 'revue-1 0.0.0.0:43518->8000/tcp\nbase 5432/tcp\npile 0.0.0.0:8000-8002->8000-8002/tcp\n')).toEqual([
-    { port: 8001, name: 'pile' }, { port: 9000, name: 'cart-api' }, { port: 43518, name: 'revue-1' },
+  expect(parsePorts(sockets, 'site-1 0.0.0.0:40001->8000/tcp\nbase 5432/tcp\npile 0.0.0.0:8000-8002->8000-8002/tcp\n')).toEqual([
+    { port: 8001, name: 'pile' }, { port: 9000, name: 'blog-api' }, { port: 40001, name: 'site-1' },
   ]);
   expect(parsePorts('', '')).toEqual([]);
 });

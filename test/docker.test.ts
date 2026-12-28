@@ -13,14 +13,14 @@ const use = (list: Parameters<typeof fakeDocker>[0]) => {
 
 test('conteneurs : ceux du dossier d’abord, puis ceux qui tournent', async () => {
   use([
-    { name: 'voisin', status: 'exited', code: 2 }, { name: 'autre', status: 'running' }, { name: 'cart-db-1', status: 'exited', code: 0 },
-    { name: 'front', status: 'running', dir: '/x/cart/front', health: 'healthy' }, { name: 'copie-cart', status: 'running', dir: '/y/cart' },
+    { name: 'voisin', status: 'exited', code: 2 }, { name: 'autre', status: 'running' }, { name: 'blog-db-1', status: 'exited', code: 0 },
+    { name: 'front', status: 'running', dir: '/x/blog/front', health: 'healthy' }, { name: 'copie-blog', status: 'running', dir: '/y/blog' },
   ]);
-  const list = await containers('/x/cart');
-  expect(list.map((c) => [c.name, c.own])).toEqual([['front', true], ['cart-db-1', true], ['autre', false], ['copie-cart', false], ['voisin', false]]);
+  const list = await containers('/x/blog');
+  expect(list.map((c) => [c.name, c.own])).toEqual([['front', true], ['blog-db-1', true], ['autre', false], ['copie-blog', false], ['voisin', false]]);
   expect(list[0]).toMatchObject({ status: 'running', health: 'healthy' });
   expect(list[4]).toMatchObject({ status: 'exited', code: 2, health: '' });
-  expect(namedAfter('/x/cart')('cartes')).toBe(false);
+  expect(namedAfter('/x/blog')('blogueurs')).toBe(false);
   use([]);
   expect(await containers('/x')).toEqual([]);
 });

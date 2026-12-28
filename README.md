@@ -192,7 +192,7 @@ S'il est installé (version 2.1 au moins), ses remarques s'ajoutent à **Problè
 
 L'onglet **SQL** du panneau du bas (ou **Navigation > Base de données**) montre les tables et le contenu d'une base PostgreSQL lancée dans Docker, sur le poste ou sur le serveur du dossier distant. Il se relit toutes les 2 secondes : on voit les données changer pendant un test, ou à un point d'arrêt.
 
-- **Conteneur** : celui du dossier ouvert est choisi tout seul dès qu'il démarre, s'il vient de son `docker compose` ou si son nom contient celui du dossier (`postgres_cart`, `cart-db-1`). Les autres se choisissent dans la liste, comme en cas de doute. Triskell emploie le `psql` du conteneur et ses variables `POSTGRES_USER` et `POSTGRES_PASSWORD` : aucun port ni mot de passe à donner.
+- **Conteneur** : celui du dossier ouvert est choisi tout seul dès qu'il démarre, s'il vient de son `docker compose` ou si son nom contient celui du dossier (`postgres_blog`, `blog-db-1`). Les autres se choisissent dans la liste, comme en cas de doute. Triskell emploie le `psql` du conteneur et ses variables `POSTGRES_USER` et `POSTGRES_PASSWORD` : aucun port ni mot de passe à donner.
 - **Contenu** : 200 lignes par page, tri par clic sur un en-tête, valeur entière (JSON mis en forme) par clic sur une case.
 - **Requête** : une à la fois, lancée par Ctrl+Entrée, 1 000 lignes et 10 secondes au plus. La vue est en lecture seule ; pour modifier la base, le bouton terminal ouvre `psql`.
 - **Transactions** : ce qu'un test écrit dans une transaction n'est visible qu'après son `COMMIT`. La vue signale les transactions en cours, et les tables verrouillées.
