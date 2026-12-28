@@ -5,7 +5,7 @@ import { BUILTIN, COLOR_KEYS, SECRET_THEME, SYNTAX_KEYS } from '../shared/themes
 import { parseConflicts } from '../shared/conflicts';
 import type { Edit } from '../shared/search';
 import type { Session } from '../shared/types';
-import { api, basename, languageOf, pathOf, workspace } from './context';
+import { api, basename, isAbsolute, isUntitled, languageOf, onWindows, pathOf, titleOf, untitled, withSlashes, workspace } from './context';
 import { type Doc, Group, isReadOnly, type Tab } from './editor-group';
 import { disposeMerge, type Merge } from './merge';
 import { ask, attempt, cleanError, h, resizable, toast } from './ui';
@@ -79,6 +79,8 @@ export class EditorArea {
   onDiffCursor: () => void = () => {};
   onBreakpoints: (path: string) => void = () => {};
   onSaved: (path: string) => void = () => {};
+  /** Dossier proposé pour un nouveau fichier : relatif au projet, terminé par « / », ou vide. */
+  suggestFolder: () => string = () => '';
   /** Génération de Go demandée au clic droit. */
   onGenerate: (what: 'test' | 'implement') => void = () => {};
   /** Onglets, curseur, défilement, texte ou points d'arrêt : la session a changé. */
@@ -261,7 +263,7 @@ export class EditorArea {
     return [...this.docs.values()].filter((d) => this.isDirty(d)).length;
   }
   isDirty(doc: Doc): boolean {
-    return doc.model.getAlternativeVersionId() !== doc.saved;
+    return isUntitled(doc.path) ? doc.model.getValueLength() > 0 : doc.model.getAlternativeVersionId() !== doc.saved;
   }
   /** Éditeur qui affiche ce modèle, s'il y en a un. */
   showing(model: monaco.editor.ITextModel): monaco.editor.IStandaloneCodeEditor | undefined {
@@ -308,6 +310,24 @@ export class EditorArea {
       group.editor.revealPositionInCenterIfOutsideViewport(position);
     }
     group.editor.focus();
+  }
+
+  /** Onglet vide où écrire aussitôt ; le nom n'est demandé qu'à l'enregistrement. */
+  newFile(folder = this.suggestFolder()): void {
+    let n = 1;
+    while (this.docs.has(untitled(n))) n++;
+    const doc = this.createUntitled(untitled(n), '', folder);
+    const group = this.current;
+    group.show(group.add({ key: doc.path, path: doc.path, doc }));
+    group.editor.focus();
+  }
+
+  private createUntitled(path: string, text: string, folder?: string): Doc {
+    const model = this.createModel(monaco.Uri.from({ scheme: 'untitled', path: titleOf(path) }), text);
+    const doc: Doc = { path, model, saved: model.getAlternativeVersionId(), mtime: 0, readOnly: false, folder };
+    model.onDidChangeContent(() => this.changed());
+    this.docs.set(path, doc);
+    return doc;
   }
 
   /** Ajoute un onglet sans l'afficher, si le fichier n'en a pas déjà un. */
@@ -367,6 +387,7 @@ export class EditorArea {
   session(): Session {
     for (const g of this.groups) g.saveView();
     const seen = new Set<Doc>();
+    const shown = (g: Group) => (g.active?.doc ? g.active.path : undefined);
     return {
       tabs: this.groups.flatMap((g, side) => g.tabs.filter((t) => t.doc).map((t) => {
         const first = !seen.has(t.doc!) && !!seen.add(t.doc!);
@@ -374,11 +395,13 @@ export class EditorArea {
           path: t.path,
           side: side || undefined,
           view: t.view ?? undefined,
-          unsaved: first && this.isDirty(t.doc!) ? { text: t.doc!.model.getValue(), mtime: t.doc!.mtime } : undefined,
+          folder: t.doc!.folder,
+          // Un nouveau fichier n'existe que là, même vide.
+          unsaved: first && (isUntitled(t.path) || this.isDirty(t.doc!)) ? { text: t.doc!.model.getValue(), mtime: t.doc!.mtime } : undefined,
         };
       })),
-      active: this.groups[0].path ?? undefined,
-      split: this.isSplit ? { active: this.groups[1].path ?? undefined, focused: this.current === this.groups[1], ratio: this.ratio } : undefined,
+      active: shown(this.groups[0]),
+      split: this.isSplit ? { active: shown(this.groups[1]), focused: this.current === this.groups[1], ratio: this.ratio } : undefined,
       breakpoints: [...this.breakpoints].flatMap(([path, list]) => list.map(({ line, condition }) => ({ path, line, condition }))),
     };
   }
@@ -389,9 +412,9 @@ export class EditorArea {
     for (const { path, line, condition } of session.breakpoints) this.breakpoints.set(path, [...(this.breakpoints.get(path) ?? []), { line, condition }]);
     const [left] = this.groups;
     if (session.split) this.ratio = session.split.ratio;
-    for (const { path, side, view, unsaved } of session.tabs) {
+    for (const { path, side, view, unsaved, folder } of session.tabs) {
       // Un fichier supprimé depuis ne revient que s'il portait du texte à sauver.
-      const doc = this.docs.get(path) ?? (await this.createDoc(path, unsaved).catch(() => undefined));
+      const doc = this.docs.get(path) ?? (isUntitled(path) ? this.createUntitled(path, unsaved?.text ?? '', folder) : await this.createDoc(path, unsaved).catch(() => undefined));
       if (!doc) continue;
       (side ? this.other() : left).add({ key: path, path, doc, view: view as Tab['view'] });
       if (unsaved && this.isDirty(doc)) recovered.push(path);
@@ -517,6 +540,7 @@ export class EditorArea {
   // ---- enregistrer et fermer ----
   async save(doc = this.current.active?.doc): Promise<void> {
     if (!doc || doc.readOnly) return;
+    if (isUntitled(doc.path)) return void (await this.saveNew(doc));
     const { model } = doc;
     // Aucun outil de mise en forme ne lit des marques de conflit.
     if (workspace.settings.formatOnSave && !parseConflicts(model.getLinesContent()).length) await this.formatter(model).catch((e) => toast(cleanError(e), 'error'));
@@ -539,8 +563,34 @@ export class EditorArea {
     this.onSaved(doc.path);
   }
 
-  async saveAll(): Promise<void> {
-    for (const d of [...this.docs.values()].filter((d) => this.isDirty(d))) await this.save(d);
+  /** Demande où ranger un nouveau fichier, l'écrit, et met le vrai fichier à sa place. Rien si l'utilisateur renonce. */
+  private async saveNew(doc: Doc): Promise<Doc | undefined> {
+    for (let value = doc.folder ?? ''; ; ) {
+      const answer = await ask(`Enregistrer « ${titleOf(doc.path)} » sous (chemin dans le projet)`, value);
+      if (answer === null || doc.model.isDisposed()) return;
+      value = answer.trim();
+      const name = (onWindows() ? withSlashes(value) : value).replace(/^\.\//, '');
+      if (!name || name.endsWith('/')) {
+        toast('Donnez un nom au fichier', 'error');
+        continue;
+      }
+      const path = isAbsolute(name) ? name : `${workspace.root}/${name}`;
+      try {
+        // Refuse un nom déjà pris : aucun fichier n'est écrasé.
+        await api.createEntry(path, false);
+      } catch (e) {
+        toast(cleanError(e), 'error');
+        continue;
+      }
+      const next = await this.replace(doc, path);
+      await this.save(next);
+      return next;
+    }
+  }
+
+  /** `named` : seulement les fichiers qui ont un nom, sans rien demander ; pour un lancement de test ou de tâche. */
+  async saveAll(named = false): Promise<void> {
+    for (const d of [...this.docs.values()].filter((d) => this.isDirty(d) && !(named && isUntitled(d.path)))) await this.save(d);
   }
 
   async requestClose(tab = this.current.active, group = this.current, discard = false): Promise<void> {
@@ -549,8 +599,13 @@ export class EditorArea {
     // Encore visible de l'autre côté : rien n'est perdu.
     const last = !!doc && this.groups.flatMap((g) => g.tabs).filter((t) => t.doc === doc).length === 1;
     if (last && !discard && this.isDirty(doc)) {
-      const choice = await api.confirm(`Enregistrer « ${basename(tab.path)} » ?`, 'Ses modifications seront perdues sinon.', ['Enregistrer', 'Ne pas enregistrer', 'Annuler']);
+      const choice = await api.confirm(`Enregistrer « ${titleOf(tab.path)} » ?`, 'Ses modifications seront perdues sinon.', ['Enregistrer', 'Ne pas enregistrer', 'Annuler']);
       if (choice === 2) return;
+      if (choice === 0 && isUntitled(doc.path)) {
+        const next = await this.saveNew(doc);
+        const saved = next && !this.isDirty(next) && group.tabs.find((t) => t.doc === next);
+        return saved ? this.close(saved, group) : undefined;
+      }
       if (choice === 0) {
         await this.save(doc);
         if (this.isDirty(doc)) return;
@@ -586,24 +641,28 @@ export class EditorArea {
   /** Suit un renommage dans l'explorateur, dossiers compris. */
   async renamed(from: string, to: string): Promise<void> {
     for (const doc of [...this.docs.values()].filter((d) => d.path === from || d.path.startsWith(`${from}/`))) {
-      const text = this.isDirty(doc) ? doc.model.getValue() : null;
-      const path = to + doc.path.slice(from.length);
-      for (const g of this.groups) g.saveView();
-      const next = await this.document(path);
-      if (text !== null) next.model.setValue(text);
-      for (const g of this.groups) {
-        const tab = g.tabs.find((t) => t.doc === doc);
-        if (!tab) continue;
-        const wasActive = tab === g.active;
-        const at = g.tabs.indexOf(tab);
-        g.remove(tab, false);
-        const added = g.add({ key: path, path, doc: next, view: tab.view }, at);
-        if (wasActive) g.show(added);
-        disposeMerge(tab.merge);
-      }
-      this.release(doc);
+      await this.replace(doc, to + doc.path.slice(from.length));
     }
     this.changed();
+  }
+
+  /** Met un autre fichier à la place d'un document dans tous ses onglets, avec son texte non enregistré. */
+  private async replace(doc: Doc, path: string): Promise<Doc> {
+    const next = await this.document(path);
+    if (this.isDirty(doc)) next.model.setValue(doc.model.getValue());
+    for (const g of this.groups) {
+      const tab = g.tabs.find((t) => t.doc === doc);
+      if (!tab) continue;
+      g.saveView();
+      const wasActive = tab === g.active;
+      const at = g.tabs.indexOf(tab);
+      g.remove(tab, false);
+      const added = g.add({ key: path, path, doc: next, view: tab.view }, at);
+      if (wasActive) g.show(added);
+      disposeMerge(tab.merge);
+    }
+    this.release(doc);
+    return next;
   }
 
   private async reload(doc: Doc, onlyIfClean = false): Promise<void> {
@@ -623,9 +682,9 @@ export class EditorArea {
     for (const d of [...this.docs.values()]) if (changed.has(d.path) && !this.isDirty(d)) await this.reload(d, true).catch(() => {});
   }
 
-  /** Textes modifiés et pas encore enregistrés, par chemin. */
+  /** Textes modifiés et pas encore enregistrés, par chemin ; sans les nouveaux fichiers, qui n'en ont pas. */
   unsaved(): Record<string, string> {
-    return Object.fromEntries([...this.docs.values()].filter((d) => this.isDirty(d)).map((d) => [d.path, d.model.getValue()]));
+    return Object.fromEntries([...this.docs.values()].filter((d) => this.isDirty(d) && !isUntitled(d.path)).map((d) => [d.path, d.model.getValue()]));
   }
 
   /** Modifie un fichier ouvert sans l'enregistrer ; Ctrl+Z annule. */

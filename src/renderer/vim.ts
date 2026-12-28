@@ -82,6 +82,7 @@ function setup(host: Host): void {
     ['wqall', 'wqa', async () => (await editors.saveAll(), quitAll(false))],
     ['xall', 'xa', async () => (await editors.saveAll(), quitAll(false))],
     ['edit', 'e', (p) => { const to = path(p); to ? host.open(to) : run('go.file'); }],
+    ['enew', 'ene', () => editors.newFile()],
     ['tabedit', 'tabe', (p) => { const to = path(p); to ? host.open(to) : run('go.file'); }],
     ['split', 'sp', (p) => { const to = path(p); to ? host.openAside(to) : run('editor.split'); }],
     ['vsplit', 'vs', (p) => { const to = path(p); to ? host.openAside(to) : run('editor.split'); }],

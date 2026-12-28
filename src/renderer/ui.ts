@@ -123,7 +123,9 @@ export function pick(placeholder: string, source: PickItem[] | Promise<PickItem[
     document.body.append(overlay);
     render();
     input.focus();
-    input.select();
+    // Un dossier proposé se complète ; un nom se remplace.
+    if (input.value.endsWith('/')) input.setSelectionRange(input.value.length, input.value.length);
+    else input.select();
     if (!Array.isArray(source)) {
       source.then((list) => {
         items = list;

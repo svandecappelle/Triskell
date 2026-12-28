@@ -971,6 +971,96 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(third.errors).toEqual([]);
   });
 
+  test('nouveau fichier : onglet immédiat, double-clic, texte gardé, nom demandé à l’enregistrement', async (ctx) => {
+    const root = project();
+    const first = await launch(ctx, root);
+    const { home } = first;
+    let { page } = first;
+    const tabs = () => page.locator('.tab').allInnerTexts().then((all) => all.map((t) => t.trim()));
+    const dirty = () => page.locator('.tab.dirty').allInnerTexts().then((all) => all.map((t) => t.trim()));
+    await openFile(page, 'main.go');
+    const bar = (await page.locator('.tabs').boundingBox())!;
+    const inEmpty = () => page.mouse.dblclick(bar.x + bar.width - 20, bar.y + 15);
+    await inEmpty();
+    await page.waitForSelector('.tab.active:has-text("Nouveau fichier")');
+    expect(await page.locator('.overlay').count()).toBe(0);
+    // Vide : fermé sans question.
+    await page.keyboard.press('Control+w');
+    expect(await tabs()).toEqual(['main.go']);
+    // Un double-clic sur un onglet n'en ouvre pas.
+    await page.dblclick('.tab:has-text("main.go") span');
+    expect(await tabs()).toEqual(['main.go']);
+    await page.keyboard.press('Control+n');
+    await page.keyboard.type('def neuf():\nreturn 1');
+    expect(await dirty()).toEqual(['Nouveau fichier']);
+    await inEmpty();
+    await page.keyboard.type('second');
+    expect(await tabs()).toEqual(['main.go', 'Nouveau fichier', 'Nouveau fichier 2']);
+    await first.shot('nouveau-fichier');
+    // Lancer une tâche ou un test n'interrompt pas par une question.
+    await page.evaluate(() => (window as any).__triskell.editors.saveAll(true));
+    expect(await page.locator('.overlay').count()).toBe(0);
+    expect(first.errors).toEqual([]);
+
+    const saved = () => readdirSync(join(home, 'sessions')).some((f) => f.endsWith('.json') && readFileSync(join(home, 'sessions', f), 'utf8').includes('"second"'));
+    await until(() => existsSync(join(home, 'sessions')) && saved(), 'texte gardé');
+    const dead = new Promise((r) => first.app.process().once('exit', r));
+    first.app.process().kill('SIGKILL');
+    await dead;
+    const again = await launch(ctx, root, { home });
+    page = again.page;
+    await page.waitForSelector('.tab.active:has-text("Nouveau fichier 2")');
+    expect(await tabs()).toEqual(['main.go', 'Nouveau fichier', 'Nouveau fichier 2']);
+    expect(await dirty()).toEqual(['Nouveau fichier', 'Nouveau fichier 2']);
+    expect(await value(page)).toBe('second');
+
+    await page.click('.tab:has-text("Nouveau fichier") >> nth=0');
+    const text = await value(page);
+    expect(text).toContain('def neuf():');
+    const name = async (value: string) => {
+      await page.waitForSelector('.pick input');
+      await page.fill('.pick input', value);
+      await page.keyboard.press('Enter');
+    };
+    await page.keyboard.press('Control+s');
+    await page.waitForSelector('.pick input');
+    await page.keyboard.press('Escape');
+    expect(await dirty()).toContain('Nouveau fichier');
+    // Un nom déjà pris est refusé, puis redemandé.
+    await page.keyboard.press('Control+s');
+    await name('app.py');
+    await page.waitForSelector('.toast.error:has-text("existe déjà")');
+    expect(readFileSync(join(root, 'app.py'), 'utf8')).toBe(FILES['app.py']);
+    await name('neuf/dedans/essai.py');
+    await page.waitForSelector('.tab.active:has-text("essai.py")');
+    await until(async () => (await dirty()).join() === 'Nouveau fichier 2', 'enregistré');
+    expect(await tabs()).toEqual(['main.go', 'essai.py', 'Nouveau fichier 2']);
+    expect(readFileSync(join(root, 'neuf/dedans/essai.py'), 'utf8').trim()).toBe(text.trim());
+    await page.waitForSelector('.tree .row:has-text("essai.py")');
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.getModel().getLanguageId())).toBe('python');
+
+    // Fermer en enregistrant : la première réponse est « Enregistrer ».
+    await page.click('.tab:has-text("Nouveau fichier 2")');
+    await page.keyboard.press('Control+w');
+    await page.waitForSelector('.pick input');
+    expect(await page.inputValue('.pick input')).toBe('');
+    await name('second.txt');
+    await until(async () => (await tabs()).join() === 'main.go,essai.py', 'fermé après enregistrement');
+    expect(readFileSync(join(root, 'second.txt'), 'utf8')).toBe('second');
+
+    // Depuis l'explorateur, le dossier cliqué est proposé.
+    await page.click('.tree .row:has-text("lib")', { button: 'right' });
+    await page.click('text="Nouveau fichier"');
+    await page.keyboard.type('x');
+    await page.keyboard.press('Control+s');
+    await page.waitForSelector('.pick input');
+    expect(await page.inputValue('.pick input')).toBe('lib/');
+    await page.keyboard.type('n.txt');
+    await page.keyboard.press('Enter');
+    await until(() => existsSync(join(root, 'lib/n.txt')) && readFileSync(join(root, 'lib/n.txt'), 'utf8') === 'x', 'dans lib');
+    expect(again.errors).toEqual([]);
+  });
+
   test('éditeur partagé : même fichier des deux côtés, déplacements, fermeture, session', async (ctx) => {
     const root = project();
     const first = await launch(ctx, root);

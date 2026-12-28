@@ -7,6 +7,8 @@ export class Explorer {
   readonly element: HTMLElement;
   onOpen: (path: string) => void = () => {};
   onOpenAside: (path: string) => void = () => {};
+  /** Nouveau fichier demandé, à ranger dans ce dossier. */
+  onNew: (folder: string) => void = () => {};
   onHistory: (path: string) => void = () => {};
   onRenamed: (from: string, to: string) => void = () => {};
   private readonly tree = h('div', { class: 'tree', role: 'tree' });
@@ -18,8 +20,8 @@ export class Explorer {
   constructor() {
     this.element = h('section', { class: 'view' },
       h('header', {}, h('h2', {}, 'Explorateur'),
-        iconButton('new-file', 'Nouveau fichier', () => void this.create(false)),
-        iconButton('new-folder', 'Nouveau dossier', () => void this.create(true)),
+        iconButton('new-file', 'Nouveau fichier (Ctrl+N)', () => this.onNew(this.folder)),
+        iconButton('new-folder', 'Nouveau dossier', () => void this.createFolder()),
         iconButton('refresh', 'Actualiser', () => void this.refresh())),
       this.tree);
   }
@@ -144,8 +146,8 @@ export class Explorer {
     this.render();
     contextMenu(ev, [
       ...(e.dir ? [] : [{ label: 'Ouvrir de l’autre côté', run: () => this.onOpenAside(e.path) }]),
-      { label: 'Nouveau fichier…', run: () => void this.create(false) },
-      { label: 'Nouveau dossier…', run: () => void this.create(true) },
+      { label: 'Nouveau fichier', run: () => this.onNew(this.folder) },
+      { label: 'Nouveau dossier…', run: () => void this.createFolder() },
       { label: 'Renommer…', run: () => void this.rename(e) },
       { label: 'Copier le chemin relatif', run: () => void navigator.clipboard.writeText(relative(e.path)) },
       ...(e.dir ? [] : [{ label: 'Historique Git', run: () => this.onHistory(e.path) }]),
@@ -153,19 +155,23 @@ export class Explorer {
     ]);
   }
 
-  async create(dir: boolean): Promise<void> {
+  /** Dossier sélectionné, ou celui du fichier sélectionné : relatif au projet, terminé par « / » ; vide à la racine. */
+  get folder(): string {
+    if (!this.selected) return '';
+    const isDir = [...this.children.values()].flat().some((e) => e.dir && e.path === this.selected);
+    const base = isDir ? this.selected : dirname(this.selected);
+    return base === workspace.root ? '' : `${relative(base)}/`;
+  }
+
+  private async createFolder(): Promise<void> {
     if (!workspace.root) return;
-    const isDir = this.expanded.has(this.selected) || [...this.children.values()].flat().some((e) => e.dir && e.path === this.selected);
-    const base = this.selected ? (isDir ? this.selected : dirname(this.selected)) : workspace.root;
-    const prefix = relative(`${base}/`);
-    const name = await ask(dir ? 'Nom du nouveau dossier' : 'Nom du nouveau fichier', base === workspace.root ? '' : prefix);
+    const name = await ask('Nom du nouveau dossier', this.folder);
     if (!name) return;
     const path = `${workspace.root}/${name}`;
     await attempt(async () => {
-      await api.createEntry(path, dir);
+      await api.createEntry(path, true);
       await this.refresh();
-      if (dir) await this.reveal(path);
-      else this.onOpen(path);
+      await this.reveal(path);
     });
   }
 

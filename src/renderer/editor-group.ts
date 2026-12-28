@@ -1,6 +1,6 @@
 /** Un côté de l'éditeur : ses onglets, son éditeur et sa comparaison. Les documents appartiennent à EditorArea. */
 import * as monaco from 'monaco-editor';
-import { basename, languageOf, relative, workspace } from './context';
+import { isUntitled, languageOf, relative, titleOf, workspace } from './context';
 import type { EditorArea } from './editor';
 import { type Merge, MergePanes } from './merge';
 import { contextMenu, h, icon, iconButton } from './ui';
@@ -12,6 +12,8 @@ export interface Doc {
   saved: number;
   mtime: number;
   readOnly: boolean;
+  /** Nouveau fichier : dossier proposé à l'enregistrement. */
+  folder?: string;
 }
 export interface Tab {
   key: string;
@@ -112,7 +114,24 @@ export class Group {
       area.onSession();
     });
     this.editor.onDidScrollChange(() => area.onSession());
+    this.openOnDoubleClick();
     this.acceptDrops();
+  }
+
+  /** Double-clic dans le vide de la barre d'onglets : nouveau fichier. */
+  private openOnDoubleClick(): void {
+    const row = this.tabBar.parentElement!;
+    const empty = (e: MouseEvent) => e.target === row || e.target === this.tabBar;
+    // Le premier clic compte aussi : en fermant deux onglets de suite, le second peut tomber dans le vide.
+    let armed = false;
+    row.addEventListener('mousedown', (e) => {
+      if (e.detail <= 1) armed = e.button === 0 && empty(e);
+    });
+    row.addEventListener('dblclick', (e) => {
+      if (!armed || !empty(e)) return;
+      this.area.focus(this);
+      this.area.newFile();
+    });
   }
 
   setFont(options: monaco.editor.IEditorOptions): void {
@@ -121,8 +140,9 @@ export class Group {
     this.panes.setFont(options);
   }
 
+  /** Fichier affiché ; `null` pour une comparaison ou un nouveau fichier, qui n'ont pas de chemin. */
   get path(): string | null {
-    return this.active?.doc ? this.active.path : null;
+    return this.active?.doc && !isUntitled(this.active.path) ? this.active.path : null;
   }
 
   add(tab: Tab, at = this.tabs.length): Tab {
@@ -189,7 +209,7 @@ export class Group {
           class: `tab ${t === this.active ? 'active' : ''} ${t.doc && this.area.isDirty(t.doc) ? 'dirty' : ''}`,
           role: 'tab',
           ariaSelected: String(t === this.active),
-          title: relative(t.path),
+          title: isUntitled(t.path) ? `${titleOf(t.path)}, pas encore enregistré` : relative(t.path),
           draggable: true,
           onclick: () => this.show(t),
           onmousedown: (e: MouseEvent) => e.button === 1 && (e.preventDefault(), void this.area.requestClose(t, this)),
@@ -202,7 +222,7 @@ export class Group {
           ondragend: () => (this.area.dragged = undefined),
         },
           t.doc?.readOnly && icon('lock'),
-          h('span', {}, t.diff?.title ?? `${basename(t.path)}${t.merge ? ' (conflit)' : ''}`),
+          h('span', {}, t.diff?.title ?? `${titleOf(t.path)}${t.merge ? ' (conflit)' : ''}`),
           h('span', { class: 'dot', title: 'Non enregistré' }),
           iconButton('close', 'Fermer', () => void this.area.requestClose(t, this)),
         ),

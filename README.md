@@ -211,6 +211,12 @@ Un clic (ou **Affichage > Charge de Triskell**) l'ouvre en bas de la barre laté
 
 100 % de processeur correspond à un cœur entier. La mémoire est celle propre à chaque programme, sans les bibliothèques partagées.
 
+## Nouveau fichier
+
+**Ctrl+N**, un double-clic dans le vide de la barre d'onglets, ou l'explorateur ouvrent aussitôt un onglet « Nouveau fichier » où écrire. Le nom n'est demandé qu'à l'enregistrement (Ctrl+S) : un chemin dans le projet, dont les dossiers manquants sont créés. Un fichier existant n'est jamais écrasé.
+
+D'ici là, le texte est gardé dans la session, hors du projet, et revient après une fermeture ou un arrêt brutal. Lancer une tâche ou un test n'enregistre que les fichiers qui ont déjà un nom. Couleurs, complétion et erreurs arrivent avec l'extension du fichier, donc après l'enregistrement.
+
 ## Reprise de session
 
 En rouvrant un dossier, vous retrouvez ses onglets, la position du curseur, les points d'arrêt et le texte non enregistré, même après un arrêt brutal.

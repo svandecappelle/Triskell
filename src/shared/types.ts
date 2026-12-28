@@ -199,6 +199,8 @@ export interface Session {
     side?: number;
     /** Position du curseur et défilement, au format de Monaco. */
     view?: unknown;
+    /** Nouveau fichier : dossier proposé à l'enregistrement. */
+    folder?: string;
     /** Texte non enregistré, et date du fichier dont il part. */
     unsaved?: { text: string; mtime: number };
   }[];

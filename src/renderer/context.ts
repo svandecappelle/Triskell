@@ -29,5 +29,11 @@ export const isAbsolute = (path: string) => /^(?:[a-z]:)?\//i.test(path);
 export const onWindows = () => /^(?:[A-Z]:|\/\/)/.test(workspace.root);
 
 export const relative = (path: string) => (path === workspace.root ? '.' : workspace.root && path.startsWith(`${workspace.root}/`) ? path.slice(workspace.root.length + 1) : path);
+/** Fichier pas encore enregistré : son adresse n'est pas un chemin, et n'a de sens que dans l'éditeur. */
+const UNTITLED = 'untitled:';
+export const isUntitled = (path: string) => path.startsWith(UNTITLED);
+export const untitled = (n: number) => `${UNTITLED}Nouveau fichier${n > 1 ? ` ${n}` : ''}`;
+/** Nom à montrer pour un fichier, enregistré ou non. */
+export const titleOf = (path: string) => (isUntitled(path) ? path.slice(UNTITLED.length) : basename(path));
 export const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 export const dirname = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/';

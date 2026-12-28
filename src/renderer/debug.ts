@@ -99,7 +99,7 @@ export class DebugView {
     void this.render();
     await attempt(async () => {
       try {
-        await this.editors.saveAll();
+        await this.editors.saveAll(true);
         const { task, port } = await api.testTask([item], false, 'debug');
         if (this.preparing !== turn) return;
         const { promise: ready, resolve, reject } = Promise.withResolvers<boolean>();
@@ -133,7 +133,7 @@ export class DebugView {
 
   private async launch(request: Parameters<typeof api.debugStart>[0]): Promise<void> {
     if (this.session || this.preparing) return toast('Une session de débogage est déjà en cours', 'error');
-    await this.editors.saveAll();
+    await this.editors.saveAll(true);
     this.onOutput('', 'clear');
     this.early = [];
     await attempt(async () => {

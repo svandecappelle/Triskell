@@ -1,5 +1,5 @@
 /** Enregistre la session du dossier ouvert au fil de l'eau, et la rétablit à son ouverture. */
-import { api, basename, workspace } from './context';
+import { api, titleOf, workspace } from './context';
 import type { EditorArea } from './editor';
 import { cleanError, toast } from './ui';
 
@@ -44,6 +44,6 @@ export class SessionKeeper {
     const session = await api.sessionLoad();
     const recovered = session ? await this.editors.restore(session) : [];
     this.root = workspace.root;
-    if (recovered.length) toast(`Modifications non enregistrées retrouvées : ${recovered.map(basename).join(', ')}`);
+    if (recovered.length) toast(`Modifications non enregistrées retrouvées : ${recovered.map(titleOf).join(', ')}`);
   }
 }

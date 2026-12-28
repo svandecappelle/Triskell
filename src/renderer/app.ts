@@ -141,6 +141,8 @@ async function loadSettings(): Promise<void> {
 // ---- liaisons ----
 explorer.onOpenAside = (path) => void attempt(() => editors.openAside(path));
 explorer.onOpen = (path) => void attempt(() => editors.open(path));
+explorer.onNew = (folder) => editors.newFile(folder);
+editors.suggestFolder = () => explorer.folder;
 explorer.onRenamed = (from, to) => void attempt(() => editors.renamed(from, to));
 explorer.onHistory = (path) => (showView('git'), void git.showHistory(path));
 search.onOpen = (path, hit) => void attempt(() => editors.open(path, { line: hit.line, column: hit.column }));
@@ -169,7 +171,7 @@ panel.onOpenLink = (paths, { line, column }) => void attempt(async () => {
   const path = paths.length > 1 ? await pick('Plusieurs fichiers portent ce nom', paths.map((p) => ({ label: basename(p), detail: relative(p), value: p }))) : paths[0];
   if (path) await editors.open(path, { line, column });
 });
-panel.onBeforeTask = () => editors.saveAll();
+panel.onBeforeTask = () => editors.saveAll(true);
 /** Dernier téléchargement des modules Go ; à la fin, les serveurs relisent le projet. */
 let goDownload = '';
 panel.onTaskEnd = (task) => task.command === goDownload && lsp.filesChanged([`${workspace.root}/go.mod`]);
@@ -203,7 +205,7 @@ tests.onStopCommand = () => panel.stopTests();
 panel.onRerunTests = tests.rerun;
 debug.onCommand = (task, watch) => panel.runTests(task, watch);
 debug.onStopCommand = () => panel.stopTests();
-tests.onBeforeRun = () => editors.saveAll();
+tests.onBeforeRun = () => editors.saveAll(true);
 tests.onCoverage = (report) => coverage.set(report);
 tests.onOpenFile = (path, line) => void attempt(() => editors.open(path, { line }));
 tests.onDebug = (item) => {
@@ -237,9 +239,10 @@ on('fs-changed', (paths) => {
 });
 
 function updateCursor(): void {
-  const p = editors.path && editors.editor.getPosition();
+  const shown = !!editors.focused.active?.doc;
+  const p = shown && editors.editor.getPosition();
   status.cursor.textContent = p ? `Ligne ${p.lineNumber}, colonne ${p.column}` : '';
-  status.language.textContent = editors.path ? (editors.editor.getModel()?.getLanguageId() ?? '') : '';
+  status.language.textContent = shown ? (editors.editor.getModel()?.getLanguageId() ?? '') : '';
 }
 editors.onCursor = updateCursor;
 
@@ -313,7 +316,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'go.download': { label: 'Go : télécharger les dépendances', run: downloadGo },
   'folder.reconnect': { label: 'Rétablir la connexion SSH', run: () => workspace.remote && openFolder(remoteUri(workspace.remote, workspace.root)) },
   'folder.ports': { label: 'Rediriger un port du serveur (SSH)…', run: () => ports.show() },
-  'file.new': { label: 'Nouveau fichier…', keys: 'ctrl+n', run: () => explorer.create(false) },
+  'file.new': { label: 'Nouveau fichier', keys: 'ctrl+n', run: () => editors.newFile() },
   'file.save': { label: 'Enregistrer', keys: 'ctrl+s', run: () => editors.save() },
   'file.saveAll': { label: 'Tout enregistrer', keys: 'ctrl+shift+s', run: () => editors.saveAll() },
   'file.close': { label: 'Fermer l’onglet', keys: 'ctrl+w', run: () => editors.requestClose() },
@@ -434,7 +437,7 @@ async function pickKeymap(): Promise<void> {
   if (!id) return;
   await api.chooseKeymap(id as Keymap);
   await loadSettings();
-  if (editors.path) editors.editor.focus();
+  if (editors.focused.active?.doc) editors.editor.focus();
   if (workspace.settings.keymap !== id) toast('Les réglages de ce projet imposent d’autres raccourcis.');
 }
 
@@ -513,7 +516,7 @@ async function runTask(): Promise<void> {
 async function runFile(): Promise<void> {
   const config = debug.currentConfig();
   if (!config) return;
-  await editors.saveAll();
+  await editors.saveAll(true);
   await panel.runInTerminal(await api.runCommand(config));
 }
 
