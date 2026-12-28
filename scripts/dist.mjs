@@ -1,7 +1,8 @@
 /**
  * Paquets pour un ou plusieurs systèmes : npm run dist -- [linux] [win] [--arm64] [--dir]
  * Sans système : celui du poste. Linux construit les deux ; Windows, le sien seulement.
- * TRISKELL_UPDATE_URL : dossier web où seront déposés les paquets et leur « latest*.yml » ; Triskell y cherchera ses mises à jour.
+ * Triskell cherchera ses mises à jour dans les versions du dépôt GitHub RELEASES. Rien n'est publié ici.
+ * TRISKELL_UPDATE_URL : à la place, un dossier web où seront déposés les paquets et leur « latest*.yml ».
  */
 import { listPackage } from '@electron/asar';
 import { spawnSync } from 'node:child_process';
@@ -11,6 +12,8 @@ import { delimiter, join } from 'node:path';
 const NAMES = { linux: 'Linux', win: 'Windows' };
 const WINDOWS = process.platform === 'win32';
 const OPTIONS = ['--arm64', '--x64', '--dir'];
+/** Dépôt public réservé aux paquets : ses versions se téléchargent sans jeton. */
+const RELEASES = { owner: 'svandecappelle', repo: 'Triskell-releases' };
 const output = process.env.TRISKELL_RELEASE || 'release';
 
 function stop(message) {
@@ -53,7 +56,7 @@ const extra = { linux: [], win: wine ? [] : ['-c.win.signAndEditExecutable=false
 const updates = process.env.TRISKELL_UPDATE_URL;
 // Les paquets ne sont pas signés : sans https, n'importe qui sur le réseau pourrait en glisser un autre.
 if (updates && !/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:/])/.test(updates)) stop('TRISKELL_UPDATE_URL doit commencer par https://');
-const publish = updates ? ['-c.publish.provider=generic', `-c.publish.url=${updates}`] : [];
+const publish = updates ? ['-c.publish.provider=generic', `-c.publish.url=${updates}`] : ['-c.publish.provider=github', `-c.publish.owner=${RELEASES.owner}`, `-c.publish.repo=${RELEASES.repo}`];
 
 if (!run('scripts/build.mjs', [])) stop('La compilation a échoué.');
 for (const target of targets) {
