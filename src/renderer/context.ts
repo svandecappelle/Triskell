@@ -1,5 +1,5 @@
 import type { Api } from '../main/api';
-import type { MainEvents, Settings } from '../shared/types';
+import type { Folder, MainEvents, Settings } from '../shared/types';
 
 export { languageOf } from '../shared/language';
 
@@ -19,7 +19,12 @@ export function on<K extends keyof MainEvents>(event: K, callback: (payload: Mai
   bridge.on(event, callback);
 }
 
-export const workspace = { root: '', name: '', trusted: false, remote: null as string | null, settings: {} as Settings };
+export const workspace = { root: '', name: '', trusted: false, remote: null as string | null, settings: {} as Settings, /** Le principal d'abord, puis ceux qu'on lui a ajoutés. */ folders: [] as Folder[] };
+
+/** Dossier de l'espace de travail qui contient ce chemin. */
+export const folderOf = (path: string): Folder | undefined => workspace.folders.find((f) => path === f.root || path.startsWith(`${f.root}/`));
+/** Dans un dossier ajouté : Git, langages, tests et exécution ne s'en occupent pas encore. */
+export const inAddedFolder = (path: string) => workspace.folders.indexOf(folderOf(path)!) > 0;
 
 /** Chemin d'une adresse de Monaco, écrit comme partout dans Triskell : « C:/projet », même sous Windows. */
 export const pathOf = navigator.userAgent.includes('Windows') ? (uri: { fsPath: string }) => withSlashes(uri.fsPath) : (uri: { fsPath: string }) => uri.fsPath;
@@ -29,6 +34,11 @@ export const isAbsolute = (path: string) => /^(?:[a-z]:)?\//i.test(path);
 export const onWindows = () => /^(?:[A-Z]:|\/\/)/.test(workspace.root);
 
 export const relative = (path: string) => (path === workspace.root ? '.' : workspace.root && path.startsWith(`${workspace.root}/`) ? path.slice(workspace.root.length + 1) : path);
+/** Chemin à montrer : précédé du nom du dossier quand plusieurs sont ouverts. */
+export const shownPath = (path: string) => {
+  const folder = workspace.folders.length > 1 && folderOf(path);
+  return folder ? folder.name + path.slice(folder.root.length) : relative(path);
+};
 /** Fichier pas encore enregistré : son adresse n'est pas un chemin, et n'a de sens que dans l'éditeur. */
 const UNTITLED = 'untitled:';
 export const isUntitled = (path: string) => path.startsWith(UNTITLED);

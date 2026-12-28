@@ -85,7 +85,7 @@ export async function allFiles(root: string, limit = 50_000): Promise<string[]> 
   return out;
 }
 
-const MAX_HITS = 5000;
+export const MAX_HITS = 5000;
 
 /** Filtre de fichiers : sans « / », un motif vaut dans tous les dossiers ; « ! » exclut. */
 export function fileFilter(patterns: string): (path: string) => boolean {
@@ -114,7 +114,7 @@ export function skipper(skip: string[]): (path: string) => boolean {
 }
 
 /** `unsaved` : texte des fichiers modifiés dans l'éditeur ; `skip` : fichiers et dossiers (terminés par « / ») à laisser de côté. */
-export async function search(root: string, query: string, options: SearchOptions, unsaved: Record<string, string> = {}, skip: string[] = []): Promise<SearchResult> {
+export async function search(root: string, query: string, options: SearchOptions, unsaved: Record<string, string> = {}, skip: string[] = [], limit = MAX_HITS): Promise<SearchResult> {
   const files: FileHits[] = [];
   if (!query) return { files, truncated: false };
   const re = matcher(query, options);
@@ -132,12 +132,12 @@ export async function search(root: string, query: string, options: SearchOptions
       if (!data || data.subarray(0, 8000).includes(0)) continue;
       text = data.toString('utf8');
     }
-    const hits = findHits(text, re, MAX_HITS + 1 - count);
+    const hits = findHits(text, re, limit + 1 - count);
     if (!hits.length) continue;
     count += hits.length;
-    if (count > MAX_HITS) hits.pop();
+    if (count > limit) hits.pop();
     if (hits.length) files.push({ path, hash: fingerprint(text), hits });
-    if (count > MAX_HITS) return { files, truncated: true };
+    if (count > limit) return { files, truncated: true };
   }
   files.sort((a, b) => a.path.localeCompare(b.path));
   return { files, truncated: false };

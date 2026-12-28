@@ -46,6 +46,8 @@ const own = {
   load: () => meter.read(control.programs()),
   userSettings: (settings: Partial<Settings>) => void (fromDesk = settings),
   open: control.open,
+  addFolder: control.addFolder,
+  removeFolder: control.removeFolder,
   termPrepare: control.termPrepare,
 };
 const table = { ...methods, ...own } as Record<string, (...args: any[]) => unknown>;

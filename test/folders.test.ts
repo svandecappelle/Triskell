@@ -1,0 +1,76 @@
+import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vitest';
+import { folderNames, recentItems } from '../src/main/recent';
+import { createWorkspace } from '../src/main/workspace';
+import type { SearchOptions } from '../src/shared/search';
+import { sh, tempDir, until } from './fixture';
+
+const folder = (files: Record<string, string>) => {
+  const root = realpathSync(tempDir('triskell-dossier-'));
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
+  return root;
+};
+const options: SearchOptions = { regex: false, caseSensitive: false, wholeWord: false, files: '', ignored: false } as SearchOptions;
+
+test('plusieurs dossiers : recherche, symboles, fichiers, écriture et surveillance', async () => {
+  const a = folder({ 'a.py': 'def commun_a(): pass\n' });
+  const b = folder({ 'b.py': 'def commun_b(): pass\n', '.gitignore': 'cache.py\n', 'cache.py': 'def commun_cache(): pass\n' });
+  const outside = folder({ 'c.py': 'def commun_c(): pass\n' });
+  sh(b, 'git', 'init', '-q');
+  const changed: string[] = [];
+  const { methods, control } = createWorkspace({ emit: (event, payload) => event === 'fs-changed' && changed.push(...(payload as string[])), trash: async () => {}, userSettings: () => ({}) });
+  try {
+    control.open(a, true);
+    const found = async () => (await methods.search('commun', options, {})).files.map((f) => f.path);
+    expect(await found()).toEqual([join(a, 'a.py')]);
+    expect(() => methods.writeFile(join(b, 'b.py'), 'x')).toThrow('hors des dossiers ouverts');
+
+    control.addFolder(b, true);
+    expect(await found()).toEqual([join(a, 'a.py'), join(b, 'b.py')]);
+    expect((await methods.symbols({})).map((f) => f.path)).toEqual([join(a, 'a.py'), join(b, 'b.py')]);
+    expect(await methods.allFiles()).toEqual(expect.arrayContaining([join(a, 'a.py'), join(b, 'b.py')]));
+    await methods.createEntry(join(b, 'neuf.txt'), false);
+    expect(existsSync(join(b, 'neuf.txt'))).toBe(true);
+    await until(() => changed.includes(join(b, 'neuf.txt')), 'surveillance du dossier ajouté');
+    // Ni ailleurs, ni par un lien qui en sort.
+    symlinkSync(outside, join(b, 'lien'));
+    expect(() => methods.writeFile(join(outside, 'c.py'), 'x')).toThrow('Écriture refusée');
+    expect(() => methods.writeFile(join(b, 'lien', 'c.py'), 'x')).toThrow('Écriture refusée');
+
+    // Sans confiance, Git n'est pas lancé : le fichier ignoré apparaît.
+    control.addFolder(b, false);
+    expect(await found()).toContain(join(b, 'cache.py'));
+
+    control.removeFolder(b);
+    expect(await found()).toEqual([join(a, 'a.py')]);
+    expect(() => methods.writeFile(join(b, 'b.py'), 'x')).toThrow('Écriture refusée');
+    control.addFolder(b, true);
+    control.open(a, true);
+    expect(await found()).toEqual([join(a, 'a.py')]);
+  } finally {
+    control.close();
+  }
+});
+
+test('plusieurs dossiers : limite commune de résultats', async () => {
+  const a = folder({ 'a.txt': 'mot\n'.repeat(3000) });
+  const b = folder({ 'b.txt': 'mot\n'.repeat(3000) });
+  const { methods, control } = createWorkspace({ emit: () => {}, trash: async () => {}, userSettings: () => ({}) });
+  control.open(a, false);
+  control.addFolder(b, false);
+  const { files, truncated } = await methods.search('mot', options, {});
+  control.close();
+  expect([files.map((f) => f.hits.length), truncated]).toEqual([[3000, 2000], true]);
+});
+
+test('noms des dossiers, et récents', () => {
+  expect(folderNames(['/w/api', '/w/web'])).toEqual(['api', 'web']);
+  expect(folderNames(['/x/api', '/y/api', '/y/web'])).toEqual(['x/api', 'y/api', 'web']);
+  const [a, b] = [folder({}), folder({ 'b.go': '' })];
+  mkdirSync(join(b, 'cmd'));
+  const items = recentItems({ recent: [a], recentFiles: [{ folder: a, path: join(b, 'b.go') }], folders: { [a]: [b] } }, a, '/aucun');
+  const name = b.split('/').pop();
+  expect(items.files[0].label).toBe(`${name}/b.go`);
+  expect(recentItems({ recent: [a], recentFiles: [], folders: { [a]: [b] } }, null, '/aucun').folders[0].label).toBe(`${a} + ${name}`);
+});

@@ -121,6 +121,16 @@ Ctrl+X y est un préfixe et Ctrl+V descend d'une page : pour couper et coller, `
 
 Menu **Fichier**, « Dossiers récents » et « Fichiers récents », y compris ceux des serveurs SSH. Un fichier d'un autre dossier ouvre d'abord ce dossier ; le texte non enregistré de l'ancien est gardé avec sa session.
 
+## Plusieurs dossiers
+
+**Fichier > Ajouter un dossier à l'espace de travail** (ou l'icône de l'explorateur) ouvre un projet de plus à côté du premier, sans rien fermer. Le clic droit sur un dossier ajouté permet de le retirer : ses fichiers restent sur le disque.
+
+- Explorateur, édition, recherche et remplacement, Ctrl+P et Ctrl+T couvrent tous les dossiers ; les chemins commencent alors par le nom du dossier.
+- Le premier est le dossier **principal** : Git, complétion, Problèmes, tests, tâches, débogage et réglages ne concernent pour l'instant que lui.
+- L'ensemble revient en rouvrant le dossier principal, au lancement ou depuis les dossiers récents. Un dossier disparu reste affiché « introuvable ».
+- Tous doivent être sur le poste, ou sur le même serveur SSH. Un dossier ne peut pas en contenir un autre.
+- La confiance est demandée pour chaque dossier. Pour revenir sur un refus, retirez-le puis ajoutez-le à nouveau.
+
 ## Aller à un symbole
 
 **Ctrl+T** cherche une fonction, un type, une classe, une constante ou un paquet par son nom (`readall`), quelques lettres (`sh` pour `ServeurHttp`) ou avec son conteneur (`Calc.add`, `Calc::add`).

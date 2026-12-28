@@ -3,7 +3,7 @@ import * as monaco from 'monaco-editor';
 import type * as lsp from 'vscode-languageserver-protocol';
 import { RpcClient } from '../shared/rpc';
 import type { LspServer } from '../shared/types';
-import { api, on, pathOf, workspace } from './context';
+import { api, inAddedFolder, on, pathOf, workspace } from './context';
 import type { EditorArea } from './editor';
 import { cleanError, toast } from './ui';
 
@@ -142,7 +142,7 @@ export class LanguageClients {
   }
 
   private explainMissing(model: monaco.editor.ITextModel): void {
-    const reason = model.uri.scheme === 'file' && this.missing[model.getLanguageId()];
+    const reason = this.handles(model) && this.missing[model.getLanguageId()];
     if (!reason) return;
     delete this.missing[model.getLanguageId()];
     toast(reason, 'error');
@@ -265,8 +265,16 @@ export class LanguageClients {
   // ---- synchronisation des documents ----
   private tracked = new WeakSet<monaco.editor.ITextModel>();
 
+  /** Les fichiers d'un dossier ajouté n'ont pas de serveur : ceux du principal y verraient de fausses erreurs. */
+  private handles = (model: monaco.editor.ITextModel) => model.uri.scheme === 'file' && !inAddedFolder(pathOf(model.uri));
+
+  /** Un dossier a été ajouté ou retiré. */
+  foldersChanged(): void {
+    for (const m of monaco.editor.getModels()) if (m.uri.scheme === 'file') this.handles(m) ? this.modelOpened(m) : this.modelClosed(m);
+  }
+
   private modelOpened(model: monaco.editor.ITextModel): void {
-    if (model.uri.scheme !== 'file') return;
+    if (!this.handles(model)) return;
     this.explainMissing(model);
     for (const c of this.clients) {
       this.openIn(c, model);
@@ -279,7 +287,7 @@ export class LanguageClients {
   }
 
   private openIn(client: Client, model: monaco.editor.ITextModel): void {
-    if (!client.ready || model.uri.scheme !== 'file' || model.getLanguageId() !== client.server.language) return;
+    if (!client.ready || !this.handles(model) || model.getLanguageId() !== client.server.language) return;
     const uri = uriOf(model);
     if (client.versions.has(uri)) return;
     client.versions.set(uri, 1);

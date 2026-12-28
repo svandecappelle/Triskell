@@ -30,6 +30,13 @@ export interface WorkspaceHost {
   /** Dossier privé où déposer le script de départ d'un terminal ; seulement sur un serveur. */
   runDir?: string;
 }
+/** Dossier ajouté à côté du principal : on y lit, cherche et écrit. */
+interface Extra {
+  root: string;
+  trusted: boolean;
+  symbols: SymbolIndex;
+  unwatch: () => void;
+}
 interface Term {
   cwd: string;
   pid?: number;
@@ -44,6 +51,7 @@ export function createWorkspace(host: WorkspaceHost) {
   let unwatch = () => {};
   let runner: TestRunner | undefined;
   let symbols: SymbolIndex | undefined;
+  let extras: Extra[] = [];
   /** Gardés après la fin du terminal : on peut encore cliquer dans sa sortie. */
   const terms = new Map<number, Term>();
   /** Liste des fichiers, pour les liens des terminaux ; relue après un changement sur le disque. */
@@ -55,6 +63,13 @@ export function createWorkspace(host: WorkspaceHost) {
     if (!root) throw new Error('Aucun dossier ouvert');
     return root;
   };
+  /** Le dossier principal, puis ceux qu'on lui a ajoutés. */
+  const everywhere = () => [{ root: workspace(), trusted, symbols: symbols! }, ...extras];
+  const everyFile = async () => (await Promise.all(everywhere().map((f) => files.allFiles(f.root)))).flat();
+  const watch = (folder: string) => files.watchTree(folder, (paths) => {
+    fileList = undefined;
+    emit('fs-changed', paths);
+  });
   /** Outils, Git, tests et exécution peuvent lancer du code du projet : dossier approuvé exigé. */
   const trustedRoot = () => {
     const r = workspace();
@@ -66,8 +81,10 @@ export function createWorkspace(host: WorkspaceHost) {
     // Résout les liens symboliques du plus proche dossier existant.
     let base = p;
     while (!existsSync(base)) base = dirname(base);
-    if (root && files.isInside(root, realpath(base)) && files.isInside(root, p)) return p;
-    throw new Error('Écriture refusée : fichier hors du dossier ouvert');
+    const real = realpath(base);
+    // Le même dossier dans les deux cas : un lien ne mène pas d'un projet à l'autre.
+    if (root && everywhere().some((f) => files.isInside(f.root, real) && files.isInside(f.root, p))) return p;
+    throw new Error('Écriture refusée : fichier hors des dossiers ouverts');
   };
 
   async function goHelper<T>(path: string, unsaved: Record<string, string>, use: (analyzer: Analyzer, open: Map<string, string>) => Promise<T>): Promise<T> {
@@ -96,16 +113,22 @@ export function createWorkspace(host: WorkspaceHost) {
     createEntry: (path: string, dir: boolean) => files.create(writable(path), dir),
     renameEntry: (from: string, to: string) => files.move(writable(from), writable(to)),
     trashEntry: (path: string) => host.trash(writable(path)),
-    allFiles: () => files.allFiles(workspace()),
+    allFiles: everyFile,
     async search(query: string, options: SearchOptions, unsaved: Record<string, string>): Promise<SearchResult> {
-      const r = workspace();
-      return files.search(r, query, options, unsaved, trusted && !options.ignored ? await git.ignored(r) : []);
+      const all: SearchResult = { files: [], truncated: false };
+      let left = files.MAX_HITS;
+      for (const f of everywhere()) {
+        const found = await files.search(f.root, query, options, unsaved, f.trusted && !options.ignored ? await git.ignored(f.root) : [], left);
+        all.files.push(...found.files);
+        if (found.truncated) return { ...all, truncated: true };
+        left -= found.files.reduce((n, { hits }) => n + hits.length, 0);
+      }
+      return all;
     },
 
     /** Simple lecture des fichiers : permise même sans confiance, comme la recherche. */
     async symbols(unsaved: Record<string, string>) {
-      const r = workspace();
-      return symbols!.list(unsaved, trusted ? await git.ignored(r) : []);
+      return (await Promise.all(everywhere().map(async (f) => f.symbols.list(unsaved, f.trusted ? await git.ignored(f.root) : [])))).flat();
     },
 
     // ---- serveurs de langage et débogueurs ----
@@ -136,7 +159,7 @@ export function createWorkspace(host: WorkspaceHost) {
     termLocate(id: number, path: string): Promise<string[]> {
       const r = trustedRoot();
       const term = terms.get(id);
-      const folders = [term?.cwd ?? r, r];
+      const folders = [term?.cwd ?? r, ...everywhere().map((f) => f.root)];
       try {
         // Le shell a pu changer de dossier.
         const pid = term!.pid ?? Number(readFileSync(term!.pidFile!, 'utf8'));
@@ -144,7 +167,7 @@ export function createWorkspace(host: WorkspaceHost) {
       } catch {
         // Terminal fermé, ou système sans /proc.
       }
-      return locate(path, folders, () => (fileList ??= files.allFiles(r)));
+      return locate(path, folders, () => (fileList ??= everyFile()));
     },
     async tasks(): Promise<Task[]> {
       const r = trustedRoot();
@@ -258,14 +281,25 @@ export function createWorkspace(host: WorkspaceHost) {
       control.close();
       root = folder;
       trusted = trust;
-      unwatch = files.watchTree(folder, (paths) => {
-        fileList = undefined;
-        emit('fs-changed', paths);
-      });
+      unwatch = watch(folder);
       symbols = new SymbolIndex(folder);
       runner = new TestRunner(folder, settings, resourcesDir(), (e) => emit('test-event', e));
     },
+    /** Ajoute un dossier à côté du principal ; un chemin réel, lui aussi. */
+    addFolder(folder: string, trust: boolean): void {
+      workspace();
+      control.removeFolder(folder);
+      extras.push({ root: folder, trusted: trust, symbols: new SymbolIndex(folder), unwatch: watch(folder) });
+      fileList = undefined;
+    },
+    removeFolder(folder: string): void {
+      for (const f of extras) if (f.root === folder) f.unwatch();
+      extras = extras.filter((f) => f.root !== folder);
+      fileList = undefined;
+    },
     close(): void {
+      for (const f of extras) f.unwatch();
+      extras = [];
       unwatch();
       unwatch = () => {};
       runner?.stop();

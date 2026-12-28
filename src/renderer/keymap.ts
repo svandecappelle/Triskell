@@ -3,7 +3,7 @@ import type { EditorArea } from './editor';
 import type { Group } from './editor-group';
 import { Jumps, type Keymap, type Place } from '../shared/keymap';
 import { clipboard } from './clipboard';
-import { basename, relative } from './context';
+import { basename, shownPath } from './context';
 import { Emacs } from './emacs';
 import { attempt, h, pick } from './ui';
 import { Vim } from './vim';
@@ -118,7 +118,7 @@ export class Keymaps {
   private async pickTab(): Promise<void> {
     const group = this.editors.focused;
     const others = [...group.tabs].sort((a, b) => Number(a === group.active) - Number(b === group.active));
-    const choice = await pick('Onglet', others.map((t) => ({ label: basename(t.path), detail: t.diff?.title ?? relative(t.path), value: t.key })));
+    const choice = await pick('Onglet', others.map((t) => ({ label: basename(t.path), detail: t.diff?.title ?? shownPath(t.path), value: t.key })));
     const tab = group.tabs.find((t) => t.key === choice);
     if (tab) this.editors.showTab(tab, group);
   }

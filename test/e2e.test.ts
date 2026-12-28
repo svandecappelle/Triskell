@@ -971,6 +971,103 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(third.errors).toEqual([]);
   });
 
+  test('plusieurs dossiers : ajout, recherche, écriture, reprise et retrait', async (ctx) => {
+    const root = project();
+    const other = small({ 'autre.py': 'def ailleurs():\n    return inconnu\n', 'app.py': 'x = 1\n' });
+    const name = other.split('/').pop()!;
+    const first = await launch(ctx, root);
+    const { home } = first;
+    const choose = (app: ElectronApplication, path: string) => app.evaluate(({ dialog }, p) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as any;
+    }, path);
+    const run = (page: Page, id: string) => page.evaluate((c) => (window as any).__triskell.runCommand(c), id);
+    const roots = (page: Page) => page.locator('.tree .row.root > span:not(.codicon)').allInnerTexts();
+    let { page } = first;
+    expect(await roots(page)).toEqual([]);
+    // Un onglet modifié et un fichier de l'autre dossier, encore en lecture seule.
+    await openFile(page, 'app.py');
+    await ready(page, 'basedpyright');
+    await page.evaluate((p) => (window as any).__triskell.editors.open(p), join(other, 'autre.py'));
+    await page.waitForSelector('.tab.active:has-text("autre.py") .codicon-lock');
+
+    await choose(first.app, join(root, 'lib'));
+    await run(page, 'folder.add');
+    await page.waitForSelector('.toast.error:has-text("déjà visible")');
+    await choose(first.app, other);
+    await page.click('.sidebar button[title^="Ajouter un dossier"]');
+    await page.waitForSelector(`.tree .row.root:has-text("${name}")`);
+    expect(await roots(page)).toEqual([root.split('/').pop(), name]);
+    expect(await page.locator('.tab').count()).toBe(2);
+    await page.waitForSelector('.tree .row:has-text("autre.py")');
+    expect(await page.locator('.tab.active .codicon-lock').count()).toBe(0);
+    // Pas de fausses erreurs venues des serveurs du dossier principal.
+    await until(async () => (await markers(page, 'autre.py')).length === 0, 'aucune erreur');
+    await first.shot('plusieurs-dossiers');
+
+    await cursor(page, 1);
+    await page.keyboard.type('# ici\n');
+    await page.keyboard.press('Control+s');
+    await until(() => readFileSync(join(other, 'autre.py'), 'utf8').startsWith('# ici\n'), 'enregistré dans l’autre dossier');
+    await page.keyboard.press('Control+p');
+    await page.fill('.pick input', 'app.py');
+    await page.waitForSelector(`.pick-item small:text-is("${name}/app.py")`);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+Shift+F');
+    await page.keyboard.type('ailleurs');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(`.search-file:has-text("${name}/autre.py")`);
+    // Exécuter un fichier ajouté : refusé, avec l'explication.
+    await run(page, 'run.file');
+    await page.waitForSelector('.toast:has-text("dossier principal")');
+
+    // Nouveau fichier et nouveau dossier au bon endroit.
+    await page.click('.activity button[title="Explorateur"]');
+    await page.click(`.tree .row.root:has-text("${name}")`, { button: 'right' });
+    await page.click('.context-menu button:text-is("Nouveau fichier")');
+    await page.keyboard.type('texte');
+    await page.keyboard.press('Control+s');
+    await page.waitForSelector('.pick input');
+    expect(await page.inputValue('.pick input')).toBe(`${other}/`);
+    await page.keyboard.type('note.txt');
+    await page.keyboard.press('Enter');
+    await until(() => existsSync(join(other, 'note.txt')) && readFileSync(join(other, 'note.txt'), 'utf8') === 'texte', 'nouveau fichier');
+    // Une modification faite ailleurs apparaît.
+    writeFileSync(join(other, 'dehors.txt'), '');
+    await page.waitForSelector('.tree .row:has-text("dehors.txt")');
+    await page.keyboard.type('pas enregistré');
+    await until(() => readdirSync(join(home, 'sessions')).some((f) => readFileSync(join(home, 'sessions', f), 'utf8').includes('pas enregistré')), 'session');
+    expect(first.errors).toEqual([]);
+    await first.app.evaluate(({ app }) => app.exit(0)).catch(() => {});
+
+    // Rouvrir le dossier principal rouvre l'ensemble.
+    const again = await launch(ctx, root, { home });
+    page = again.page;
+    await page.waitForSelector('.tab.active.dirty:has-text("note.txt")');
+    expect(await roots(page)).toEqual([root.split('/').pop(), name]);
+    expect(await page.locator('.tab.active .codicon-lock').count()).toBe(0);
+    // Première réponse : « Enregistrer ».
+    await page.click(`.tree .row.root:has-text("${name}")`, { button: 'right' });
+    await page.click('text="Retirer de l’espace de travail"');
+    await until(async () => (await roots(page)).length === 0, 'retiré');
+    expect((await page.locator('.tab').allInnerTexts()).map((x) => x.trim())).toEqual(['app.py']);
+    expect(readFileSync(join(other, 'note.txt'), 'utf8')).toContain('pas enregistré');
+    expect(JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')).folders).toEqual({});
+
+    await until(() => readdirSync(join(home, 'sessions')).every((f) => !readFileSync(join(home, 'sessions', f), 'utf8').includes('note.txt')), 'session à jour');
+    // Disparu : gardé, signalé, et retirable.
+    await choose(again.app, other);
+    await run(page, 'folder.add');
+    await until(async () => (await roots(page)).length === 2, 'ajouté à nouveau');
+    renameSync(other, `${other}-parti`);
+    await again.app.evaluate(({ app }) => app.exit(0)).catch(() => {});
+    const last = await launch(ctx, root, { home });
+    await last.page.waitForSelector('.tree .row.root.missing:has-text("introuvable")');
+    await last.page.click('.tree .row.root.missing', { button: 'right' });
+    await last.page.click('text="Retirer de l’espace de travail"');
+    await until(async () => (await roots(last.page)).length === 0, 'retiré');
+    expect([...again.errors, ...last.errors]).toEqual([]);
+  });
+
   test('nouveau fichier : onglet immédiat, double-clic, texte gardé, nom demandé à l’enregistrement', async (ctx) => {
     const root = project();
     const first = await launch(ctx, root);
@@ -2670,7 +2767,7 @@ else csv([['requete'], [sql]]);
 describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
   // Un serveur par test : le premier coupe toutes les connexions du sien.
   let servers: Server[] = [];
-  beforeAll(async () => void (servers = await Promise.all(Array.from({ length: 8 }, () => startServer()))));
+  beforeAll(async () => void (servers = await Promise.all(Array.from({ length: 9 }, () => startServer()))));
   afterAll(() => servers.forEach((s) => s.stop()));
   /** Le ssh de Windows ne partage pas ses connexions : ce mode s'essaie aussi ici, chacun avec son serveur. */
   const modes = (shared: number, separate: number): { mode: string; index: number; more: Record<string, string> }[] => [
@@ -2825,6 +2922,37 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     await app.close();
     await until(async () => (await get(second.port)) === 'fermé', 'ports libérés à la fermeture');
     expect(errors.filter((e) => !/perdue/.test(e))).toEqual([]);
+  });
+
+  test('plusieurs dossiers du même serveur', async (ctx) => {
+    const server = servers[8];
+    const root = project();
+    const other = small({ 'autre.txt': 'ailleurs\n' });
+    const name = other.split('/').pop()!;
+    const { app, page, errors, home } = await launch(ctx, `ssh://essai${root}`, { env: server.env, wait: false });
+    await connected(page);
+    const refused = await page.evaluate((p) => (window as any).triskell.call('addFolder', [p]).then(() => '', (e: Error) => e.message), other);
+    expect(refused).toContain('même serveur');
+    await page.click('.sidebar button[title^="Ajouter un dossier"]');
+    await page.waitForSelector('.pick-item:has-text("Ajouter ce dossier")');
+    await page.fill('.pick input', other);
+    await page.keyboard.press('Enter');
+    await page.click(`.pick-item:has-text("Ajouter ce dossier"):has-text("${other}")`);
+    await page.waitForSelector(`.tree .row.root:has-text("${name}")`);
+    await openFile(page, 'autre.txt');
+    await cursor(page, 1);
+    await page.keyboard.type('modifié ');
+    await page.keyboard.press('Control+s');
+    await until(() => readFileSync(join(other, 'autre.txt'), 'utf8') === 'modifié ailleurs\n', 'enregistré sur le serveur');
+    await until(() => existsSync(join(home, 'sessions')) && readdirSync(join(home, 'sessions')).some((f) => readFileSync(join(home, 'sessions', f), 'utf8').includes('autre.txt')), 'session');
+    expect(errors).toEqual([]);
+    await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
+    const again = await launch(ctx, `ssh://essai${root}`, { env: server.env, wait: false, home });
+    await connected(again.page);
+    await again.page.waitForSelector(`.tree .row.root:has-text("${name}")`);
+    await again.page.waitForSelector('.tab.active:has-text("autre.txt")');
+    expect(await again.page.locator('.tab.active .codicon-lock').count()).toBe(0);
+    expect(again.errors).toEqual([]);
   });
 
   test('ouverture, langages, terminal, tests, Git et reconnexion', async (ctx) => {

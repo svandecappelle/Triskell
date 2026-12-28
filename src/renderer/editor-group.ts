@@ -1,6 +1,6 @@
 /** Un côté de l'éditeur : ses onglets, son éditeur et sa comparaison. Les documents appartiennent à EditorArea. */
 import * as monaco from 'monaco-editor';
-import { isUntitled, languageOf, relative, titleOf, workspace } from './context';
+import { folderOf, isUntitled, languageOf, shownPath, titleOf } from './context';
 import type { EditorArea } from './editor';
 import { type Merge, MergePanes } from './merge';
 import { contextMenu, h, icon, iconButton } from './ui';
@@ -209,7 +209,7 @@ export class Group {
           class: `tab ${t === this.active ? 'active' : ''} ${t.doc && this.area.isDirty(t.doc) ? 'dirty' : ''}`,
           role: 'tab',
           ariaSelected: String(t === this.active),
-          title: isUntitled(t.path) ? `${titleOf(t.path)}, pas encore enregistré` : relative(t.path),
+          title: isUntitled(t.path) ? `${titleOf(t.path)}, pas encore enregistré` : shownPath(t.path),
           draggable: true,
           onclick: () => this.show(t),
           onmousedown: (e: MouseEvent) => e.button === 1 && (e.preventDefault(), void this.area.requestClose(t, this)),
@@ -313,4 +313,4 @@ export class Group {
 }
 
 /** Hors du dossier ouvert, seuls les réglages de l'utilisateur sont modifiables. */
-export const isReadOnly = (path: string) => !path.startsWith(`${workspace.root}/`) && !path.endsWith('/triskell/settings.json');
+export const isReadOnly = (path: string) => !folderOf(path) && !path.endsWith('/triskell/settings.json');

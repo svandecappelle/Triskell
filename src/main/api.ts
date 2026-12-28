@@ -1,10 +1,10 @@
 /** Pont entre l'interface et le dossier ouvert : ici la fenêtre, la confiance et les terminaux ; le reste va au dossier, local ou distant. */
 import { dialog, shell, type BrowserWindow } from 'electron';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as pty from 'node-pty';
 import { parseRemote, remoteUri, sshTarget } from '../shared/remote';
-import type { Language, FileData, Forward, Load, MainEvents, ServerPort, Session, Settings, Task } from '../shared/types';
+import type { Language, FileData, Folder, Forward, Load, MainEvents, ServerPort, Session, Settings, Task } from '../shared/types';
 import type { Keymap } from '../shared/keymap';
 import type { CustomTheme } from '../shared/themes';
 import * as files from './files';
@@ -12,7 +12,7 @@ import { LoadMeter, TERMINALS } from './load';
 import { basename, homedir, join, native, realpath, WINDOWS } from './paths';
 import { terminalProgram } from './shells';
 import { which } from './which';
-import { addFile, addFolder, recentFolders, recentItems, type RecentState } from './recent';
+import { addFile, addFolder, folderNames, recentFolders, recentItems, type RecentState } from './recent';
 import { answers, knownHosts, RemoteHost } from './remote';
 import { Sessions } from './session';
 import { ensureSettingsFile, loadSettings, saveGlobalTestCommands, saveUserSetting, userSettings, userSettingsPath } from './settings';
@@ -50,6 +50,8 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
   /** Programmes lancés sur le serveur : leur fin est annoncée si la connexion tombe. */
   const remoteProcs = new Set<number>();
   let root: string | null = null;
+  /** Dossiers ajoutés au principal. */
+  let extras: Omit<Folder, 'name'>[] = [];
   let nextTerm = 0;
   const terms = new Map<number, pty.IPty>();
   /** Terminaux arrêtés par l'utilisateur : Windows n'a pas de signal pour le dire. */
@@ -66,7 +68,52 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
   /** Nom du dossier dans l'état et les sessions : un même chemin peut exister ici et sur un serveur. */
   const address = (path: string) => (remote ? remoteUri(remote.host, path) : path);
   /** Les réglages utilisateur restent sur le poste, même quand le dossier est distant. */
-  const isUserSettings = (path: string) => path === userSettingsPath() && !(remote && root && files.isInside(root, path));
+  const isUserSettings = (path: string) => path === userSettingsPath() && !(remote && inWorkspace(path));
+  const inWorkspace = (path: string) => !!root && [root, ...extras.map((f) => f.root)].some((f) => files.isInside(f, path));
+  /** Le dossier principal d'abord. */
+  const allFolders = (): Folder[] => {
+    const all = [{ root: workspace(), trusted: state.trusted.includes(address(workspace())) }, ...extras];
+    const names = folderNames(all.map((f) => f.root));
+    return all.map((f, i) => ({ ...f, name: names[i] }));
+  };
+  /** Chemin réel d'un dossier, ici ou sur le serveur. */
+  async function realFolder(path: string, host: RemoteHost | undefined): Promise<string> {
+    const real: string = host ? await host.call('folder', path) : realpath(path);
+    if (!host && !statSync(real).isDirectory()) throw new Error(`Ce n’est pas un dossier : ${path}`);
+    if (/^[A-Z]:\/$/.test(real)) throw new Error('Ouvrez un dossier du disque, pas le disque entier');
+    return real;
+  }
+  /** Demande une fois si le dossier est approuvé ; un refus n'est pas retenu. */
+  async function askTrust(real: string, host: RemoteHost | undefined): Promise<boolean> {
+    const key = host ? remoteUri(host.host, real) : real;
+    if (state.trusted.includes(key)) return true;
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'question',
+      message: `Faire confiance au dossier « ${basename(real) || real} »${host ? ` de ${host.host}` : ''} ?`,
+      detail:
+        'Les serveurs de langage, Git, les tests et le débogueur peuvent exécuter du code contenu dans ce dossier.\n\nSans confiance, l’IDE se limite à l’édition.',
+      buttons: ['Faire confiance', 'Édition seule'],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    if (response !== 0) return false;
+    state.trusted.push(key);
+    return true;
+  }
+  async function attach(folder: string, trusted: boolean): Promise<void> {
+    if (remote) await remote.call('addFolder', folder, trusted);
+    else local.control.addFolder(folder, trusted);
+  }
+  function foldersChanged(): Folder[] {
+    const key = address(workspace());
+    const { [key]: _old, ...others } = state.folders ?? {};
+    state.folders = extras.length ? { ...others, [key]: extras.map((f) => f.root) } : others;
+    saveState();
+    onRecent();
+    showTitle();
+    return allFolders();
+  }
+  const showTitle = () => window.setTitle(`${allFolders().map((f) => f.name).join(' + ')}${remote ? ` [SSH : ${remote.host}]` : ''} — Triskell`);
 
   async function connect(host: string): Promise<RemoteHost> {
     for (const h of [remote, candidate]) if (h?.alive && h.host === host) return h;
@@ -138,33 +185,21 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     ...folder,
 
     // ---- dossier de travail ----
-    async pickFolder(): Promise<string | null> {
-      const r = await dialog.showOpenDialog(window, { properties: ['openDirectory', 'createDirectory'], title: 'Ouvrir un dossier' });
+    async pickFolder(title = 'Ouvrir un dossier'): Promise<string | null> {
+      const r = await dialog.showOpenDialog(window, { properties: ['openDirectory', 'createDirectory'], title });
       return r.filePaths[0] ?? null;
     },
     /** `path` : dossier du poste, ou adresse ssh://hôte/chemin. */
-    async openFolder(path: string): Promise<{ root: string; name: string; trusted: boolean; remote: string | null }> {
+    async openFolder(path: string): Promise<{ root: string; name: string; trusted: boolean; remote: string | null; folders: Folder[] }> {
       const distant = parseRemote(path);
       const host = distant ? propose(await connect(distant.host)) : undefined;
-      const real: string = host ? await host.call('folder', distant!.path) : realpath(path);
-      if (/^[A-Z]:\/$/.test(real)) throw new Error('Ouvrez un dossier du disque, pas le disque entier');
+      const real = await realFolder(distant?.path ?? path, host);
       const key = host ? remoteUri(host.host, real) : real;
-      if (!state.trusted.includes(key)) {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'question',
-          message: `Faire confiance au dossier « ${basename(real) || real} »${host ? ` de ${host.host}` : ''} ?`,
-          detail:
-            'Les serveurs de langage, Git, les tests et le débogueur peuvent exécuter du code contenu dans ce dossier.\n\nSans confiance, l’IDE se limite à l’édition.',
-          buttons: ['Faire confiance', 'Édition seule'],
-          defaultId: 1,
-          cancelId: 1,
-        });
-        if (response === 0) state.trusted.push(key);
-      }
-      const trusted = state.trusted.includes(key);
+      const trusted = await askTrust(real, host);
       closeTerms();
       local.control.close();
       root = null;
+      extras = [];
       use(host);
       if (host) {
         await host.call('userSettings', userSettings());
@@ -175,8 +210,45 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
       saveState();
       onRecent();
       const name = basename(real) || real;
-      window.setTitle(`${name}${host ? ` [SSH : ${host.host}]` : ''} — Triskell`);
-      return { root: real, name, trusted, remote: host?.host ?? null };
+      // Approbations déjà données ou refusées à l'ajout : rien n'est redemandé ici.
+      extras = await Promise.all((state.folders?.[key] ?? []).map(async (path) => {
+        try {
+          if ((await realFolder(path, host)) !== path) throw new Error('Ce chemin mène désormais ailleurs');
+          const extra = { root: path, trusted: state.trusted.includes(address(path)) };
+          await attach(path, extra.trusted);
+          return extra;
+        } catch {
+          return { root: path, trusted: false, missing: true };
+        }
+      }));
+      showTitle();
+      return { root: real, name, trusted, remote: host?.host ?? null, folders: allFolders() };
+    },
+    /** Ajoute un dossier à côté du principal, au même endroit que lui : poste ou serveur. */
+    async addFolder(path: string): Promise<Folder[]> {
+      const main = workspace();
+      const host = remote;
+      const distant = parseRemote(path);
+      if (distant?.host !== host?.host) throw new Error(host ? `Choisissez un dossier de ${host.host} : tous les dossiers doivent être sur le même serveur` : 'Choisissez un dossier de ce poste : un dossier distant s’ouvre à part');
+      const real = await realFolder(distant?.path ?? path, host);
+      for (const f of allFolders()) {
+        if (f.root === real && f.missing) continue;
+        if (files.isInside(f.root, real)) throw new Error(f.root === real ? `« ${f.name} » est déjà ouvert` : `Ce dossier est déjà visible dans « ${f.name} »`);
+        if (files.isInside(real, f.root)) throw new Error(`Ce dossier contient « ${f.name} », déjà ouvert`);
+      }
+      const trusted = await askTrust(real, host);
+      if (root !== main || remote !== host) throw new Error('Un autre dossier a été ouvert entre-temps');
+      await attach(real, trusted);
+      const known = extras.findIndex((f) => f.root === real);
+      extras.splice(known < 0 ? extras.length : known, 1, { root: real, trusted });
+      return foldersChanged();
+    },
+    async removeFolder(path: string): Promise<Folder[]> {
+      workspace();
+      if (remote) await remote.call('removeFolder', path);
+      else local.control.removeFolder(path);
+      extras = extras.filter((f) => f.root !== path);
+      return foldersChanged();
     },
     /** Dossier à rouvrir au lancement ; un dossier non approuvé reposerait sa question. */
     lastFolder: (): string | null => state.recent.slice(0, 1).find((p) => (parseRemote(p) || existsSync(p)) && state.trusted.includes(p)) ?? null,
@@ -188,7 +260,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     recent: () => recentFolders(state),
     /** L'éditeur montre ce fichier. Ceux des bibliothèques et les réglages, hors du dossier, ne sont pas retenus. */
     fileShown(path: string): void {
-      if (!root || !files.isInside(root, path) || !addFile(state, address(root), path)) return;
+      if (!root || !inWorkspace(path) || !addFile(state, address(root), path)) return;
       saveState();
       onRecent();
     },

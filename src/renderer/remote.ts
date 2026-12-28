@@ -80,13 +80,19 @@ export class RemoteAccess {
     const host = (await pick('Serveur : utilisateur@machine, ou un nom de ~/.ssh/config', api.remoteHosts().then((l) => l.map((v) => ({ label: v, value: v, icon: 'remote' }))), { free: true }))?.trim();
     if (!host) return null;
     if ((await attempt(() => api.remoteConnect(host).then(() => true))) !== true) return null;
-    const folder = await this.browse(host);
+    const folder = await this.browse(host, 'Ouvrir ce dossier');
     // Connexion ouverte pour rien.
     if (!folder) void api.remoteCancel();
     return folder && remoteUri(host, folder);
   }
 
-  private async browse(host: string): Promise<string | null> {
+  /** Autre dossier du serveur déjà ouvert. */
+  async chooseOn(host: string): Promise<string | null> {
+    const folder = await this.browse(host, 'Ajouter ce dossier');
+    return folder && remoteUri(host, folder);
+  }
+
+  private async browse(host: string, choose: string): Promise<string | null> {
     const HERE = '.';
     let path = '~';
     for (;;) {
@@ -99,7 +105,7 @@ export class RemoteAccess {
       }
       const base = at.path === '/' ? '' : at.path;
       const items: PickItem[] = [
-        { label: 'Ouvrir ce dossier', detail: at.path, value: HERE, icon: 'check' },
+        { label: choose, detail: at.path, value: HERE, icon: 'check' },
         ...(base ? [{ label: '..', detail: 'dossier parent', value: base.slice(0, base.lastIndexOf('/')) || '/', icon: 'folder' }] : []),
         ...at.names.map((n) => ({ label: n, value: `${base}/${n}`, icon: 'folder' })),
       ];

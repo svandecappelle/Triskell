@@ -1,5 +1,5 @@
 import type { Entry } from '../shared/types';
-import { api, basename, dirname, relative, workspace } from './context';
+import { api, basename, dirname, folderOf, inAddedFolder, isAbsolute, relative, shownPath, workspace } from './context';
 import { fileIconElement } from './file-icon';
 import { ask, attempt, contextMenu, h, icon, iconButton } from './ui';
 
@@ -9,6 +9,8 @@ export class Explorer {
   onOpenAside: (path: string) => void = () => {};
   /** Nouveau fichier demandé, à ranger dans ce dossier. */
   onNew: (folder: string) => void = () => {};
+  onAddFolder: () => void = () => {};
+  onRemoveFolder: (root: string) => void = () => {};
   onHistory: (path: string) => void = () => {};
   onRenamed: (from: string, to: string) => void = () => {};
   private readonly tree = h('div', { class: 'tree', role: 'tree' });
@@ -22,6 +24,7 @@ export class Explorer {
       h('header', {}, h('h2', {}, 'Explorateur'),
         iconButton('new-file', 'Nouveau fichier (Ctrl+N)', () => this.onNew(this.folder)),
         iconButton('new-folder', 'Nouveau dossier', () => void this.createFolder()),
+        iconButton('root-folder', 'Ajouter un dossier à l’espace de travail', () => this.onAddFolder()),
         iconButton('refresh', 'Actualiser', () => void this.refresh())),
       this.tree);
   }
@@ -30,12 +33,22 @@ export class Explorer {
     this.expanded.clear();
     this.children.clear();
     this.selected = '';
+    for (const f of workspace.folders) if (!f.missing) this.expanded.add(f.root);
     await this.refresh();
+  }
+
+  async expand(dir: string): Promise<void> {
+    this.selected = dir;
+    this.expanded.add(dir);
+    await this.refresh();
+    this.tree.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
   }
 
   async refresh(): Promise<void> {
     if (!workspace.root) return;
-    const dirs = [workspace.root, ...this.expanded];
+    // Rien à relire d'un dossier retiré.
+    for (const d of this.expanded) if (!folderOf(d)) this.expanded.delete(d);
+    const dirs = [...new Set([workspace.root, ...this.expanded])];
     await Promise.all(dirs.map(async (d) => {
       try {
         this.children.set(d, await api.listDir(d));
@@ -54,10 +67,11 @@ export class Explorer {
   }
 
   async reveal(path: string | null): Promise<void> {
-    if (!path || !path.startsWith(`${workspace.root}/`)) return;
+    const root = path && folderOf(path)?.root;
+    if (!path || !root || path === root) return;
     this.selected = path;
     let missing = false;
-    for (let d = dirname(path); d.length > workspace.root.length; d = dirname(d)) {
+    for (let d = dirname(path); d.length >= root.length; d = dirname(d)) {
       if (!this.expanded.has(d)) missing = true;
       this.expanded.add(d);
     }
@@ -75,7 +89,7 @@ export class Explorer {
           class: `row ${e.path === this.selected ? 'selected' : ''}`,
           role: 'treeitem',
           tabIndex: 0,
-          title: relative(e.path),
+          title: shownPath(e.path),
           ariaExpanded: e.dir ? String(open) : undefined,
           style: `padding-left:${8 + depth * 14}px`,
           onclick: () => void this.activate(e),
@@ -85,7 +99,24 @@ export class Explorer {
         if (e.dir && open) visit(e.path, depth + 1);
       }
     };
-    visit(workspace.root, 0);
+    if (workspace.folders.length < 2) visit(workspace.root, 0);
+    else for (const [i, f] of workspace.folders.entries()) {
+      const open = this.expanded.has(f.root);
+      const entry = { name: f.name, path: f.root, dir: true };
+      const note = f.missing ? 'introuvable' : i === 0 ? 'principal' : f.trusted ? '' : 'non approuvé';
+      rows.push(h('div', {
+        class: `row root ${f.missing ? 'missing' : ''} ${f.root === this.selected ? 'selected' : ''}`,
+        role: 'treeitem',
+        tabIndex: 0,
+        title: `${f.root}${i === 0 ? '\nDossier principal : Git, langages, tests, tâches et débogage' : ''}`,
+        ariaExpanded: String(open),
+        style: 'padding-left:8px',
+        onclick: () => void this.activate(entry),
+        onkeydown: (ev: KeyboardEvent) => this.key(ev, entry),
+        oncontextmenu: (ev: MouseEvent) => this.menu(ev, entry),
+      }, icon(open ? 'chevron-down' : 'chevron-right'), h('span', {}, f.name), note && h('small', {}, note)));
+      if (open) visit(f.root, 1);
+    }
     if (this.rabbit) rows.push(this.rabbitRow(this.rabbit));
     const focused = this.tree.contains(document.activeElement);
     this.tree.replaceChildren(...rows);
@@ -122,6 +153,7 @@ export class Explorer {
     if (ev.key === 'Enter' || ev.key === ' ') void this.activate(e);
     else if (ev.key === 'ArrowDown') (row.nextElementSibling as HTMLElement)?.focus();
     else if (ev.key === 'ArrowUp') (row.previousElementSibling as HTMLElement)?.focus();
+    else if (this.isRoot(e.path)) return;
     else if (ev.key === 'F2') void this.rename(e);
     else if (ev.key === 'Delete') void this.trash(e);
     else return;
@@ -131,6 +163,7 @@ export class Explorer {
 
   private async activate(e: Entry): Promise<void> {
     this.selected = e.path;
+    if (workspace.folders.some((f) => f.missing && f.root === e.path)) return this.render();
     if (!e.dir) {
       this.render();
       return this.onOpen(e.path);
@@ -144,21 +177,35 @@ export class Explorer {
   private menu(ev: MouseEvent, e: Entry): void {
     this.selected = e.path;
     this.render();
+    const folder = this.isRoot(e.path) && folderOf(e.path);
+    if (folder) {
+      return contextMenu(ev, [
+        ...(folder.missing ? [] : [
+          { label: 'Nouveau fichier', run: () => this.onNew(this.folder) },
+          { label: 'Nouveau dossier…', run: () => void this.createFolder() },
+        ]),
+        { label: 'Ajouter un dossier à l’espace de travail…', run: () => this.onAddFolder() },
+        { label: 'Copier le chemin', run: () => void navigator.clipboard.writeText(folder.root) },
+        ...(folder === workspace.folders[0] ? [] : [{ label: 'Retirer de l’espace de travail', run: () => this.onRemoveFolder(folder.root) }]),
+      ]);
+    }
     contextMenu(ev, [
       ...(e.dir ? [] : [{ label: 'Ouvrir de l’autre côté', run: () => this.onOpenAside(e.path) }]),
       { label: 'Nouveau fichier', run: () => this.onNew(this.folder) },
       { label: 'Nouveau dossier…', run: () => void this.createFolder() },
       { label: 'Renommer…', run: () => void this.rename(e) },
-      { label: 'Copier le chemin relatif', run: () => void navigator.clipboard.writeText(relative(e.path)) },
-      ...(e.dir ? [] : [{ label: 'Historique Git', run: () => this.onHistory(e.path) }]),
+      { label: 'Copier le chemin relatif', run: () => void navigator.clipboard.writeText(e.path.slice(folderOf(e.path)!.root.length + 1)) },
+      ...(e.dir || inAddedFolder(e.path) ? [] : [{ label: 'Historique Git', run: () => this.onHistory(e.path) }]),
       { label: 'Mettre à la corbeille', run: () => void this.trash(e) },
     ]);
   }
 
-  /** Dossier sélectionné, ou celui du fichier sélectionné : relatif au projet, terminé par « / » ; vide à la racine. */
+  private isRoot = (path: string) => workspace.folders.some((f) => f.root === path);
+
+  /** Dossier sélectionné, ou celui du fichier sélectionné, terminé par « / » : relatif au dossier principal (vide à sa racine), complet dans un autre. */
   get folder(): string {
-    if (!this.selected) return '';
-    const isDir = [...this.children.values()].flat().some((e) => e.dir && e.path === this.selected);
+    if (!this.selected || !folderOf(this.selected)) return '';
+    const isDir = this.isRoot(this.selected) || [...this.children.values()].flat().some((e) => e.dir && e.path === this.selected);
     const base = isDir ? this.selected : dirname(this.selected);
     return base === workspace.root ? '' : `${relative(base)}/`;
   }
@@ -167,7 +214,7 @@ export class Explorer {
     if (!workspace.root) return;
     const name = await ask('Nom du nouveau dossier', this.folder);
     if (!name) return;
-    const path = `${workspace.root}/${name}`;
+    const path = isAbsolute(name) ? name : `${workspace.root}/${name}`;
     await attempt(async () => {
       await api.createEntry(path, true);
       await this.refresh();
@@ -188,7 +235,7 @@ export class Explorer {
   }
 
   private async trash(e: Entry): Promise<void> {
-    const choice = await api.confirm(`Mettre « ${e.name} » à la corbeille ?`, relative(e.path), ['Mettre à la corbeille', 'Annuler']);
+    const choice = await api.confirm(`Mettre « ${e.name} » à la corbeille ?`, shownPath(e.path), ['Mettre à la corbeille', 'Annuler']);
     if (choice !== 0) return;
     await attempt(() => api.trashEntry(e.path));
     await this.refresh();

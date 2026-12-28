@@ -11,6 +11,8 @@ export interface RecentState {
   /** Chemins, ou adresses ssh://hôte/chemin ; le dernier ouvert en tête. */
   recent: string[];
   recentFiles: { folder: string; path: string }[];
+  /** Dossiers ajoutés à un dossier principal, par adresse de celui-ci ; sur le même serveur que lui. */
+  folders?: Record<string, string[]>;
 }
 export interface RecentItem {
   label: string;
@@ -37,17 +39,30 @@ export function recentItems(state: RecentState, current: string | null, home = h
   // Un « & » seul soulignerait la lettre suivante.
   const label = (text: string) => text.replace(/&/g, '&&');
   const short = (path: string) => (path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
+  const others = (folder: string) => state.folders?.[folder] ?? [];
+  const names = (folder: string) => (others(folder).length ? ` + ${others(folder).map((p) => basename(p)).join(', ')}` : '');
   return {
     folders: recentFolders(state).filter((p) => p !== current).map((folder) => {
       const remote = parseRemote(folder);
-      return { label: label(remote ? `${remote.path} [SSH : ${remote.host}]` : short(folder)), target: { folder } };
+      return { label: label(remote ? `${remote.path}${names(folder)} [SSH : ${remote.host}]` : short(folder) + names(folder)), target: { folder } };
     }),
     files: state.recentFiles.filter((f) => available(f.folder, f.path)).map(({ folder, path }) => {
       const remote = parseRemote(folder);
       const root = remote?.path ?? folder;
-      const name = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
+      const other = others(folder).find((p) => path.startsWith(`${p}/`));
+      const name = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : other ? `${basename(other)}/${path.slice(other.length + 1)}` : path;
       const where = folder === current ? '' : ` — ${basename(root) || root}${remote ? ` [SSH : ${remote.host}]` : ''}`;
       return { label: label(name + where), target: { folder, file: path } };
     }),
   };
+}
+
+/** Noms à montrer : celui du dossier, précédé de son parent quand deux dossiers portent le même. */
+export function folderNames(roots: string[]): string[] {
+  const last = (path: string, n: number) => path.split('/').filter(Boolean).slice(-n).join('/') || path;
+  return roots.map((root) => {
+    let n = 1;
+    while (n < root.split('/').length && roots.some((r) => r !== root && last(r, n) === last(root, n))) n++;
+    return last(root, n);
+  });
 }

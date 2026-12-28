@@ -208,6 +208,15 @@ export interface Session {
   split?: { active?: string; focused: boolean; ratio: number };
   breakpoints: { path: string; line: number; condition?: string }[];
 }
+/** Dossier de l'espace de travail. Le premier est le principal : celui des réglages, de Git, des langages et des tests. */
+export interface Folder {
+  root: string;
+  /** Unique dans l'espace de travail. */
+  name: string;
+  trusted: boolean;
+  /** Introuvable à l'ouverture ; gardé, car il peut revenir (disque amovible). */
+  missing?: boolean;
+}
 /** Lien du menu Fichier : un dossier, ou un fichier de ce dossier. */
 /** Conteneur PostgreSQL ; `own` : celui des tests du dossier ouvert. */
 export interface DbServer {

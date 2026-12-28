@@ -2,7 +2,7 @@ import type { Problem } from './lsp';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
 import * as monaco from 'monaco-editor';
-import { api, on, pathOf, relative, workspace } from './context';
+import { api, on, pathOf, shownPath, workspace } from './context';
 import type { FileLink } from '../shared/file-links';
 import type { Task } from '../shared/types';
 import { DatabaseView } from './database';
@@ -323,7 +323,7 @@ export class Panel {
       const open = () => this.onOpenProblem(pathOf(m.resource), m.startLineNumber, m.startColumn);
       const kind = m.severity === S.Error ? 'error' : m.severity === S.Warning ? 'warning' : 'info';
       return h('div', { class: 'row', tabIndex: 0, title: m.message, onclick: open, onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && open() },
-        icon(kind, `m-${kind}`), h('span', {}, m.message.split('\n')[0]), h('small', {}, `${relative(pathOf(m.resource))}:${m.startLineNumber} · ${m.source ?? ''}`));
+        icon(kind, `m-${kind}`), h('span', {}, m.message.split('\n')[0]), h('small', {}, `${shownPath(pathOf(m.resource))}:${m.startLineNumber} · ${m.source ?? ''}`));
     }) : [h('p', { class: 'hint' }, 'Aucun problème trouvé.')]));
     this.renderTabs();
   }

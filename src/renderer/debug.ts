@@ -3,7 +3,7 @@ import { DapClient, type DebugState } from '../shared/dap';
 import { testCommand } from '../shared/test-command';
 import { splitArgs } from '../shared/text';
 import type { LaunchConfig, Task, TestItem } from '../shared/types';
-import { api, basename, languageOf, on, onWindows, relative, withSlashes, workspace } from './context';
+import { api, basename, inAddedFolder, languageOf, on, onWindows, relative, withSlashes, workspace } from './context';
 import type { EditorArea } from './editor';
 import { attempt, cleanError, h, icon, iconButton, toast } from './ui';
 
@@ -71,6 +71,10 @@ export class DebugView {
     const language = path && languageOf(path);
     if (!path || !language) {
       toast('Ouvrez un fichier Go, Python ou Perl', 'error');
+      return null;
+    }
+    if (inAddedFolder(path)) {
+      toast(`Exécution et débogage ne concernent que le dossier principal, « ${workspace.folders[0].name} »`, 'error');
       return null;
     }
     return { name: basename(path), language, program: path, args: splitArgs(this.args.value) };

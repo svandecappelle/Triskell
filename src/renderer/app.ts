@@ -2,7 +2,7 @@ import '@xterm/xterm/css/xterm.css';
 import * as monaco from 'monaco-editor';
 import 'virtual:seti.css';
 import './style.css';
-import { api, basename, languageOf, on, relative, workspace } from './context';
+import { api, basename, inAddedFolder, languageOf, on, shownPath, workspace } from './context';
 import { DebugView } from './debug';
 import { EditorArea } from './editor';
 import { Explorer } from './explorer';
@@ -24,7 +24,7 @@ import { TestsView } from './tests';
 import { type Keymap, keymapOf, KEYMAPS } from '../shared/keymap';
 import { BUILTIN, SECRET_THEME } from '../shared/themes';
 import { remoteUri } from '../shared/remote';
-import type { RecentTarget, Task } from '../shared/types';
+import type { Folder, RecentTarget, Task } from '../shared/types';
 import { applyTheme as setTheme, currentTheme, onSystemTheme } from './theme';
 import { ToolsView } from './tools';
 import { Zoom } from './zoom';
@@ -144,6 +144,8 @@ explorer.onOpen = (path) => void attempt(() => editors.open(path));
 explorer.onNew = (folder) => editors.newFile(folder);
 editors.suggestFolder = () => explorer.folder;
 explorer.onRenamed = (from, to) => void attempt(() => editors.renamed(from, to));
+explorer.onAddFolder = () => runCommand('folder.add');
+explorer.onRemoveFolder = (root) => void attempt(() => removeFolder(root));
 explorer.onHistory = (path) => (showView('git'), void git.showHistory(path));
 search.onOpen = (path, hit) => void attempt(() => editors.open(path, { line: hit.line, column: hit.column }));
 editors.onActive = (path) => {
@@ -168,7 +170,7 @@ lsp.onState = (states) => {
 };
 panel.onOpenProblem = (path, line, column) => void attempt(() => editors.open(path, { line, column }));
 panel.onOpenLink = (paths, { line, column }) => void attempt(async () => {
-  const path = paths.length > 1 ? await pick('Plusieurs fichiers portent ce nom', paths.map((p) => ({ label: basename(p), detail: relative(p), value: p }))) : paths[0];
+  const path = paths.length > 1 ? await pick('Plusieurs fichiers portent ce nom', paths.map((p) => ({ label: basename(p), detail: shownPath(p), value: p }))) : paths[0];
   if (path) await editors.open(path, { line, column });
 });
 panel.onBeforeTask = () => editors.saveAll(true);
@@ -285,6 +287,26 @@ async function openFolder(path?: string | null): Promise<void> {
   });
 }
 
+/** Ajoute un dossier à côté de celui qui est ouvert, sans rien fermer. */
+async function addFolder(): Promise<void> {
+  const path = await (workspace.remote ? remote.chooseOn(workspace.remote) : api.pickFolder('Ajouter un dossier à l’espace de travail'));
+  if (!path) return;
+  const before = new Set(workspace.folders.map((f) => f.root));
+  await useFolders(await api.addFolder(path));
+  const added = workspace.folders.find((f) => !before.has(f.root));
+  showView('explorer');
+  if (added) await explorer.expand(added.root);
+}
+async function removeFolder(root: string): Promise<void> {
+  if (await editors.closeFolder(root)) await useFolders(await api.removeFolder(root));
+}
+async function useFolders(folders: Folder[]): Promise<void> {
+  workspace.folders = folders;
+  editors.foldersChanged();
+  lsp.foldersChanged();
+  await explorer.refresh();
+}
+
 /** Un fichier récent s'ouvre dans son dossier, qui peut être un autre que celui affiché. */
 async function openRecent({ folder, file }: RecentTarget): Promise<void> {
   const current = () => (workspace.remote ? remoteUri(workspace.remote, workspace.root) : workspace.root);
@@ -313,6 +335,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
     const folder = await remote.choose();
     if (folder) await openFolder(folder);
   } },
+  'folder.add': { label: 'Ajouter un dossier à l’espace de travail…', run: addFolder },
   'go.download': { label: 'Go : télécharger les dépendances', run: downloadGo },
   'folder.reconnect': { label: 'Rétablir la connexion SSH', run: () => workspace.remote && openFolder(remoteUri(workspace.remote, workspace.root)) },
   'folder.ports': { label: 'Rediriger un port du serveur (SSH)…', run: () => ports.show() },
@@ -327,7 +350,12 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'view.search': { label: 'Rechercher dans le projet', keys: 'ctrl+shift+f', run: () => openSearch(false) },
   'view.replace': { label: 'Remplacer dans le projet', keys: 'ctrl+shift+h', run: () => openSearch(true) },
   'view.git': { label: 'Afficher Git', run: () => showView('git') },
-  'git.history': { label: 'Historique Git du fichier actif', run: () => editors.path && (showView('git'), git.showHistory(editors.path)) },
+  'git.history': { label: 'Historique Git du fichier actif', run: () => {
+    if (!editors.path) return;
+    if (inAddedFolder(editors.path)) return toast(`Git ne concerne que le dossier principal, « ${workspace.folders[0].name} »`);
+    showView('git');
+    return git.showHistory(editors.path);
+  } },
   'git.nextChange': { label: 'Git : modification ou conflit suivant', keys: 'alt+f5', run: () => editors.goToConflict(1) || annotations.goToChange(1) },
   'git.previousChange': { label: 'Git : modification ou conflit précédent', keys: 'shift+alt+f5', run: () => editors.goToConflict(-1) || annotations.goToChange(-1) },
   'git.lineCommit': { label: 'Git : voir le commit de la ligne', run: () => annotations.openCommit() },
@@ -455,7 +483,7 @@ async function createTheme(): Promise<void> {
 }
 
 async function goToFile(): Promise<void> {
-  const files = api.allFiles().then((all) => all.map((f) => ({ label: basename(f), detail: relative(f), value: f })));
+  const files = api.allFiles().then((all) => all.map((f) => ({ label: basename(f), detail: shownPath(f), value: f })));
   const path = await pick('Nom du fichier', files);
   if (path) await editors.open(path);
 }
@@ -470,7 +498,7 @@ async function goToSymbol(): Promise<void> {
     found = all;
     return all.map((s, i) => ({
       label: s.name,
-      detail: `${s.container ? `${s.container} · ` : ''}${relative(s.path)}:${s.line}`,
+      detail: `${s.container ? `${s.container} · ` : ''}${shownPath(s.path)}:${s.line}`,
       // « Calc.add » comme « Calc::add » trouvent une fonction Perl.
       search: s.container ? `${s.container}.${s.name}${languageOf(s.path) === 'perl' ? ` ${s.container}::${s.name}` : ''}` : s.name,
       icon: `symbol-${s.kind === 'struct' ? 'structure' : s.kind}`,

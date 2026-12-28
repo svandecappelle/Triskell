@@ -1,6 +1,6 @@
 /** Recherche et remplacement dans le projet. */
 import { expand, type FileHits, fingerprint, type Hit, replaceHits, type SearchOptions } from '../shared/search';
-import { api, relative } from './context';
+import { api, shownPath } from './context';
 import type { EditorArea } from './editor';
 import { attempt, cleanError, h, iconButton, toast } from './ui';
 
@@ -96,7 +96,7 @@ export class SearchView {
     this.replaceAll.title = this.truncated ? 'Trop d’occurrences pour toutes les vérifier : précisez la recherche' : '';
     this.undoButton.disabled = !this.history.length || this.busy;
     this.results.replaceChildren(...this.found.flatMap((file) => [
-      h('div', { class: 'row search-file', title: file.path }, h('span', {}, relative(file.path)), h('small', {}, String(file.hits.length)), this.actions(file, file.hits, 'dans ce fichier')),
+      h('div', { class: 'row search-file', title: file.path }, h('span', {}, shownPath(file.path)), h('small', {}, String(file.hits.length)), this.actions(file, file.hits, 'dans ce fichier')),
       ...file.hits.map((hit) => h('div', {
         class: 'row search-hit', tabIndex: 0,
         onclick: () => this.onOpen(file.path, hit),
@@ -151,7 +151,7 @@ export class SearchView {
           file.hits = next.rest;
           file.hash = fingerprint(next.text);
         } catch (e) {
-          failures.push(`${relative(file.path)} : ${reason(e)}`);
+          failures.push(`${shownPath(file.path)} : ${reason(e)}`);
         }
       }
     } finally {
@@ -176,7 +176,7 @@ export class SearchView {
         await this.rewrite(path, (text) => {
           if (text !== after) throw new Error('modifié depuis le remplacement');
           return { text: before, edits: [{ start: 0, end: text.length, text: before }] };
-        }).catch((e) => failures.push(`${relative(path)} : ${reason(e)}`));
+        }).catch((e) => failures.push(`${shownPath(path)} : ${reason(e)}`));
       }
     } finally {
       this.busy = false;

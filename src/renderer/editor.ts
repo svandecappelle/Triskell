@@ -5,7 +5,7 @@ import { BUILTIN, COLOR_KEYS, SECRET_THEME, SYNTAX_KEYS } from '../shared/themes
 import { parseConflicts } from '../shared/conflicts';
 import type { Edit } from '../shared/search';
 import type { Session } from '../shared/types';
-import { api, basename, isAbsolute, isUntitled, languageOf, onWindows, pathOf, titleOf, untitled, withSlashes, workspace } from './context';
+import { api, basename, folderOf, isAbsolute, isUntitled, languageOf, onWindows, pathOf, titleOf, untitled, withSlashes, workspace } from './context';
 import { type Doc, Group, isReadOnly, type Tab } from './editor-group';
 import { disposeMerge, type Merge } from './merge';
 import { ask, attempt, cleanError, h, resizable, toast } from './ui';
@@ -566,7 +566,7 @@ export class EditorArea {
   /** Demande où ranger un nouveau fichier, l'écrit, et met le vrai fichier à sa place. Rien si l'utilisateur renonce. */
   private async saveNew(doc: Doc): Promise<Doc | undefined> {
     for (let value = doc.folder ?? ''; ; ) {
-      const answer = await ask(`Enregistrer « ${titleOf(doc.path)} » sous (chemin dans le projet)`, value);
+      const answer = await ask(`Enregistrer « ${titleOf(doc.path)} » sous (chemin dans ${workspace.folders.length > 1 ? `« ${workspace.folders[0].name} », ou chemin complet` : 'le projet'})`, value);
       if (answer === null || doc.model.isDisposed()) return;
       value = answer.trim();
       const name = (onWindows() ? withSlashes(value) : value).replace(/^\.\//, '');
@@ -625,6 +625,30 @@ export class EditorArea {
     this.changed();
   }
 
+  /** Ferme les onglets d'un dossier qu'on retire. Faux si l'utilisateur en garde un. */
+  async closeFolder(root: string): Promise<boolean> {
+    for (const g of [...this.groups]) {
+      for (const tab of g.tabs.filter((t) => t.path.startsWith(`${root}/`))) {
+        await this.requestClose(tab, g);
+        if (g.tabs.includes(tab)) return false;
+      }
+    }
+    return true;
+  }
+
+  /** Un dossier a été ajouté ou retiré : ses fichiers ouverts deviennent modifiables, ou ne le sont plus. */
+  foldersChanged(): void {
+    for (const doc of this.docs.values()) {
+      if (isUntitled(doc.path)) {
+        if (doc.folder && isAbsolute(doc.folder) && !folderOf(doc.folder)) doc.folder = '';
+      } else doc.readOnly = isReadOnly(doc.path);
+    }
+    for (const g of this.groups) {
+      if (g.active?.doc) g.editor.updateOptions({ readOnly: g.active.doc.readOnly });
+      g.renderTabs();
+    }
+  }
+
   closeAll(): void {
     for (const g of this.groups) {
       g.active = undefined;
@@ -655,10 +679,13 @@ export class EditorArea {
       if (!tab) continue;
       g.saveView();
       const wasActive = tab === g.active;
+      const focused = g.editor.hasTextFocus();
       const at = g.tabs.indexOf(tab);
       g.remove(tab, false);
       const added = g.add({ key: path, path, doc: next, view: tab.view }, at);
       if (wasActive) g.show(added);
+      // Changer de texte fait perdre le curseur : on doit pouvoir continuer à écrire.
+      if (focused) g.editor.focus();
       disposeMerge(tab.merge);
     }
     this.release(doc);

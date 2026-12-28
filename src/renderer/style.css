@@ -63,6 +63,7 @@ textarea { resize: vertical; }
 .row small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .row:hover { background: var(--hover); }
 .row.selected { background: var(--selection); }
+.row.root { font-weight: 600; } .row.root small { font-weight: 400; margin-left: auto; } .row.root.missing { opacity: .6; }
 .row.static { cursor: default; }
 .row.nested { padding-left: 30px; }
 .row-actions { margin-left: auto; display: none; }
