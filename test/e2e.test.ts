@@ -1068,6 +1068,102 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect([...again.errors, ...last.errors]).toEqual([]);
   });
 
+  test('plusieurs dossiers et Git : une partie par dépôt, marge, blame et historique du bon dépôt', async (ctx) => {
+    const repo = (branch: string, files: Record<string, string>) => {
+      const root = small(files);
+      for (const args of [['init', '-q', '-b', branch], ['config', 'user.email', 't@example.com'], ['config', 'user.name', `Auteur ${branch}`], ['config', 'commit.gpgsign', 'false'], ['add', '-A'], ['commit', '-qm', `départ ${branch}`]]) sh(root, 'git', ...args);
+      return root;
+    };
+    const [a, b] = [repo('un', { 'a.txt': 'a1\na2\n' }), repo('deux', { 'b.txt': 'b1\nb2\n' })];
+    const nameB = b.split('/').pop()!;
+    const { app, page, errors, shot } = await launch(ctx, a);
+    const add = async (path: string) => {
+      await app.evaluate(({ dialog }, p) => {
+        dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as any;
+      }, path);
+      await page.evaluate(() => (window as any).__triskell.runCommand('folder.add'));
+      await page.waitForSelector(`.tree .row.root:has-text("${path.split('/').pop()}")`);
+    };
+    const branch = page.locator('.status button:has(.codicon-git-branch)');
+    await openFile(page, 'a.txt');
+    await until(async () => (await branch.innerText()).trim() === 'un', 'branche seule');
+    await page.click('.activity [title="Git"]');
+    await page.waitForSelector('.git-history .row.commit:has-text("départ un")');
+    // Un seul dossier : rien de plus à l'écran.
+    expect(await page.locator('.repo-line:visible').count()).toBe(0);
+    await page.click('.activity [title="Explorateur"]');
+    await add(b);
+    await openFile(page, 'b.txt');
+    await until(async () => (await branch.innerText()).trim() === `${nameB} : deux`, 'branche du fichier affiché');
+    // Auteur de la ligne, puis marque de la marge, dans le second dépôt.
+    await page.waitForSelector('.blame-inline:has-text("Auteur deux")');
+    await cursor(page, 1);
+    await page.keyboard.type('neuf ');
+    await page.waitForSelector('.git-mark.git-modified');
+    await page.keyboard.press('Control+s');
+    writeFileSync(join(a, 'a.txt'), 'a1 changé\na2\n');
+
+    await page.click('.activity [title="Git"]');
+    const part = (n: number) => page.locator('.repo').nth(n);
+    await part(0).locator('.git-changes .row:has-text("a.txt")').waitFor();
+    await part(1).locator('.git-changes .row:has-text("b.txt")').waitFor();
+    expect(await part(0).locator('.git-changes .row').count()).toBe(1);
+    expect((await part(1).locator('.repo-line').innerText()).replace(/\s+/g, ' ')).toContain('deux · 1 modif.');
+    await shot('git-plusieurs');
+    await part(1).locator('.git-changes .row').click();
+    await page.waitForSelector('.diff-tools:has-text("Bloc 1 sur 1")');
+    // Valider dans le second ne touche pas au premier.
+    await part(0).locator('textarea').fill('message gardé');
+    await part(1).locator('textarea').fill('commit deux');
+    await part(1).locator('button:has-text("Tout valider")').click();
+    await until(() => sh(b, 'git', 'log', '-1', '--format=%s').trim() === 'commit deux', 'commit');
+    await part(1).locator('.git-changes .row').waitFor({ state: 'detached' });
+    expect(sh(a, 'git', 'log', '-1', '--format=%s').trim()).toBe('départ un');
+    expect(await part(0).locator('textarea').inputValue()).toBe('message gardé');
+    expect(await part(0).locator('.git-changes .row').count()).toBe(1);
+
+    // Historique d'un fichier ajouté, depuis l'explorateur ; puis repli de la partie.
+    await page.click('.activity [title="Explorateur"]');
+    await page.click('.tree .row:has-text("b.txt")', { button: 'right' });
+    await page.click('.context-menu >> text=Historique Git');
+    await part(1).locator('.git-history .row.commit:has-text("départ deux")').waitFor();
+    await part(1).locator('.repo-line .group').click();
+    expect(await part(1).locator('textarea').isVisible()).toBe(false);
+    expect(await part(0).locator('textarea').isVisible()).toBe(true);
+
+    // La commande agit sur le dépôt du fichier affiché, et le dit.
+    await openFile(page, 'b.txt');
+    await page.evaluate(() => (window as any).__triskell.runCommand('git.branch'));
+    await page.fill(`.pick input[placeholder^="${nameB}"]`, 'Nouvelle');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.pick input[placeholder*="Nom de la nouvelle branche"]');
+    await page.keyboard.type('trois');
+    await page.keyboard.press('Enter');
+    await until(() => sh(b, 'git', 'branch', '--show-current').trim() === 'trois', 'branche créée');
+    expect(sh(a, 'git', 'branch', '--show-current').trim()).toBe('un');
+    await until(async () => (await branch.innerText()).trim() === `${nameB} : trois`, 'barre d’état');
+    expect(errors).toEqual([]);
+  });
+
+  test('plusieurs dossiers d’un même dépôt Git : une seule partie', async (ctx) => {
+    const top = tempDir('triskell-mono-');
+    for (const d of ['api', 'web']) {
+      mkdirSync(join(top, d));
+      writeFileSync(join(top, d, `${d}.txt`), 'x\n');
+    }
+    sh(top, 'git', 'init', '-q', '-b', 'mono');
+    const home = tempDir('triskell-home-');
+    const [api, web] = [join(top, 'api'), join(top, 'web')];
+    writeFileSync(join(home, 'state.json'), JSON.stringify({ trusted: [api, web], recent: [], folders: { [api]: [web] } }));
+    const { page, errors } = await launch(ctx, api, { home });
+    await page.waitForSelector('.tree .row.root:has-text("web")');
+    await page.click('.activity [title="Git"]');
+    await page.waitForSelector('.repo-line:visible:has-text("api, web")');
+    await until(async () => (await page.locator('.repo-line:visible').count()) === 1, 'une seule partie');
+    await until(async () => (await page.locator('.git-changes .row:visible').count()) === 2, 'fichiers des deux dossiers');
+    expect(errors).toEqual([]);
+  });
+
   test('nouveau fichier : onglet immédiat, double-clic, texte gardé, nom demandé à l’enregistrement', async (ctx) => {
     const root = project();
     const first = await launch(ctx, root);
@@ -2945,6 +3041,11 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     await page.keyboard.press('Control+s');
     await until(() => readFileSync(join(other, 'autre.txt'), 'utf8') === 'modifié ailleurs\n', 'enregistré sur le serveur');
     await until(() => existsSync(join(home, 'sessions')) && readdirSync(join(home, 'sessions')).some((f) => readFileSync(join(home, 'sessions', f), 'utf8').includes('autre.txt')), 'session');
+    sh(other, 'git', 'init', '-q', '-b', 'distante');
+    await page.click('.activity [title="Git"]');
+    await page.click('.view:not([hidden]) > header [title="Actualiser"]');
+    await page.locator('.repo').nth(1).locator('.git-changes .row:has-text("autre.txt")').waitFor();
+    await page.waitForSelector(`.status button:has-text("${name} : distante")`);
     expect(errors).toEqual([]);
     await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
     const again = await launch(ctx, `ssh://essai${root}`, { env: server.env, wait: false, home });
@@ -3040,7 +3141,7 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
 
     const { items } = await call('testDiscover');
     expect(items.map((i: any) => i.language)).toEqual(expect.arrayContaining(['go', 'python', 'perl']));
-    expect((await call('gitStatus')).files.map((f: any) => f.path)).toContain('app.py');
+    expect((await call('gitStatus', root)).files.map((f: any) => f.path)).toContain('app.py');
     await call('trashEntry', join(root, 'venu-d-ailleurs.txt'));
     expect(existsSync(join(server.home, '.local/share/Trash/files/venu-d-ailleurs.txt'))).toBe(true);
 

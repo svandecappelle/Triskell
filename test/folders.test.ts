@@ -74,3 +74,24 @@ test('noms des dossiers, et récents', () => {
   expect(items.files[0].label).toBe(`${name}/b.go`);
   expect(recentItems({ recent: [a], recentFiles: [], folders: { [a]: [b] } }, null, '/aucun').folders[0].label).toBe(`${a} + ${name}`);
 });
+
+test('Git : chaque dossier a son dépôt, et sa confiance', async () => {
+  const [a, b] = [folder({ 'a.txt': 'a' }), folder({ 'b.txt': 'b' })];
+  sh(a, 'git', 'init', '-q', '-b', 'un');
+  sh(b, 'git', 'init', '-q', '-b', 'deux');
+  const { methods, control } = createWorkspace({ emit: () => {}, trash: async () => {}, userSettings: () => ({}) });
+  try {
+    control.open(a, true);
+    expect(() => methods.gitStatus(b)).toThrow('pas ouvert');
+    await expect(methods.gitStage(b, ['b.txt'])).rejects.toThrow('pas ouvert');
+    control.addFolder(b, false);
+    expect(() => methods.gitStatus(b)).toThrow('non approuvé');
+    control.addFolder(b, true);
+    expect([(await methods.gitStatus(a)).branch, (await methods.gitStatus(b)).branch]).toEqual(['un', 'deux']);
+    await methods.gitStage(b, ['b.txt']);
+    expect((await methods.gitStatus(b)).files).toMatchObject([{ path: 'b.txt', staged: true }]);
+    expect((await methods.gitStatus(a)).files).toMatchObject([{ path: 'a.txt', staged: false }]);
+  } finally {
+    control.close();
+  }
+});

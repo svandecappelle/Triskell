@@ -15,6 +15,11 @@ const bridge = (window as unknown as { triskell: Bridge }).triskell;
 export const api = new Proxy({} as Remote<Api> & { setDirty(n: number): Promise<void>; readyToClose(saved: boolean): Promise<void>; initialFolder(): Promise<string | null> }, {
   get: (_t, method: string) => (...args: unknown[]) => bridge.call(method, args),
 });
+type Git = { [K in keyof Api as K extends `git${string}` ? K : never]: Api[K] extends (at: string, ...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : never };
+/** Les méthodes Git de `api`, pour le dépôt d'un des dossiers ouverts. */
+export const gitAt = (folder: string) => new Proxy({} as Git, {
+  get: (_t, method: string) => (...args: unknown[]) => bridge.call(method, [folder, ...args]),
+});
 export function on<K extends keyof MainEvents>(event: K, callback: (payload: MainEvents[K]) => void): void {
   bridge.on(event, callback);
 }
@@ -23,7 +28,7 @@ export const workspace = { root: '', name: '', trusted: false, remote: null as s
 
 /** Dossier de l'espace de travail qui contient ce chemin. */
 export const folderOf = (path: string): Folder | undefined => workspace.folders.find((f) => path === f.root || path.startsWith(`${f.root}/`));
-/** Dans un dossier ajouté : Git, langages, tests et exécution ne s'en occupent pas encore. */
+/** Dans un dossier ajouté : langages, tests et exécution ne s'en occupent pas encore. */
 export const inAddedFolder = (path: string) => workspace.folders.indexOf(folderOf(path)!) > 0;
 
 /** Chemin d'une adresse de Monaco, écrit comme partout dans Triskell : « C:/projet », même sous Windows. */

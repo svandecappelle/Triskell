@@ -2,7 +2,7 @@ import '@xterm/xterm/css/xterm.css';
 import * as monaco from 'monaco-editor';
 import 'virtual:seti.css';
 import './style.css';
-import { api, basename, inAddedFolder, languageOf, on, shownPath, workspace } from './context';
+import { api, basename, languageOf, on, shownPath, workspace } from './context';
 import { DebugView } from './debug';
 import { EditorArea } from './editor';
 import { Explorer } from './explorer';
@@ -151,11 +151,12 @@ search.onOpen = (path, hit) => void attempt(() => editors.open(path, { line: hit
 editors.onActive = (path) => {
   void explorer.reveal(path);
   updateCursor();
+  showBranch();
   if (path) void api.fileShown(path);
 };
 editors.onSaved = (path) => {
   lsp.saved(path);
-  void git.refresh();
+  void git.refresh([path]);
   if (path.endsWith('/settings.json') && /\.?triskell\/settings\.json$/.test(path)) void loadSettings().then(() => attempt(() => lsp.restart()));
 };
 editors.formatter = async (model) => {
@@ -195,11 +196,16 @@ debug.onState = (state) => {
   }
 };
 annotations.onOpenChange = (path, line) => void git.openChange(path, line);
-annotations.onCommit = (commit) => (showView('git'), void git.showCommit(commit));
-git.onStatus = (s) => {
-  annotations.update(s);
-  status.branch.replaceChildren(...(s.repo ? [icon('git-branch'), `${s.branch}${s.files.length ? '*' : ''}${s.ahead ? ` ↑${s.ahead}` : ''}${s.behind ? ` ↓${s.behind}` : ''}`] : []));
+annotations.onCommit = (commit, path) => (showView('git'), void git.showCommit(commit, path));
+git.onStatus = (changed) => {
+  annotations.update(git.repositories, changed);
+  showBranch();
 };
+/** Branche du fichier affiché. */
+function showBranch(): void {
+  const { name, status: s } = git.shown ?? {};
+  status.branch.replaceChildren(...(s?.repo ? [icon('git-branch'), `${name ? `${name} : ` : ''}${s.branch}${s.files.length ? '*' : ''}${s.ahead ? ` ↑${s.ahead}` : ''}${s.behind ? ` ↓${s.behind}` : ''}`] : []));
+}
 tests.onOutput = (text) => (panel.setOutput(text), panel.show('output'));
 tests.onCommand = (task) => panel.runTests(task);
 tests.onSettings = loadSettings;
@@ -236,7 +242,7 @@ on('fs-changed', (paths) => {
   if (paths.includes(`${workspace.root}/.triskell/settings.json`)) void loadSettings();
   void explorer.changed(paths);
   void editors.externalChange(paths);
-  void git.refresh();
+  void git.refresh(paths);
   lsp.filesChanged(paths);
 });
 
@@ -271,7 +277,8 @@ async function openFolder(path?: string | null): Promise<void> {
     tests.reset();
     git.reset();
     search.reset();
-    annotations.update();
+    annotations.update([]);
+    status.branch.replaceChildren();
     Object.assign(workspace, opened);
     remote.opened();
     status.remote.replaceChildren(...(opened.remote ? [icon('remote'), `SSH : ${opened.remote}`] : []));
@@ -282,7 +289,7 @@ async function openFolder(path?: string | null): Promise<void> {
     showView('explorer');
     await explorer.reset();
     await session.restore();
-    void git.refresh();
+    void git.foldersChanged();
     await lsp.restart();
   });
 }
@@ -304,6 +311,7 @@ async function useFolders(folders: Folder[]): Promise<void> {
   workspace.folders = folders;
   editors.foldersChanged();
   lsp.foldersChanged();
+  void git.foldersChanged().then(() => annotations.update(git.repositories));
   await explorer.refresh();
 }
 
@@ -352,7 +360,6 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'view.git': { label: 'Afficher Git', run: () => showView('git') },
   'git.history': { label: 'Historique Git du fichier actif', run: () => {
     if (!editors.path) return;
-    if (inAddedFolder(editors.path)) return toast(`Git ne concerne que le dossier principal, « ${workspace.folders[0].name} »`);
     showView('git');
     return git.showHistory(editors.path);
   } },

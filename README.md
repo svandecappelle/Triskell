@@ -126,7 +126,8 @@ Menu **Fichier**, « Dossiers récents » et « Fichiers récents », y compris 
 **Fichier > Ajouter un dossier à l'espace de travail** (ou l'icône de l'explorateur) ouvre un projet de plus à côté du premier, sans rien fermer. Le clic droit sur un dossier ajouté permet de le retirer : ses fichiers restent sur le disque.
 
 - Explorateur, édition, recherche et remplacement, Ctrl+P et Ctrl+T couvrent tous les dossiers ; les chemins commencent alors par le nom du dossier.
-- Le premier est le dossier **principal** : Git, complétion, Problèmes, tests, tâches, débogage et réglages ne concernent pour l'instant que lui.
+- **Git** : la vue a une partie par dépôt, avec sa branche, son message de commit et ses boutons. Marge, blame et historique suivent le fichier affiché ; la barre d'état et les commandes de la palette agissent sur son dépôt. Deux dossiers d'un même dépôt partagent la même partie.
+- Le premier est le dossier **principal** : complétion, Problèmes, tests, tâches, débogage et réglages ne concernent pour l'instant que lui.
 - L'ensemble revient en rouvrant le dossier principal, au lancement ou depuis les dossiers récents. Un dossier disparu reste affiché « introuvable ».
 - Tous doivent être sur le poste, ou sur le même serveur SSH. Un dossier ne peut pas en contenir un autre.
 - La confiance est demandée pour chaque dossier. Pour revenir sur un refus, retirez-le puis ajoutez-le à nouveau.

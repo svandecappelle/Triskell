@@ -96,7 +96,7 @@ test('agent : confiance exigée, écriture limitée au dossier, arrêt avec la c
   expect((await call('subfolders', root)).names).toEqual(['lib', 't']);
   await expect(call('folder', join(root, 'app.py'))).rejects.toThrow('pas un dossier');
   await call('open', root, false);
-  await expect(call('gitStatus')).rejects.toThrow('non approuvé');
+  await expect(call('gitStatus', root)).rejects.toThrow('non approuvé');
   await expect(call('termPrepare', 1)).rejects.toThrow('non approuvé');
   await expect(call('writeFile', join(tmp, 'x'), 'x')).rejects.toThrow('Écriture refusée');
   await expect(call('constructor')).rejects.toThrow('Méthode inconnue');

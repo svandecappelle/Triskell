@@ -208,7 +208,7 @@ export interface Session {
   split?: { active?: string; focused: boolean; ratio: number };
   breakpoints: { path: string; line: number; condition?: string }[];
 }
-/** Dossier de l'espace de travail. Le premier est le principal : celui des réglages, de Git, des langages et des tests. */
+/** Dossier de l'espace de travail. Le premier est le principal : celui des réglages, des langages et des tests. */
 export interface Folder {
   root: string;
   /** Unique dans l'espace de travail. */

@@ -1,5 +1,5 @@
 import type { Entry } from '../shared/types';
-import { api, basename, dirname, folderOf, inAddedFolder, isAbsolute, relative, shownPath, workspace } from './context';
+import { api, basename, dirname, folderOf, isAbsolute, relative, shownPath, workspace } from './context';
 import { fileIconElement } from './file-icon';
 import { ask, attempt, contextMenu, h, icon, iconButton } from './ui';
 
@@ -108,7 +108,7 @@ export class Explorer {
         class: `row root ${f.missing ? 'missing' : ''} ${f.root === this.selected ? 'selected' : ''}`,
         role: 'treeitem',
         tabIndex: 0,
-        title: `${f.root}${i === 0 ? '\nDossier principal : Git, langages, tests, tâches et débogage' : ''}`,
+        title: `${f.root}${i === 0 ? '\nDossier principal : langages, tests, tâches et débogage' : ''}`,
         ariaExpanded: String(open),
         style: 'padding-left:8px',
         onclick: () => void this.activate(entry),
@@ -195,7 +195,7 @@ export class Explorer {
       { label: 'Nouveau dossier…', run: () => void this.createFolder() },
       { label: 'Renommer…', run: () => void this.rename(e) },
       { label: 'Copier le chemin relatif', run: () => void navigator.clipboard.writeText(e.path.slice(folderOf(e.path)!.root.length + 1)) },
-      ...(e.dir || inAddedFolder(e.path) ? [] : [{ label: 'Historique Git', run: () => this.onHistory(e.path) }]),
+      ...(e.dir ? [] : [{ label: 'Historique Git', run: () => this.onHistory(e.path) }]),
       { label: 'Mettre à la corbeille', run: () => void this.trash(e) },
     ]);
   }

@@ -1,11 +1,10 @@
 /** Dans l'éditeur : lignes modifiées depuis l'index (marge) et auteur des lignes (blame). */
 import * as monaco from 'monaco-editor';
 import { diffLines, type LineChange } from '../shared/line-diff';
-import type { GitBlameCommit, GitStatus } from '../shared/types';
-import { api } from './context';
+import type { GitBlameCommit } from '../shared/types';
 import type { EditorArea } from './editor';
 import type { Group } from './editor-group';
-import { ago } from './git';
+import { ago, type Repository } from './git';
 import { toast } from './ui';
 
 const NBSP = '\u00a0';
@@ -18,8 +17,8 @@ const shown = { inline: localStorage.getItem('blame-inline') !== 'off', column: 
 /** Un même réglage et un même état Git pour chaque côté de l'éditeur. */
 export class Annotations {
   onOpenChange: (path: string, line: number) => void = () => {};
-  onCommit: (commit: GitBlameCommit) => void = () => {};
-  status?: GitStatus;
+  onCommit: (commit: GitBlameCommit, path: string) => void = () => {};
+  private repositories: Repository[] = [];
   private readonly sides: Side[] = [];
 
   constructor(private readonly editors: EditorArea) {
@@ -27,10 +26,13 @@ export class Annotations {
   }
 
   /** L'index, la branche ou le dossier a changé. */
-  update(status?: GitStatus): void {
-    this.status = status?.repo ? status : undefined;
-    for (const s of this.sides) void s.refresh();
+  update(repositories: Repository[], changed?: Repository): void {
+    this.repositories = repositories;
+    // Un autre dépôt n'a rien changé au fichier affiché.
+    for (const s of this.sides) if (!changed || !s.repository || s.repository.git === changed.git) void s.refresh();
   }
+  /** Dépôt du fichier : le plus proche, si l'un en contient un autre. */
+  repositoryOf = (path: string) => this.repositories.filter((r) => path.startsWith(`${r.status.root}/`)).sort((a, b) => b.status.root.length - a.status.root.length)[0] as Repository | undefined;
   private get side(): Side {
     return this.sides.find((s) => s.group === this.editors.focused)!;
   }
@@ -89,10 +91,10 @@ class Side {
   async refresh(): Promise<void> {
     const request = ++this.request;
     const model = this.group.editor.getModel();
-    const path = this.relative();
+    const { source } = this;
     if (this.base?.model !== model) this.base = undefined;
     if (this.blame?.model !== model) this.blame = undefined;
-    const text = model && path !== null ? await api.gitBase(path).catch(() => null) : null;
+    const text = model && source ? await source.git.gitBase(source.path).catch(() => null) : null;
     if (request !== this.request) return;
     this.base = model && text !== null ? { model, lines: text.split(/\r?\n/) } : undefined;
     this.drawChanges();
@@ -101,9 +103,13 @@ class Side {
     this.scheduleBlame(0);
   }
 
-  private relative(): string | null {
-    const { path } = this.group;
-    return path && this.owner.status && path.startsWith(`${this.owner.status.root}/`) ? path.slice(this.owner.status.root.length + 1) : null;
+  get repository(): Repository | undefined {
+    return this.group.path ? this.owner.repositoryOf(this.group.path) : undefined;
+  }
+  /** Fichier affiché, dans son dépôt. */
+  private get source(): { git: Repository['git']; path: string } | undefined {
+    const { repository } = this;
+    return repository && { git: repository.git, path: this.group.path!.slice(repository.status.root.length + 1) };
   }
 
   // ---- marge ----
@@ -151,10 +157,10 @@ class Side {
 
   private async loadBlame(): Promise<void> {
     const model = this.group.editor.getModel();
-    const path = this.relative();
-    if (!model || path === null || this.base?.model !== model) return;
+    const { source } = this;
+    if (!model || !source || this.base?.model !== model) return;
     const version = model.getVersionId();
-    const found = await api.gitBlame(path, model.getValue()).catch(() => null);
+    const found = await source.git.gitBlame(source.path, model.getValue()).catch(() => null);
     // Le texte ou l'onglet a pu changer entre-temps : une autre demande suit.
     if (model !== this.group.editor.getModel() || version !== model.getVersionId()) return;
     this.blame = found ? { model, version, ...found } : undefined;
@@ -208,6 +214,6 @@ class Side {
     const commit = this.commitAt(this.group.editor.getPosition()?.lineNumber ?? 1);
     if (!commit) toast('Auteur inconnu pour cette ligne');
     else if (!commit.hash) toast('Cette ligne n’est pas encore validée');
-    else this.owner.onCommit(commit);
+    else this.owner.onCommit(commit, this.group.path!);
   }
 }

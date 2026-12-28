@@ -65,6 +65,13 @@ export function createWorkspace(host: WorkspaceHost) {
   };
   /** Le dossier principal, puis ceux qu'on lui a ajoutés. */
   const everywhere = () => [{ root: workspace(), trusted, symbols: symbols! }, ...extras];
+  /** Un des dossiers ouverts, approuvé lui aussi. */
+  const trustedFolder = (at: string) => {
+    const f = everywhere().find((x) => x.root === at);
+    if (!f) throw new Error('Ce dossier n’est pas ouvert');
+    if (!f.trusted) throw new Error('Dossier non approuvé : fonction désactivée');
+    return at;
+  };
   const everyFile = async () => (await Promise.all(everywhere().map((f) => files.allFiles(f.root)))).flat();
   const watch = (folder: string) => files.watchTree(folder, (paths) => {
     fileList = undefined;
@@ -230,46 +237,46 @@ export function createWorkspace(host: WorkspaceHost) {
     containerLogs: (id: string, times: boolean, since?: string) => containerLogs(trustedRoot(), id, times, since),
     containerShell: (id: string, name: string) => containerShell(trustedRoot(), id, name),
 
-    // ---- git ----
-    gitStatus: () => git.status(trustedRoot()),
-    gitInit: () => git.init(trustedRoot()),
-    gitStage: async (paths: string[]) => git.stage(await gitRoot(), paths),
-    gitUnstage: async (paths: string[]) => git.unstage(await gitRoot(), paths),
-    gitDiscard: async (paths: string[]) => git.discard(await gitRoot(), paths),
-    gitTrash: async (path: string) => host.trash(writable(join(await gitRoot(), path))),
-    gitCommit: async (message: string, amend: boolean) => git.commit(await gitRoot(), message, amend),
-    gitLastMessage: async () => git.lastMessage(await gitRoot()),
-    gitUndoCommit: async () => git.undoCommit(await gitRoot()),
-    gitLog: async (options: { limit?: number; all?: boolean; path?: string }) => git.log(await gitRoot(), options),
-    gitShow: async (hash: string) => git.show(await gitRoot(), hash),
-    gitCherryPick: async (hash: string) => git.cherryPick(await gitRoot(), hash),
-    gitRevert: async (hash: string) => git.revert(await gitRoot(), hash),
-    gitBranches: async () => git.branches(await gitRoot()),
-    gitCheckout: async (branch: string, remote: boolean) => (remote ? git.checkoutRemote : git.checkout)(await gitRoot(), branch),
-    gitCreateBranch: async (branch: string, from?: string) => git.createBranch(await gitRoot(), branch, from),
-    gitRenameBranch: async (from: string, to: string) => git.renameBranch(await gitRoot(), from, to),
-    gitDeleteBranch: async (branch: string, force: boolean) => git.deleteBranch(await gitRoot(), branch, force),
-    gitMerge: async (branch: string) => git.merge(await gitRoot(), branch),
-    gitRemotes: async () => git.remotes(await gitRoot()),
-    gitAddRemote: async (url: string) => git.addRemote(await gitRoot(), url),
-    gitFetch: async () => git.fetch(await gitRoot()),
-    gitPull: async (mode?: 'ff' | 'merge' | 'rebase') => git.pull(await gitRoot(), mode),
-    gitPush: async () => git.push(await gitRoot()),
-    gitFinish: async (action: 'continue' | 'abort') => git.finish(await gitRoot(), action),
-    gitResolve: async (path: string, side: 'current' | 'incoming') => git.resolve(await gitRoot(), path, side),
-    gitVersions: async (path: string) => git.versions(await gitRoot(), path),
-    gitStashes: async () => git.stashes(await gitRoot()),
-    gitStashPush: async (message: string) => git.stashPush(await gitRoot(), message),
-    gitStashDo: async (action: 'apply' | 'pop' | 'drop', stash: GitStash) => git.stashDo(await gitRoot(), action, stash),
-    gitStashShow: async (hash: string) => git.stashShow(await gitRoot(), hash),
-    gitContent: async (rev: string, path: string) => git.content(await gitRoot(), rev, path),
-    gitBase: async (path: string) => git.base(await gitRoot(), path),
-    gitBlame: async (path: string, text: string) => git.blame(await gitRoot(), path, text),
-    gitHunks: async (path: string, staged: boolean) => git.hunks(await gitRoot(), path, staged),
-    gitApplyHunk: async (path: string, staged: boolean, id: string, action: 'stage' | 'unstage' | 'discard') => git.applyHunk(await gitRoot(), path, staged, id, action),
+    // ---- git : `at` est le dossier ouvert dont on veut le dépôt ----
+    gitStatus: (at: string) => git.status(trustedFolder(at)),
+    gitInit: (at: string) => git.init(trustedFolder(at)),
+    gitStage: async (at: string, paths: string[]) => git.stage(await gitRoot(at), paths),
+    gitUnstage: async (at: string, paths: string[]) => git.unstage(await gitRoot(at), paths),
+    gitDiscard: async (at: string, paths: string[]) => git.discard(await gitRoot(at), paths),
+    gitTrash: async (at: string, path: string) => host.trash(writable(join(await gitRoot(at), path))),
+    gitCommit: async (at: string, message: string, amend: boolean) => git.commit(await gitRoot(at), message, amend),
+    gitLastMessage: async (at: string) => git.lastMessage(await gitRoot(at)),
+    gitUndoCommit: async (at: string) => git.undoCommit(await gitRoot(at)),
+    gitLog: async (at: string, options: { limit?: number; all?: boolean; path?: string }) => git.log(await gitRoot(at), options),
+    gitShow: async (at: string, hash: string) => git.show(await gitRoot(at), hash),
+    gitCherryPick: async (at: string, hash: string) => git.cherryPick(await gitRoot(at), hash),
+    gitRevert: async (at: string, hash: string) => git.revert(await gitRoot(at), hash),
+    gitBranches: async (at: string) => git.branches(await gitRoot(at)),
+    gitCheckout: async (at: string, branch: string, remote: boolean) => (remote ? git.checkoutRemote : git.checkout)(await gitRoot(at), branch),
+    gitCreateBranch: async (at: string, branch: string, from?: string) => git.createBranch(await gitRoot(at), branch, from),
+    gitRenameBranch: async (at: string, from: string, to: string) => git.renameBranch(await gitRoot(at), from, to),
+    gitDeleteBranch: async (at: string, branch: string, force: boolean) => git.deleteBranch(await gitRoot(at), branch, force),
+    gitMerge: async (at: string, branch: string) => git.merge(await gitRoot(at), branch),
+    gitRemotes: async (at: string) => git.remotes(await gitRoot(at)),
+    gitAddRemote: async (at: string, url: string) => git.addRemote(await gitRoot(at), url),
+    gitFetch: async (at: string) => git.fetch(await gitRoot(at)),
+    gitPull: async (at: string, mode?: 'ff' | 'merge' | 'rebase') => git.pull(await gitRoot(at), mode),
+    gitPush: async (at: string) => git.push(await gitRoot(at)),
+    gitFinish: async (at: string, action: 'continue' | 'abort') => git.finish(await gitRoot(at), action),
+    gitResolve: async (at: string, path: string, side: 'current' | 'incoming') => git.resolve(await gitRoot(at), path, side),
+    gitVersions: async (at: string, path: string) => git.versions(await gitRoot(at), path),
+    gitStashes: async (at: string) => git.stashes(await gitRoot(at)),
+    gitStashPush: async (at: string, message: string) => git.stashPush(await gitRoot(at), message),
+    gitStashDo: async (at: string, action: 'apply' | 'pop' | 'drop', stash: GitStash) => git.stashDo(await gitRoot(at), action, stash),
+    gitStashShow: async (at: string, hash: string) => git.stashShow(await gitRoot(at), hash),
+    gitContent: async (at: string, rev: string, path: string) => git.content(await gitRoot(at), rev, path),
+    gitBase: async (at: string, path: string) => git.base(await gitRoot(at), path),
+    gitBlame: async (at: string, path: string, text: string) => git.blame(await gitRoot(at), path, text),
+    gitHunks: async (at: string, path: string, staged: boolean) => git.hunks(await gitRoot(at), path, staged),
+    gitApplyHunk: async (at: string, path: string, staged: boolean, id: string, action: 'stage' | 'unstage' | 'discard') => git.applyHunk(await gitRoot(at), path, staged, id, action),
   };
-  const gitRoot = async () => {
-    const s = await git.status(trustedRoot());
+  const gitRoot = async (at: string) => {
+    const s = await git.status(trustedFolder(at));
     if (!s.repo) throw new Error('Ce dossier n’est pas un dépôt Git');
     return s.root;
   };

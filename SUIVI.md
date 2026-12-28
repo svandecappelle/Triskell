@@ -17,7 +17,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [x] **17. Vue Docker** : conteneurs du poste ou du serveur, journaux, terminal, redémarrage, redirection de port.
 - [ ] **28. Plusieurs dossiers ouverts ensemble** (espace de travail), au même endroit : poste, ou même serveur SSH.
   - [x] étape 1 : ajouter et retirer un dossier, explorateur, édition, recherche, Ctrl+P, symboles, reprise de session
-  - [ ] étape 2 : Git avec un dépôt par dossier (vue, marge, blame, historique)
+  - [x] étape 2 : Git avec un dépôt par dossier (vue, marge, blame, historique)
   - [ ] étape 3 : complétion, Problèmes, tests, tâches, terminal, débogage et réglages de chaque projet ; serveurs de langage lancés au premier fichier ouvert
   - [ ] plus tard, si besoin : mélanger dossiers du poste et dossiers SSH
 - [ ] **18. Requêtes HTTP** : appels écrits dans un fichier `.http`, réponse affichée à côté.
