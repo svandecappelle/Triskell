@@ -43,7 +43,11 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 
 ## Avant de diffuser à l'équipe
 
-- [ ] **9. CI et avis de mise à jour**. *Il faut d'abord un dépôt distant.*
+- [ ] **9. CI et mises à jour** :
+  - [x] avis, téléchargement et installation depuis Triskell
+  - [ ] adresse publique ou interne où déposer les versions
+  - [ ] CI : tests et paquets Linux et Windows à chaque version
+  - [ ] essai de la mise à jour avec l'installateur Windows, et du `.deb` avec un vrai mot de passe
 - [ ] **10. Essais en conditions réelles**, jamais faits jusqu'ici :
   - [ ] installation du `.deb`
   - [ ] gopls

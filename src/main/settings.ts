@@ -9,6 +9,7 @@ export const DEFAULTS: Settings = {
   theme: 'auto',
   themes: {},
   formatOnSave: false,
+  updates: true,
   matrixRain: false,
   keymap: 'default',
   shell: '',

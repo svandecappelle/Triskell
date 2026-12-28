@@ -1,0 +1,3 @@
+- Triskell se met à jour depuis la barre d'état.
+- Plusieurs dossiers ouverts ensemble, chacun avec son dépôt Git, ses langages, ses tests et ses réglages.
+- « Nouveau fichier » ouvre un onglet aussitôt ; le nom n'est demandé qu'à l'enregistrement.

@@ -69,6 +69,20 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 
 \* à installer depuis la vue Outils de langage.
 
+## Mises à jour
+
+Triskell cherche une nouvelle version peu après son lancement, puis toutes les six heures. S'il en trouve une, son numéro apparaît dans la barre d'état : cliquez dessus pour lire les nouveautés, télécharger, puis **Redémarrer et mettre à jour**. Rien n'est téléchargé ni installé sans votre accord, et les onglets et textes non enregistrés reviennent au redémarrage. **Aide > Rechercher une mise à jour…** répond tout de suite, même pour une version ignorée.
+
+| Installation | Mise à jour |
+|---|---|
+| AppImage | le fichier est remplacé sur place, en gardant son nom ; son dossier doit être modifiable |
+| `.deb` | installée par `apt-get`, après le mot de passe administrateur (`pkexec`) |
+| Installateur Windows | *pas encore essayée* |
+| `.zip` Windows, ou cas où le remplacement est impossible | lien vers la page de téléchargement |
+| Depuis les sources | aucune : `git pull`, puis `npm start` |
+
+Pour ne plus chercher : `"updates": false` dans les réglages globaux ; ceux d'un projet n'y changent rien. Seul le paquet construit avec une adresse se met à jour : voir [Développer](#développer).
+
 ## Raccourcis
 
 | | |
@@ -408,6 +422,14 @@ npm run dist:all  # sous Linux : les deux
 ```
 
 `npm run dist -- linux win --dir` choisit les systèmes ; `--dir` s'arrête au dossier de l'application, plus rapide. Linux construit aussi le paquet Windows : un `.zip`, plus un installateur si Wine est présent. Windows ne construit que le sien, et télécharge alors sur nodejs.org le Node.js destiné aux serveurs SSH ; sans réseau, il faudra Node.js 22 sur le serveur. macOS n'est pas pris en charge.
+
+**Publier une version** : changez `version` dans `package.json` et le texte de `NOUVEAUTES.md`, puis :
+
+```sh
+TRISKELL_UPDATE_URL=https://serveur/triskell npm run dist
+```
+
+Déposez ensuite à cette adresse les paquets **et** les fichiers `latest*.yml` de `release/`, ces derniers en dernier. L'adresse est inscrite dans le paquet : sans elle, il ne cherche pas de mise à jour. Les paquets ne sont pas signés ; seules l'adresse, en `https`, et la somme SHA-512 garantissent leur contenu : protégez l'accès en écriture au serveur.
 
 Dans le code, les chemins s'écrivent toujours avec `/` : passer par `src/main/paths.ts`, `spawn.ts` et `which.ts` plutôt que par `node:path` et `node:child_process`.
 

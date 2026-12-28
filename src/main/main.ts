@@ -5,6 +5,7 @@ import { createApi } from './api';
 import { loadShellEnv } from './env';
 import { join, normalize, pathToFileURL, resolve, slash } from './paths';
 import type { RecentItem } from './recent';
+import { createUpdates } from './updates';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'triskell', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 if (process.env.TRISKELL_USER_DATA) app.setPath('userData', process.env.TRISKELL_USER_DATA);
@@ -128,6 +129,14 @@ function menu(window: BrowserWindow, recents?: Recents): Menu {
         { label: 'Outils de développement', role: 'toggleDevTools' },
       ],
     },
+    {
+      label: 'Aide',
+      submenu: [
+        item('Rechercher une mise à jour…', 'update.check'),
+        sep,
+        { label: `Triskell ${app.getVersion()}`, enabled: false },
+      ],
+    },
   ]);
 }
 
@@ -152,7 +161,16 @@ async function start(): Promise<void> {
   Menu.setApplicationMenu(menu(window));
   await envReady;
 
-  const { api, dispose, recents } = createApi(window, app.getPath('userData'), () => Menu.setApplicationMenu(menu(window, recents)));
+  /** Mise à jour prête : ce qui reste à faire une fois la fenêtre fermée, et la réponse à celui qui l'a demandé. */
+  let restarting: { after: () => void; answer: (done: boolean) => void } | undefined;
+  const updates = createUpdates(app.getPath('userData'), (state) => {
+    if (!window.isDestroyed()) window.webContents.send('update', state);
+  }, (after) => new Promise((answer) => {
+    restarting = { after, answer };
+    window.close();
+  }));
+  const { api: own, dispose, recents } = createApi(window, app.getPath('userData'), () => Menu.setApplicationMenu(menu(window, recents)));
+  const api = { ...own, ...updates.methods };
   Menu.setApplicationMenu(menu(window, recents));
   ipcMain.handle('call', async (event, method: string, args: unknown[]) => {
     if (!event.senderFrame?.url.startsWith(`${ORIGIN}/`)) throw new Error('Origine refusée');
@@ -185,6 +203,9 @@ async function start(): Promise<void> {
     if (saved || !dirty || confirmLoss()) {
       closing = true;
       window.close();
+    } else {
+      restarting?.answer(false);
+      restarting = undefined;
     }
   }
   const confirmLoss = (): boolean => {
@@ -198,7 +219,11 @@ async function start(): Promise<void> {
     });
     return choice === 1;
   };
-  window.on('closed', dispose);
+  window.on('closed', () => {
+    updates.dispose();
+    dispose();
+    restarting?.after();
+  });
   await window.loadURL(`${ORIGIN}/index.html`);
 }
 

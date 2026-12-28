@@ -1,6 +1,7 @@
 /**
  * Paquets pour un ou plusieurs systèmes : npm run dist -- [linux] [win] [--arm64] [--dir]
  * Sans système : celui du poste. Linux construit les deux ; Windows, le sien seulement.
+ * TRISKELL_UPDATE_URL : dossier web où seront déposés les paquets et leur « latest*.yml » ; Triskell y cherchera ses mises à jour.
  */
 import { listPackage } from '@electron/asar';
 import { spawnSync } from 'node:child_process';
@@ -49,10 +50,15 @@ const wine = WINDOWS || inPath('wine');
 const formats = { linux: ['deb', 'AppImage'], win: wine ? ['nsis', 'zip'] : ['zip'] };
 const extra = { linux: [], win: wine ? [] : ['-c.win.signAndEditExecutable=false'] };
 
+const updates = process.env.TRISKELL_UPDATE_URL;
+// Les paquets ne sont pas signés : sans https, n'importe qui sur le réseau pourrait en glisser un autre.
+if (updates && !/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:/])/.test(updates)) stop('TRISKELL_UPDATE_URL doit commencer par https://');
+const publish = updates ? ['-c.publish.provider=generic', `-c.publish.url=${updates}`] : [];
+
 if (!run('scripts/build.mjs', [])) stop('La compilation a échoué.');
 for (const target of targets) {
   console.log(`\n── ${NAMES[target]} ${arch} ──`);
-  const params = [`--${target}`, ...(args.includes('--dir') ? ['dir'] : formats[target]), `--${arch}`, '--publish', 'never', `-c.directories.output=${output}`, ...extra[target]];
+  const params = [`--${target}`, ...(args.includes('--dir') ? ['dir'] : formats[target]), `--${arch}`, '--publish', 'never', `-c.directories.output=${output}`, ...publish, ...extra[target]];
   if (!run('node_modules/electron-builder/cli.js', params)) stop(`Échec du paquet ${NAMES[target]}.`);
   // Un motif « files » mal écrit dans package.json embarquerait tout le dossier du projet.
   const folder = `${target}${arch === 'x64' ? '' : `-${arch}`}-unpacked`;

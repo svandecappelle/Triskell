@@ -57,6 +57,8 @@ export interface Settings {
   theme: string;
   themes: Record<string, CustomTheme>;
   formatOnSave: boolean;
+  /** Chercher les nouvelles versions de Triskell ; lu dans les réglages globaux seulement. */
+  updates: boolean;
   /** Pluie de code derrière l'éditeur, avec le thème caché. */
   matrixRain: boolean;
   /** Raccourcis de l'éditeur. */
@@ -295,7 +297,18 @@ export interface RecentTarget {
   folder: string;
   file?: string;
 }
+export interface UpdateState {
+  /** Version en cours d'exécution. */
+  current: string;
+  status: 'none' | 'available' | 'downloading' | 'ready' | 'installing';
+  next?: { version: string; notes: string; date: string };
+  /** Faux : seule la page de téléchargement peut être ouverte. */
+  automatic: boolean;
+  needsPassword: boolean;
+  percent: number;
+}
 export interface MainEvents {
+  update: UpdateState;
   'fs-changed': string[];
   'proc-message': { id: number; msg: any };
   'proc-log': { id: number; text: string };

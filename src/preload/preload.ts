@@ -15,6 +15,7 @@ const events: Record<keyof MainEvents, true> = {
   'remote-progress': true,
   'remote-ask': true,
   'remote-lost': true,
+  update: true,
   menu: true,
   closing: true,
   'open-recent': true,

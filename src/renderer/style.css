@@ -291,3 +291,7 @@ button.group:hover { background: var(--hover); }
 .matrix :is(.view-lines, .xterm-rows) { text-shadow: 0 0 6px color-mix(in srgb, var(--accent) 40%, transparent); }
 .raining .center { position: relative; isolation: isolate; } .center > .rain { opacity: .24; z-index: -1; }
 .raining .panel, .raining .term .xterm :is(.xterm-viewport, .xterm-scrollable-element), .raining .center .monaco-editor:not(.monaco-editor .monaco-editor), .raining .center .monaco-editor:not(.monaco-editor .monaco-editor) > .overflow-guard > :is(.margin, .monaco-scrollable-element), .raining .center .monaco-editor:not(.monaco-editor .monaco-editor) > .overflow-guard > .monaco-scrollable-element > .monaco-editor-background { background: none !important; }
+
+.status .update { color: var(--accent); font-weight: 600; } .debugging .status .update { color: inherit; }
+.update-notes { white-space: pre-line; overflow: auto; max-height: 40vh; margin: 0 0 12px; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.update-dialog progress { width: 100%; accent-color: var(--accent); }

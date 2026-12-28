@@ -1,6 +1,7 @@
 /** Parcours dans l'application réelle, sans affichage. Captures dans $TRISKELL_SHOTS ; $TRISKELL_BINARY teste un paquet construit. */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createServer, get as httpGet } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -1062,6 +1063,75 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await last.page.click('text="Retirer de l’espace de travail"');
     await until(async () => (await roots(last.page)).length === 0, 'retiré');
     expect([...again.errors, ...last.errors]).toEqual([]);
+  });
+
+  test.skipIf(!!packaged)('mise à jour : avis, version ignorée, téléchargement, remplacement et relance', async (ctx) => {
+    const root = small({ 'a.txt': 'bonjour\n' });
+    const place = tempDir('triskell-maj-');
+    const image = join(place, 'Triskell.AppImage');
+    writeFileSync(image, 'ancienne');
+    const fresh = `#!/bin/sh\nprintf '%s\\n' "$@" > '${place}/lancee.txt'\n`;
+    let sum = 'faux';
+    let online = true;
+    const server = createServer((req, res) => {
+      if (!online) return void res.writeHead(503).end();
+      if (req.url!.startsWith('/latest-linux.yml')) return void res.end(JSON.stringify({ version: '9.1.0', files: [{ url: 'Triskell-9.1.0.AppImage', sha512: sum, size: fresh.length }], path: 'Triskell-9.1.0.AppImage', sha512: sum, releaseNotes: '# Titre\n- Première nouveauté', releaseDate: '2027-01-05T10:00:00.000Z' }));
+      if (req.url!.startsWith('/Triskell-9.1.0.AppImage')) return void res.end(fresh);
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    ctx.onTestFinished(() => void server.close());
+    const config = join(place, 'app-update.yml');
+    writeFileSync(config, `provider: generic\nurl: http://127.0.0.1:${(server.address() as { port: number }).port}\nupdaterCacheDirName: triskell-updater\n`);
+    const env = { TRISKELL_UPDATE_CONFIG: config, APPIMAGE: image, APPDIR: `${repo}//node_modules`, XDG_CACHE_HOME: join(place, 'cache') };
+    const { page, app, home, shot } = await launch(ctx, root, { env });
+    const check = () => page.evaluate(() => (window as any).__triskell.runCommand('update.check'));
+
+    // L'avis arrive seul ; « Ignorer » le fait taire, la demande explicite le ramène.
+    await page.click('.status .update:has-text("Triskell 9.1.0")');
+    await page.waitForSelector('.update-dialog:has-text("Première nouveauté"):has-text("5 janvier 2027")');
+    await shot('mise-a-jour');
+    await page.click('text="Ignorer cette version"');
+    await page.waitForSelector('.update-dialog', { state: 'detached' });
+    expect(JSON.parse(readFileSync(join(home, 'updates.json'), 'utf8'))).toEqual({ skipped: '9.1.0' });
+    online = false;
+    await check();
+    await page.waitForSelector('.toast.error:has-text("Recherche de mise à jour impossible")');
+    online = true;
+    await check();
+    // Somme de contrôle fausse : rien n'est gardé.
+    await page.click('text="Télécharger"');
+    await page.waitForSelector('.toast.error:has-text("le fichier reçu est abîmé")');
+    expect(readFileSync(image, 'utf8')).toBe('ancienne');
+    sum = createHash('sha512').update(fresh).digest('base64');
+    await page.keyboard.press('Escape');
+    await check();
+    await page.click('text="Télécharger"');
+    await page.waitForSelector('text="Redémarrer et mettre à jour"');
+    await shot('mise-a-jour-prete');
+    expect(readFileSync(image, 'utf8')).toBe('ancienne');
+    await page.click('text="Plus tard"');
+
+    // Un texte non enregistré survit au redémarrage.
+    await openFile(page, 'a.txt');
+    await cursor(page, 1);
+    await page.keyboard.type('brouillon ');
+    await page.click('.status .update:has-text("prêt")');
+    const closed = app.waitForEvent('close');
+    await page.click('text="Redémarrer et mettre à jour"');
+    await closed;
+    await until(() => existsSync(join(place, 'lancee.txt')), 'nouvelle version lancée');
+    expect(readFileSync(image, 'utf8')).toBe(fresh);
+    expect(readFileSync(join(place, 'lancee.txt'), 'utf8')).toContain(`--no-sandbox`);
+    expect(readdirSync(join(home, 'sessions')).some((f) => readFileSync(join(home, 'sessions', f), 'utf8').includes('brouillon bonjour'))).toBe(true);
+  });
+
+  test('mise à jour : depuis les sources, la demande est expliquée', async (ctx) => {
+    const { page, errors } = await launch(ctx, small({ 'a.txt': '' }));
+    await page.evaluate(() => (window as any).__triskell.runCommand('update.check'));
+    await page.waitForSelector(`.toast.error:has-text("${packaged ? 'mise à jour' : 'depuis ses sources'}")`);
+    expect(await page.locator('.status .update').innerText()).toBe('');
+    expect(errors).toEqual([]);
   });
 
   test('plusieurs projets : langages, tests, tâches, terminal et débogage de chacun', async (ctx) => {

@@ -51,6 +51,7 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
       type: 'object',
       properties: {
         fontSize: { type: 'number' }, tabSize: { type: 'number' }, formatOnSave: { type: 'boolean' },
+        updates: { type: 'boolean', description: 'Chercher les nouvelles versions de Triskell (réglages globaux seulement)' },
         keymap: { enum: Object.keys(KEYMAPS), description: 'Raccourcis de l’éditeur : par défaut, Neovim ou Emacs' },
         theme: { type: 'string', description: '« auto », un thème intégré ou une clé de « themes »', examples: ['auto', ...THEMES] },
         themes: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { label: { type: 'string' }, extends: { type: 'string', examples: THEMES }, colors: colors(COLOR_KEYS), syntax: colors(SYNTAX_KEYS) } } },

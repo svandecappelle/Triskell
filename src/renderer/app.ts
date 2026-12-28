@@ -27,6 +27,7 @@ import { remoteUri } from '../shared/remote';
 import type { Folder, RecentTarget, Task } from '../shared/types';
 import { applyTheme as setTheme, currentTheme, onSystemTheme } from './theme';
 import { ToolsView } from './tools';
+import { Updates } from './updates';
 import { Zoom } from './zoom';
 import { ask, attempt, cleanError, h, icon, pick, resizable, toast } from './ui';
 
@@ -63,6 +64,7 @@ const activity = h('nav', { class: 'activity', ariaLabel: 'Vues' });
 const sidebar = h('aside', { class: 'sidebar' }, ...Object.values(views).map((v) => v.view.element));
 const ports = new Ports();
 const load = new LoadView();
+const updates = new Updates();
 load.onToggle = () => runCommand('view.load');
 sidebar.append(load.handle, load.element);
 const status = {
@@ -72,6 +74,7 @@ const status = {
   ports: ports.button,
   debug: h('span', {}),
   spacer: h('span', { class: 'spacer' }),
+  update: updates.button,
   load: load.button,
   zoom: h('span', { class: 'zooms' }),
   keymap: h('button', { title: 'Raccourcis de l’éditeur', onclick: () => runCommand('keymap.pick') }),
@@ -428,11 +431,12 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'theme.create': { label: 'Personnaliser le thème de couleurs…', run: createTheme },
   matrix: { label: '', hidden: () => true, run: () => wakeUp(() => chooseTheme(SECRET_THEME)) },
   'matrix.rain': { label: 'Pluie de code derrière l’éditeur : activer ou couper', hidden: () => !matrixShown(), run: toggleRain },
+  'update.check': { label: 'Rechercher une mise à jour de Triskell…', run: () => updates.check() },
   'tools.show': { label: 'Outils de langage', run: () => showView('tools') },
 };
 // « + » demande Maj sur la rangée du haut, pas sur le pavé numérique ; en AZERTY, les chiffres se tapent avec Maj et « \ » avec AltGr.
 const ALIASES = { 'ctrl++': 'zoom.in', 'ctrl+shift++': 'zoom.in', 'ctrl+à': 'zoom.reset', 'ctrl+shift+0': 'zoom.reset', 'ctrl+*': 'editor.split', 'ctrl+&': 'editor.left', 'ctrl+é': 'editor.right' };
-const NEEDS_NO_FOLDER = new Set(['folder.open', 'folder.openRemote', 'view.panel', 'theme.pick', 'keymap.pick']);
+const NEEDS_NO_FOLDER = new Set(['folder.open', 'folder.openRemote', 'view.panel', 'theme.pick', 'keymap.pick', 'update.check']);
 
 function runCommand(id: string): void {
   if (!workspace.root && !NEEDS_NO_FOLDER.has(id)) return;
