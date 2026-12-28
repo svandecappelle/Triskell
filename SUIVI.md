@@ -47,7 +47,8 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
   - [x] avis, téléchargement et installation depuis Triskell
   - [x] adresse des versions : dépôt GitHub public `Triskell-releases`
   - [ ] créer ce dépôt et y publier une première version
-  - [ ] CI : tests et paquets Linux et Windows à chaque version
+  - [x] CI : tests, paquets Linux et Windows, version en brouillon (`.github/workflows/version.yml`)
+  - [ ] premier passage de la CI, puis corriger les tests unitaires sous Windows
   - [ ] essai de la mise à jour avec l'installateur Windows, et du `.deb` avec un vrai mot de passe
 - [ ] **10. Essais en conditions réelles**, jamais faits jusqu'ici :
   - [ ] installation du `.deb`

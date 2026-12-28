@@ -1,0 +1,177 @@
+# Étiquette « v0.2.0 » : tests, paquets, puis version en brouillon dans le dépôt public Triskell-releases.
+# Lancé à la main (onglet Actions) : la même chose, sans rien envoyer.
+name: Version
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: version-${{ github.ref }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  RELEASES: svandecappelle/Triskell-releases
+  NODE: '24'
+
+jobs:
+  brouillon:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Vérifier le numéro, puis créer le brouillon
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::L'étiquette $GITHUB_REF_NAME ne correspond pas à la version $version de package.json"
+            exit 1
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Le secret RELEASES_TOKEN manque : voir « Publier une version » dans README.md"
+            exit 1
+          fi
+          # Une version déjà publiée n'est jamais modifiée.
+          if draft=$(gh release view "v$version" --repo "$RELEASES" --json isDraft --jq .isDraft); then
+            [ "$draft" = true ] && exit 0
+            echo "::error::La version $version est déjà publiée : changez de numéro"
+            exit 1
+          fi
+          gh release create "v$version" --repo "$RELEASES" --draft --title "INCOMPLET — Triskell $version" --notes-file NOUVEAUTES.md
+
+  linux:
+    needs: brouillon
+    if: ${{ !cancelled() && needs.brouillon.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26'
+          cache: false
+      - name: Installer
+        run: |
+          npm ci
+          node node_modules/electron/install.js
+      - name: Outils des tests
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq openssh-server zsh python3-venv
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools/bin"
+          /usr/bin/python3 -m venv "$tools/python"
+          "$tools/python/bin/python" -m pip install -q pytest==9.2.0 debugpy==1.8.23 ruff==0.17.8
+          GOBIN="$tools/bin" go install github.com/go-delve/delve/cmd/dlv@v1.26.1
+          echo "TRISKELL_TOOLS=$tools" >> "$GITHUB_ENV"
+      - run: npm run typecheck
+      - name: Tests
+        run: |
+          mkdir -p captures
+          npm run build
+          npx vitest run --retry=2 --maxConcurrency=2
+        env:
+          TRISKELL_SHOTS: captures
+      - name: Paquets
+        run: npm run dist
+      - name: Essai du .deb installé
+        run: |
+          sudo apt-get install -yq ./release/*.deb
+          node scripts/smoke.mjs /opt/Triskell/triskell
+      - name: Essai de l'AppImage
+        run: node scripts/smoke.mjs release/*.AppImage --no-sandbox
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+      - name: Captures des échecs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: captures-linux
+          path: |
+            captures/echec-*.png
+            essai.png
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Envoyer dans le brouillon
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" --repo "$RELEASES" --clobber release/*.deb release/*.AppImage release/latest-linux.yml
+
+  windows:
+    needs: brouillon
+    if: ${{ !cancelled() && needs.brouillon.result != 'failure' }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE }}
+      - run: npm ci
+      # Écrits pour Linux et jamais passés sous Windows : pour information, tant qu'ils n'y ont pas été adaptés.
+      - name: Tests unitaires (sans bloquer)
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          npm run build
+          npx vitest run --exclude test/e2e.test.ts
+      - name: Paquets
+        run: npm run dist
+      - name: Essai du dossier de l'application
+        run: node scripts/smoke.mjs release/win-unpacked/Triskell.exe
+      - name: Essai après l'installateur
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem release -Filter *.exe | Select-Object -First 1
+          $done = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($done.ExitCode -ne 0) { throw "Installateur : code $($done.ExitCode)" }
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Triskell.exe | Select-Object -First 1
+          if (-not $app) { throw 'Triskell.exe est introuvable après installation' }
+          node scripts/smoke.mjs $app.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Capture de l'échec
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: captures-windows
+          path: essai.png
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Envoyer dans le brouillon
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" --repo "$RELEASES" --clobber release/*.exe release/*.exe.blockmap release/*.zip release/latest.yml
+
+  complet:
+    needs: [linux, windows]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Marquer le brouillon comme prêt
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          gh release edit "$GITHUB_REF_NAME" --repo "$RELEASES" --draft --title "Triskell ${GITHUB_REF_NAME#v}"
+          echo "Brouillon prêt : relisez-le puis publiez-le sur https://github.com/$RELEASES/releases" >> "$GITHUB_STEP_SUMMARY"
