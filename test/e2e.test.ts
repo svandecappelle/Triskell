@@ -1000,8 +1000,8 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(await page.locator('.tab').count()).toBe(2);
     await page.waitForSelector('.tree .row:has-text("autre.py")');
     expect(await page.locator('.tab.active .codicon-lock').count()).toBe(0);
-    // Pas de fausses erreurs venues des serveurs du dossier principal.
-    await until(async () => (await markers(page, 'autre.py')).length === 0, 'aucune erreur');
+    // Les serveurs du nouveau projet démarrent avec son premier fichier.
+    await until(async () => (await markers(page, 'autre.py')).some((m) => m.includes('inconnu')), 'erreur du projet ajouté', 20_000);
     await first.shot('plusieurs-dossiers');
 
     await cursor(page, 1);
@@ -1016,10 +1016,6 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.keyboard.type('ailleurs');
     await page.keyboard.press('Enter');
     await page.waitForSelector(`.search-file:has-text("${name}/autre.py")`);
-    // Exécuter un fichier ajouté : refusé, avec l'explication.
-    await run(page, 'run.file');
-    await page.waitForSelector('.toast:has-text("dossier principal")');
-
     // Nouveau fichier et nouveau dossier au bon endroit.
     await page.click('.activity button[title="Explorateur"]');
     await page.click(`.tree .row.root:has-text("${name}")`, { button: 'right' });
@@ -1066,6 +1062,94 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await last.page.click('text="Retirer de l’espace de travail"');
     await until(async () => (await roots(last.page)).length === 0, 'retiré');
     expect([...again.errors, ...last.errors]).toEqual([]);
+  });
+
+  test('plusieurs projets : langages, tests, tâches, terminal et débogage de chacun', async (ctx) => {
+    const a = small({ 'a.py': 'x = 1\n', 'test_a.py': 'def test_dans_a():\n    assert True\n' });
+    const b = small({
+      'go.mod': 'module exemple.com/b\n\ngo 1.21\n',
+      'b.go': 'package b\n\nfunc CalculB() int { return 1 }\n\nfunc appel() { absenteDeB() }\n',
+      'seul.py': 'import os\nopen("cwd.txt", "w").write(os.getcwd())\nprint("bonjour de b")\n',
+    });
+    mkdirSync(join(b, 'essais'));
+    writeFileSync(join(b, 'essais', 'b_test.go'), 'package essais\n\nimport "testing"\n\nfunc TestDansB(t *testing.T) {\n\tt.Log("ok")\n}\n');
+    mkdirSync(join(b, '.triskell'));
+    writeFileSync(join(b, '.triskell', 'settings.json'), JSON.stringify({ tabSize: 3, tasks: [{ name: 'tache-b', command: 'pwd > tache.txt' }], launch: [{ name: 'Lancer B', language: 'python', program: '${workspace}/seul.py' }] }));
+    const nameB = b.split('/').pop()!;
+    const home = tempDir('triskell-home-');
+    writeFileSync(join(home, 'state.json'), JSON.stringify({ trusted: [a, b], recent: [], folders: { [a]: [b] } }));
+    const { page, errors, shot } = await launch(ctx, a, { home, env: { PYTHONPATH: PYTEST_PATH } });
+    const run = (id: string) => page.evaluate((c) => (window as any).__triskell.runCommand(c), id);
+    const text = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8').trim() : '');
+    const go = has('gopls') ? 'gopls' : 'triskell-go';
+
+    // Langages : ceux du projet affiché, lancés au premier fichier de ce langage.
+    await openFile(page, 'a.py');
+    await ready(page, 'basedpyright');
+    await openFile(page, 'b.go');
+    await ready(page, go);
+    expect(await page.locator('.server:has-text("basedpyright")').count()).toBe(0);
+    await until(async () => (await markers(page, 'b.go')).some((m) => m.includes('absenteDeB')), 'erreur Go', 20_000);
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.getModel().getOptions().tabSize)).toBe(3);
+    await page.click('.status button[title="Problèmes"]');
+    await page.waitForSelector(`.panel .row:has-text("absenteDeB"):has-text("${nameB}/b.go")`);
+    const before = await value(page);
+    await cursor(page, 5, 28);
+    await page.keyboard.type('; Calc');
+    await page.waitForSelector('.suggest-widget.visible .monaco-list-row:has-text("CalculB")');
+    await page.keyboard.press('Escape');
+    await page.evaluate((x) => (window as any).__triskell.editors.editor.getModel().setValue(x), before);
+    await shot('plusieurs-projets');
+
+    // Tests des deux projets, chacun lancé dans le sien.
+    await page.click('.activity [title="Tests"]');
+    await page.waitForSelector('.row.test:has-text("TestDansB")');
+    await page.waitForSelector('.row.test:has-text("test_dans_a")');
+    await page.click('.view:not([hidden]) > header [title="Lancer tous les tests"]');
+    await until(async () => (await page.locator('.view:not([hidden]) .hint').first().innerText()).startsWith('2 réussi(s), 0 en échec'), 'tests des deux projets', 30_000);
+    await shot('plusieurs-projets-tests');
+    await openFile(page, 'b_test.go');
+    await page.waitForSelector('.codelens-decoration a:has-text("Réussi")');
+
+    // Tâche des réglages du second.
+    await run('task.run');
+    await page.fill('.pick input', 'tache-b');
+    await page.waitForSelector(`.pick-item.active:has-text("tache-b"):has-text("${nameB}")`);
+    await page.keyboard.press('Enter');
+    await until(() => text(join(b, 'tache.txt')) === b, 'tâche dans son projet');
+    // Terminal du projet affiché, puis exécution du fichier.
+    await run('terminal.new');
+    await page.waitForSelector('.term:not([hidden]) .xterm-helper-textarea');
+    await page.waitForTimeout(500);
+    await page.keyboard.type('pwd > terminal.txt');
+    await page.keyboard.press('Enter');
+    await until(() => text(join(b, 'terminal.txt')) === b, 'terminal dans son projet');
+    await page.click('.tab.active');
+    await cursor(page, 1);
+    await openFile(page, 'seul.py');
+    await run('run.file');
+    await until(() => text(join(b, 'cwd.txt')) === b, 'exécution dans son projet');
+
+    // Configuration de lancement du second projet, même depuis un fichier du premier.
+    rmSync(join(b, 'cwd.txt'));
+    await page.click('.tab:has-text("a.py")');
+    await page.click('.activity [title="Débogage"]');
+    await page.selectOption('select[aria-label="Configuration de lancement"]', { label: `${nameB} : Lancer B` });
+    await run('debug.start');
+    await until(() => text(join(b, 'cwd.txt')) === b, 'débogage dans son projet', 20_000);
+    await page.waitForSelector('.console-text:has-text("bonjour de b")');
+
+    // Retiré : ses serveurs, ses problèmes et ses tests partent avec lui.
+    await page.click('.activity [title="Explorateur"]');
+    await page.click(`.tree .row.root:has-text("${nameB}")`, { button: 'right' });
+    await page.click('text="Retirer de l’espace de travail"');
+    await page.waitForSelector('.tree .row.root', { state: 'detached' });
+    await page.click('.status button[title="Problèmes"]');
+    expect(await page.locator('.panel .row:has-text("absenteDeB")').count()).toBe(0);
+    await page.click('.activity [title="Tests"]');
+    await page.waitForSelector('.row.test:has-text("test_dans_a")');
+    expect(await page.locator('.row.test:has-text("TestDansB")').count()).toBe(0);
+    expect(errors).toEqual([]);
   });
 
   test('plusieurs dossiers et Git : une partie par dépôt, marge, blame et historique du bon dépôt', async (ctx) => {
@@ -3023,7 +3107,7 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
   test('plusieurs dossiers du même serveur', async (ctx) => {
     const server = servers[8];
     const root = project();
-    const other = small({ 'autre.txt': 'ailleurs\n' });
+    const other = small({ 'autre.txt': 'ailleurs\n', 'faux.py': 'print(inconnu)\n' });
     const name = other.split('/').pop()!;
     const { app, page, errors, home } = await launch(ctx, `ssh://essai${root}`, { env: server.env, wait: false });
     await connected(page);
@@ -3041,11 +3125,23 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     await page.keyboard.press('Control+s');
     await until(() => readFileSync(join(other, 'autre.txt'), 'utf8') === 'modifié ailleurs\n', 'enregistré sur le serveur');
     await until(() => existsSync(join(home, 'sessions')) && readdirSync(join(home, 'sessions')).some((f) => readFileSync(join(home, 'sessions', f), 'utf8').includes('autre.txt')), 'session');
+    // Langages et terminal du second projet, sur le serveur.
+    await openFile(page, 'faux.py');
+    await until(async () => (await markers(page, 'faux.py')).some((m) => m.includes('inconnu')), 'erreur du second projet', 20_000);
+    await page.evaluate(() => (window as any).__triskell.runCommand('terminal.new'));
+    await page.waitForSelector('.term:not([hidden]) .xterm-helper-textarea');
+    await page.waitForTimeout(1000);
+    await page.keyboard.type('pwd > ou.txt');
+    await page.keyboard.press('Enter');
+    await until(() => existsSync(join(other, 'ou.txt')) && readFileSync(join(other, 'ou.txt'), 'utf8').trim() === other, 'terminal dans son projet');
+    // Dans le terminal, Ctrl+P appartient au shell.
+    await page.click('.tab:has-text("autre.txt")');
     sh(other, 'git', 'init', '-q', '-b', 'distante');
     await page.click('.activity [title="Git"]');
     await page.click('.view:not([hidden]) > header [title="Actualiser"]');
     await page.locator('.repo').nth(1).locator('.git-changes .row:has-text("autre.txt")').waitFor();
     await page.waitForSelector(`.status button:has-text("${name} : distante")`);
+    await until(() => readdirSync(join(home, 'sessions')).some((f) => JSON.parse(readFileSync(join(home, 'sessions', f), 'utf8')).active?.endsWith('autre.txt')), 'session à jour');
     expect(errors).toEqual([]);
     await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
     const again = await launch(ctx, `ssh://essai${root}`, { env: server.env, wait: false, home });

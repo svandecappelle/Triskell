@@ -20,11 +20,11 @@ export async function docker(args: string[], signal?: AbortSignal, onStdout?: (t
   }
 }
 
-/** Dit si un nom de conteneur contient celui du dossier, en mots entiers. */
-export function namedAfter(root: string): (name: string) => boolean {
+/** Dit si un nom de conteneur contient celui d'un des dossiers, en mots entiers. */
+export function namedAfter(...roots: string[]): (name: string) => boolean {
   const words = (text: string) => `-${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-')}-`;
-  const folder = words(basename(root));
-  return (name) => words(name).includes(folder);
+  const folders = roots.map((root) => words(basename(root)));
+  return (name) => folders.some((f) => words(name).includes(f));
 }
 
 function explain({ stderr }: ExecResult): string {
@@ -62,7 +62,7 @@ function reachable({ ports, ips }: Inspected): ContainerPort[] {
 }
 
 /** Ceux du dossier d'abord, puis ceux qui tournent. */
-export async function containers(root: string): Promise<Container[]> {
+export async function containers(...roots: string[]): Promise<Container[]> {
   const signal = AbortSignal.timeout(PATIENCE);
   const list = await docker(['ps', '-aq', '--no-trunc'], signal);
   if (list.code) throw new Error(explain(list));
@@ -71,12 +71,12 @@ export async function containers(root: string): Promise<Container[]> {
   const details = await docker(['container', 'inspect', '--format', FIELDS, ...ids], signal);
   // Un conteneur effacé entre les deux commandes manque, les autres sont là.
   if (details.code && !/no such/i.test(details.stderr)) throw new Error(explain(details));
-  const named = namedAfter(root);
+  const named = namedAfter(...roots);
   return details.stdout.split('\n').filter((l) => l).map((l) => JSON.parse(l) as Inspected).map((c): Container => {
     const name = c.name.replace(/^\//, '');
     return {
       id: c.id, name, image: c.image, status: c.status, code: c.code, health: c.health, started: c.started,
-      own: c.dir ? slash(c.dir) === root || slash(c.dir).startsWith(`${root}/`) : named(name),
+      own: c.dir ? roots.some((root) => slash(c.dir) === root || slash(c.dir).startsWith(`${root}/`)) : named(name),
       ports: reachable(c),
     };
   }).sort((a, b) => Number(b.own) - Number(a.own) || Number(b.status === 'running') - Number(a.status === 'running') || a.name.localeCompare(b.name));

@@ -3,7 +3,7 @@ import * as monaco from 'monaco-editor';
 import type * as lsp from 'vscode-languageserver-protocol';
 import { RpcClient } from '../shared/rpc';
 import type { LspServer } from '../shared/types';
-import { api, inAddedFolder, on, pathOf, workspace } from './context';
+import { activeFolder, api, basename, folderOf, named, on, pathOf, trustedFolders, workspace } from './context';
 import type { EditorArea } from './editor';
 import { cleanError, toast } from './ui';
 
@@ -84,30 +84,45 @@ class Client {
   workStart = 0;
   lastWork = '';
 
-  constructor(readonly server: LspServer, readonly procId: number) {
+  /** `root` : le projet dont il s'occupe. */
+  constructor(readonly server: LspServer, readonly procId: number, readonly root: string) {
     this.rpc = new RpcClient((msg) => void api.procSend(procId, msg));
   }
 }
 
 export type ServerState = { id: string; language: string; state: 'starting' | 'ready' | 'busy' | 'stopped'; detail: string };
 
+/** Serveurs que peut lancer un projet. */
+interface Project {
+  servers: Promise<LspServer[]>;
+  /** Langages déjà lancés. */
+  started: Set<string>;
+  /** Langages sans serveur : la raison, affichée au premier fichier ouvert. */
+  missing: Partial<Record<string, string>>;
+  /** Erreur déjà montrée : elle vaut pour tous les langages. */
+  failed?: boolean;
+}
+const LANGUAGES = new Set(['go', 'python', 'perl']);
+
 export class LanguageClients {
   onState: (states: ServerState[]) => void = () => {};
   onMarkers: () => void = () => {};
   /** Des modules Go du projet ne sont pas sur la machine. */
-  onGoModulesMissing: () => void = () => {};
+  onGoModulesMissing: (root: string) => void = () => {};
   log = '';
   private clients: Client[] = [];
   private crashes = new Map<string, number>();
-  private epoch = 0;
-  /** Langages sans serveur : la raison, affichée au premier fichier ouvert. */
-  private missing: Partial<Record<string, string>> = {};
+  private projects = new Map<string, Project>();
+  /** Fichiers hors des projets (bibliothèques) : le projet d'où l'on y est allé. */
+  private readonly origins = new WeakMap<monaco.editor.ITextModel, string>();
+  /** Faux pendant l'ouverture d'un dossier : ses serveurs attendent la fin. */
+  private running = false;
 
   constructor(private readonly editors: EditorArea) {
     on('proc-message', ({ id, msg }) => void this.clients.find((c) => c.procId === id)?.rpc.receive(msg));
     on('proc-log', ({ id, text }) => {
       const c = this.clients.find((x) => x.procId === id);
-      if (c) this.log = `${this.log}[${c.server.id}] ${text}`.slice(-100_000);
+      if (c) this.log = `${this.log}[${named(c.root, c.server.id)}] ${text}`.slice(-100_000);
     });
     on('proc-exit', ({ id }) => void this.exited(id));
     monaco.editor.onDidCreateModel((m) => this.modelOpened(m));
@@ -116,35 +131,68 @@ export class LanguageClients {
     monaco.editor.registerCommand('triskell.codeAction', (_a, clientId: string, action: lsp.CodeAction | lsp.Command) => {
       void this.runCodeAction(clientId, action).catch((e) => toast(cleanError(e), 'error'));
     });
-    for (const language of ['go', 'python', 'perl']) this.register(language);
+    for (const language of LANGUAGES) this.register(language);
   }
 
+  /** Arrête tout, sans relancer. */
+  stop(): void {
+    this.running = false;
+    this.drop(this.clients);
+    this.crashes.clear();
+    this.projects.clear();
+  }
+
+  /** Relance tout : le projet principal aussitôt, les autres pour les langages de leurs fichiers ouverts. */
   async restart(): Promise<void> {
-    this.epoch++;
-    for (const c of this.clients) {
+    this.stop();
+    this.running = true;
+    const models = monaco.editor.getModels();
+    for (const m of models) this.modelOpened(m);
+    if (workspace.trusted) await Promise.all([...LANGUAGES].map((l) => this.wake(workspace.root, l)));
+  }
+
+  private drop(clients: Client[]): void {
+    for (const c of clients) {
       c.stopped = true;
       c.rpc.close();
       void api.procStop(c.procId);
+      for (const m of monaco.editor.getModels()) if (this.homeOf(m) === c.root || c.versions.has(uriOf(m))) monaco.editor.setModelMarkers(m, c.server.id, []);
     }
-    this.clients = [];
-    this.crashes.clear();
-    this.missing = {};
+    this.clients = this.clients.filter((c) => !clients.includes(c));
     this.onMarkers();
-    for (const m of monaco.editor.getModels()) for (const id of ['gopls', 'triskell-go', 'golangci-lint', 'basedpyright', 'ruff', 'perlnavigator']) monaco.editor.setModelMarkers(m, id, []);
     this.publishState();
-    if (!workspace.trusted) return;
-    const epoch = this.epoch;
-    const [servers, missing] = await Promise.all([api.lspServers(), api.lspMissing()]);
-    if (epoch !== this.epoch) return;
-    this.missing = missing;
-    for (const m of monaco.editor.getModels()) this.explainMissing(m);
-    await Promise.all(servers.map((s) => this.start(s)));
+  }
+
+  /** Lance les serveurs d'un langage dans un projet, une seule fois. */
+  private async wake(root: string, language: string): Promise<void> {
+    if (!this.running || !LANGUAGES.has(language) || !trustedFolders().some((f) => f.root === root)) return;
+    let project = this.projects.get(root);
+    if (!project) {
+      const made: Project = {
+        started: new Set(),
+        missing: {},
+        servers: Promise.all([api.lspServers(root), api.lspMissing(root)]).then(([servers, missing]) => ((made.missing = missing), servers)),
+      };
+      this.projects.set(root, (project = made));
+    }
+    if (project.started.has(language)) return;
+    project.started.add(language);
+    try {
+      const servers = await project.servers;
+      if (this.projects.get(root) !== project) return;
+      for (const m of monaco.editor.getModels()) if (this.homeOf(m) === root) this.explainMissing(m);
+      await Promise.all(servers.filter((s) => s.language === language).map((s) => this.start(s, root)));
+    } catch (e) {
+      if (this.projects.get(root) === project && !project.failed) toast(named(root, cleanError(e)), 'error');
+      project.failed = true;
+    }
   }
 
   private explainMissing(model: monaco.editor.ITextModel): void {
-    const reason = this.handles(model) && this.missing[model.getLanguageId()];
+    const missing = this.projects.get(this.homeOf(model) ?? '')?.missing;
+    const reason = missing?.[model.getLanguageId()];
     if (!reason) return;
-    delete this.missing[model.getLanguageId()];
+    delete missing[model.getLanguageId()];
     toast(reason, 'error');
   }
 
@@ -159,7 +207,8 @@ export class LanguageClients {
 
   /** Connexion au serveur perdue : rien à relancer avant de l'avoir rétablie. */
   abandon(): void {
-    this.epoch++;
+    this.running = false;
+    this.projects.clear();
     for (const c of this.clients) {
       c.stopped = true;
       c.rpc.close();
@@ -167,28 +216,33 @@ export class LanguageClients {
     this.publishState();
   }
 
-  private publishState(): void {
-    this.onState(this.clients.map((c) => ({ id: c.server.id, language: c.server.language, state: c.stopped ? 'stopped' : !c.ready ? 'starting' : c.work.size ? 'busy' : 'ready', detail: [...c.work.values()].pop() ?? c.lastWork })));
+  /** Montre les serveurs du projet affiché. */
+  publishState(): void {
+    const root = activeFolder()?.root;
+    this.onState(this.clients.filter((c) => c.root === root).map((c) => ({ id: c.server.id, language: c.server.language, state: c.stopped ? 'stopped' : !c.ready ? 'starting' : c.work.size ? 'busy' : 'ready', detail: [...c.work.values()].pop() ?? c.lastWork })));
   }
 
-  private async start(server: LspServer): Promise<void> {
-    const epoch = this.epoch;
+  private async start(server: LspServer, root: string): Promise<void> {
+    const project = this.projects.get(root);
+    // Projet retiré, ou tout relancé, pendant le démarrage.
+    const current = () => !!project && this.projects.get(root) === project;
+    if (!current()) return;
     let client: Client;
     try {
-      const procId = await api.lspStart(server.id);
-      if (epoch !== this.epoch) return void api.procStop(procId);
-      client = new Client(server, procId);
+      const procId = await api.lspStart(server.id, root);
+      if (!current()) return void api.procStop(procId);
+      client = new Client(server, procId, root);
       this.clients.push(client);
       this.publishState();
       this.wire(client);
-      const rootUri = monaco.Uri.file(workspace.root).toString();
+      const rootUri = monaco.Uri.file(root).toString();
       const result = await client.rpc.request<lsp.InitializeResult>('initialize', {
         processId: null,
         clientInfo: { name: 'Triskell' },
         locale: 'fr',
         rootUri,
-        rootPath: workspace.root,
-        workspaceFolders: [{ uri: rootUri, name: workspace.name }],
+        rootPath: root,
+        workspaceFolders: [{ uri: rootUri, name: basename(root) }],
         capabilities: CAPABILITIES,
         initializationOptions: server.settings[server.id] ?? {},
       });
@@ -199,7 +253,7 @@ export class LanguageClients {
       for (const m of monaco.editor.getModels()) this.openIn(client, m);
       this.publishState();
     } catch (e) {
-      if (epoch === this.epoch) toast(`${server.id} : ${cleanError(e)}`, 'error');
+      if (current()) toast(named(root, `${server.id} : ${cleanError(e)}`), 'error');
     }
   }
 
@@ -208,12 +262,13 @@ export class LanguageClients {
     if (!client || client.stopped) return;
     client.stopped = true;
     client.rpc.close();
-    const crashes = (this.crashes.get(client.server.id) ?? 0) + 1;
-    this.crashes.set(client.server.id, crashes);
+    const key = `${client.root}\0${client.server.id}`;
+    const crashes = (this.crashes.get(key) ?? 0) + 1;
+    this.crashes.set(key, crashes);
     if (crashes <= 3) {
       this.clients = this.clients.filter((c) => c !== client);
-      await this.start(client.server);
-    } else toast(`${client.server.id} s’arrête sans cesse : voir le journal`, 'error');
+      await this.start(client.server, client.root);
+    } else toast(named(client.root, `${client.server.id} s’arrête sans cesse : voir le journal`), 'error');
     this.publishState();
   }
 
@@ -221,19 +276,23 @@ export class LanguageClients {
     const { rpc, server } = client;
     rpc.on('textDocument/publishDiagnostics', (p: lsp.PublishDiagnosticsParams) => {
       const uri = monaco.Uri.parse(p.uri);
+      // Le fichier d'un autre projet est l'affaire de ses propres serveurs.
+      const owner = folderOf(pathOf(uri))?.root;
+      if (owner && owner !== client.root) return;
       client.diagnostics.set(uri.toString(), p.diagnostics);
       const model = monaco.editor.getModel(uri);
       if (!model) return this.onMarkers();
+      if (this.homeOf(model) !== client.root) return;
       this.setMarkers(client, model);
-      const linter = this.clients.find((c) => c.server.id === LINTER && c !== client && !c.stopped);
+      const linter = this.clients.find((c) => c.server.id === LINTER && c.root === client.root && c !== client && !c.stopped);
       if (linter && client.server.language === 'go') this.setMarkers(linter, model);
     });
     rpc.on('workspace/configuration', (p: lsp.ConfigurationParams) =>
       p.items.map(({ section }) => (section ? (server.settings[section] ?? section.split('.').reduce<any>((v, k) => v?.[k], server.settings) ?? null) : server.settings)));
-    rpc.on('workspace/workspaceFolders', () => [{ uri: monaco.Uri.file(workspace.root).toString(), name: workspace.name }]);
+    rpc.on('workspace/workspaceFolders', () => [{ uri: monaco.Uri.file(client.root).toString(), name: basename(client.root) }]);
     rpc.on('workspace/applyEdit', async (p: lsp.ApplyWorkspaceEditParams) => ({ applied: await this.applyEdit(p.edit) }));
     for (const m of ['client/registerCapability', 'client/unregisterCapability', 'window/workDoneProgress/create', 'workspace/diagnostic/refresh', 'workspace/semanticTokens/refresh', 'workspace/inlayHint/refresh', 'workspace/codeLens/refresh']) rpc.on(m, () => null);
-    rpc.on('window/showMessage', (p: lsp.ShowMessageParams) => p.type <= (server.id.startsWith('triskell-') ? 2 : 1) && toast(`${server.id} : ${p.message}`, 'error'));
+    rpc.on('window/showMessage', (p: lsp.ShowMessageParams) => p.type <= (server.id.startsWith('triskell-') ? 2 : 1) && toast(named(client.root, `${server.id} : ${p.message}`), 'error'));
     rpc.on('$/progress', ({ token, value }: { token: lsp.ProgressToken; value?: lsp.WorkDoneProgressBegin | lsp.WorkDoneProgressReport | lsp.WorkDoneProgressEnd }) => {
       if (value?.kind === 'begin') {
         if (!client.work.size) client.workStart = Date.now();
@@ -243,16 +302,16 @@ export class LanguageClients {
       } else return;
       this.publishState();
     });
-    rpc.on('triskell/goModulesMissing', () => this.onGoModulesMissing());
+    rpc.on('triskell/goModulesMissing', () => this.onGoModulesMissing(client.root));
     rpc.on('window/showMessageRequest', () => null);
-    rpc.on('window/logMessage', (p: lsp.LogMessageParams) => (this.log = `${this.log}[${server.id}] ${p.message}\n`.slice(-100_000)));
+    rpc.on('window/logMessage', (p: lsp.LogMessageParams) => (this.log = `${this.log}[${named(client.root, server.id)}] ${p.message}\n`.slice(-100_000)));
   }
 
   /** gopls et golangci-lint partagent des analyses (vet, staticcheck) : la même remarque n'est montrée qu'une fois. */
   private distinct(client: Client, uri: string): lsp.Diagnostic[] {
     const list = client.diagnostics.get(uri) ?? [];
     if (client.server.id !== LINTER) return list;
-    const others = this.clients.filter((c) => c !== client && !c.stopped).flatMap((c) => c.diagnostics.get(uri) ?? []);
+    const others = this.clients.filter((c) => c !== client && c.root === client.root && !c.stopped).flatMap((c) => c.diagnostics.get(uri) ?? []);
     return list.filter((d) => !others.some((o) => o.range.start.line === d.range.start.line && text(d).endsWith(text(o))));
   }
 
@@ -265,18 +324,32 @@ export class LanguageClients {
   // ---- synchronisation des documents ----
   private tracked = new WeakSet<monaco.editor.ITextModel>();
 
-  /** Les fichiers d'un dossier ajouté n'ont pas de serveur : ceux du principal y verraient de fausses erreurs. */
-  private handles = (model: monaco.editor.ITextModel) => model.uri.scheme === 'file' && !inAddedFolder(pathOf(model.uri));
+  /** Projet dont les serveurs s'occupent de ce fichier. */
+  private homeOf(model: monaco.editor.ITextModel): string | undefined {
+    return model.uri.scheme === 'file' ? (folderOf(pathOf(model.uri))?.root ?? this.origins.get(model)) : undefined;
+  }
 
-  /** Un dossier a été ajouté ou retiré. */
+  /** Un dossier a été ajouté, retiré, ou approuvé. */
   foldersChanged(): void {
-    for (const m of monaco.editor.getModels()) if (m.uri.scheme === 'file') this.handles(m) ? this.modelOpened(m) : this.modelClosed(m);
+    const open = new Set(trustedFolders().map((f) => f.root));
+    for (const root of [...this.projects.keys()]) if (!open.has(root)) this.projects.delete(root);
+    this.drop(this.clients.filter((c) => !open.has(c.root)));
+    for (const m of monaco.editor.getModels()) {
+      // Un fichier peut changer de projet : ouvert d'abord comme une bibliothèque, par exemple.
+      const home = this.homeOf(m);
+      this.closeIn(this.clients.filter((c) => c.root !== home), m);
+      this.modelOpened(m);
+    }
   }
 
   private modelOpened(model: monaco.editor.ITextModel): void {
-    if (!this.handles(model)) return;
+    if (model.uri.scheme !== 'file') return;
+    if (!folderOf(pathOf(model.uri)) && !this.origins.has(model) && workspace.folders.length) this.origins.set(model, activeFolder().root);
+    const home = this.homeOf(model);
+    if (!home) return;
     this.explainMissing(model);
-    for (const c of this.clients) {
+    void this.wake(home, model.getLanguageId());
+    for (const c of this.clients.filter((x) => x.root === home)) {
       this.openIn(c, model);
       // Déjà signalés pendant que le fichier était fermé : le serveur ne les renvoie pas toujours.
       if (c.diagnostics.get(uriOf(model))?.length) this.setMarkers(c, model);
@@ -287,16 +360,17 @@ export class LanguageClients {
   }
 
   private openIn(client: Client, model: monaco.editor.ITextModel): void {
-    if (!client.ready || !this.handles(model) || model.getLanguageId() !== client.server.language) return;
+    if (!client.ready || this.homeOf(model) !== client.root || model.getLanguageId() !== client.server.language) return;
     const uri = uriOf(model);
     if (client.versions.has(uri)) return;
     client.versions.set(uri, 1);
     client.rpc.notify('textDocument/didOpen', { textDocument: { uri, languageId: client.server.language, version: 1, text: model.getValue() } });
   }
 
-  private modelClosed(model: monaco.editor.ITextModel): void {
+  private modelClosed = (model: monaco.editor.ITextModel) => this.closeIn(this.clients, model);
+  private closeIn(clients: Client[], model: monaco.editor.ITextModel): void {
     const uri = uriOf(model);
-    for (const c of this.clients) {
+    for (const c of clients) {
       if (!c.versions.delete(uri)) continue;
       // Les marques survivraient au fichier ; ses problèmes sont désormais ceux d'un fichier fermé.
       monaco.editor.setModelMarkers(model, c.server.id, []);
@@ -327,8 +401,13 @@ export class LanguageClients {
   }
 
   filesChanged(paths: string[]): void {
-    const changes = paths.filter((p) => /\.(go|mod|sum|work|pyi?|toml|p[lm]|t)$|\/\.golangci\.\w+$/.test(p)).map((p) => ({ uri: monaco.Uri.file(p).toString(), type: 2 }));
-    if (changes.length) for (const c of this.clients) if (c.ready) c.rpc.notify('workspace/didChangeWatchedFiles', { changes });
+    const changed = paths.filter((p) => /\.(go|mod|sum|work|pyi?|toml|p[lm]|t)$|\/\.golangci\.\w+$/.test(p));
+    for (const c of this.clients) {
+      if (!c.ready) continue;
+      // Un projet peut en utiliser un autre (« replace », go.work) ; le linter, lent, ne lit que le sien.
+      const own = c.server.id === LINTER ? changed.filter((p) => (folderOf(p)?.root ?? c.root) === c.root) : changed;
+      if (own.length) c.rpc.notify('workspace/didChangeWatchedFiles', { changes: own.map((p) => ({ uri: monaco.Uri.file(p).toString(), type: 2 })) });
+    }
   }
 
   private async applyEdit(edit: lsp.WorkspaceEdit | undefined): Promise<boolean> {
@@ -507,7 +586,7 @@ export class LanguageClients {
               title: a.title,
               kind: 'kind' in a ? a.kind : undefined,
               isPreferred: 'isPreferred' in a ? a.isPreferred : undefined,
-              command: { id: 'triskell.codeAction', title: a.title, arguments: [client.server.id, a] },
+              command: { id: 'triskell.codeAction', title: a.title, arguments: [String(client.procId), a] },
             }));
           }));
           return { actions: results.flat(), dispose() {} };
@@ -518,7 +597,7 @@ export class LanguageClients {
   }
 
   private async runCodeAction(clientId: string, action: lsp.CodeAction | lsp.Command): Promise<void> {
-    const client = this.clients.find((c) => c.server.id === clientId);
+    const client = this.clients.find((c) => String(c.procId) === clientId);
     if (!client) return;
     let a = action;
     if (typeof a.command === 'string') return void (await client.rpc.request('workspace/executeCommand', { command: a.command, arguments: (a as lsp.Command).arguments }));

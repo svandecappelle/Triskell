@@ -3,7 +3,7 @@ import { DapClient, type DebugState } from '../shared/dap';
 import { testCommand } from '../shared/test-command';
 import { splitArgs } from '../shared/text';
 import type { LaunchConfig, Task, TestItem } from '../shared/types';
-import { api, basename, inAddedFolder, languageOf, on, onWindows, relative, withSlashes, workspace } from './context';
+import { activeFolder, api, basename, folderOf, languageOf, named, on, onWindows, pathInFolder, settingsOf, trustedFolders, withSlashes, workspace } from './context';
 import type { EditorArea } from './editor';
 import { attempt, cleanError, h, icon, iconButton, toast } from './ui';
 
@@ -24,6 +24,7 @@ export class DebugView {
   /** La commande qui porte la session tourne encore. */
   private command?: { running: boolean };
   private readonly config = h('select', { ariaLabel: 'Configuration de lancement' });
+  private launches: { at: string; config: LaunchConfig }[] = [];
   private readonly args = h('input', { type: 'text', placeholder: 'Arguments du programme', ariaLabel: 'Arguments du programme', spellcheck: false });
   private readonly controls = h('div', { class: 'debug-controls' });
   private readonly body = h('div', { class: 'scroll' });
@@ -60,41 +61,42 @@ export class DebugView {
   }
 
   applySettings(): void {
-    const selected = this.config.value;
-    this.config.replaceChildren(h('option', { value: '' }, 'Fichier actif'), ...workspace.settings.launch.map((l, i) => h('option', { value: String(i) }, l.name)));
-    if ([...this.config.options].some((o) => o.value === selected)) this.config.value = selected;
+    const old = this.launches[Number(this.config.value || NaN)];
+    const folders = trustedFolders();
+    this.launches = (folders.length ? folders : workspace.folders.slice(0, 1)).flatMap(({ root }) => settingsOf(root).launch.map((config) => ({ at: root, config })));
+    this.config.replaceChildren(h('option', { value: '' }, 'Fichier actif'), ...this.launches.map(({ at, config }, i) => h('option', { value: String(i) }, named(at, config.name))));
+    const same = this.launches.findIndex(({ at, config }) => old && at === old.at && config.name === old.config.name);
+    this.config.value = same < 0 ? '' : String(same);
   }
 
-  currentConfig(): LaunchConfig | null {
-    if (this.config.value !== '') return workspace.settings.launch[Number(this.config.value)];
+  /** Ce que lancent F5 et Ctrl+F5, et le projet `at` où le faire. */
+  currentConfig(): { at: string; config: LaunchConfig } | null {
+    if (this.config.value !== '') return this.launches[Number(this.config.value)];
     const path = this.editors.path;
     const language = path && languageOf(path);
     if (!path || !language) {
       toast('Ouvrez un fichier Go, Python ou Perl', 'error');
       return null;
     }
-    if (inAddedFolder(path)) {
-      toast(`Exécution et débogage ne concernent que le dossier principal, « ${workspace.folders[0].name} »`, 'error');
-      return null;
-    }
-    return { name: basename(path), language, program: path, args: splitArgs(this.args.value) };
+    return { at: activeFolder().root, config: { name: basename(path), language, program: path, args: splitArgs(this.args.value) } };
   }
 
   /** F5 : démarre, ou reprend l'exécution. */
   async startOrContinue(): Promise<void> {
     if (this.session) return void (await attempt(() => this.session!.client.resume('continue')));
-    const config = this.currentConfig();
-    if (config) await this.launch(config);
+    const current = this.currentConfig();
+    if (current) await this.launch(current.config, current.at);
   }
 
   async debugTest(item: TestItem): Promise<void> {
-    if (testCommand(workspace.settings, item.language, !!workspace.remote, 'debug')) return this.debugCommand(item);
-    const test = item.language === 'go' ? (item.name ? `^${item.name}$` : '') : item.name ? `${relative(item.target)}::${item.name}` : '';
-    await this.launch({ name: item.name || basename(item.target), language: item.language, program: item.target, test });
+    const at = (folderOf(item.target) ?? workspace.folders[0]).root;
+    if (testCommand(settingsOf(at), item.language, !!workspace.remote, 'debug')) return this.debugCommand(item, at);
+    const test = item.language === 'go' ? (item.name ? `^${item.name}$` : '') : item.name ? `${pathInFolder(item.target)}::${item.name}` : '';
+    await this.launch({ name: item.name || basename(item.target), language: item.language, program: item.target, test }, at);
   }
 
   /** La commande de l'utilisateur lance Delve, souvent dans un conteneur ; on s'y joint dès qu'il écoute. */
-  private async debugCommand(item: TestItem): Promise<void> {
+  private async debugCommand(item: TestItem, at: string): Promise<void> {
     if (this.session || this.preparing) return toast('Une session de débogage est déjà en cours', 'error');
     const turn = (this.preparing = {});
     this.onOutput('', 'clear');
@@ -104,7 +106,7 @@ export class DebugView {
     await attempt(async () => {
       try {
         await this.editors.saveAll(true);
-        const { task, port } = await api.testTask([item], false, 'debug');
+        const { task, port } = await api.testTask([item], false, 'debug', at);
         if (this.preparing !== turn) return;
         const { promise: ready, resolve, reject } = Promise.withResolvers<boolean>();
         const command: { running: boolean } = { running: true };
@@ -118,7 +120,7 @@ export class DebugView {
           reject(e);
         });
         if (!(await ready) || this.preparing !== turn) return;
-        const plan = await api.debugAttach(port!, item.target);
+        const plan = await api.debugAttach(port!, item.target, at);
         if (this.preparing !== turn) return void api.procStop(plan.id);
         this.preparing = undefined;
         await this.connect(plan);
@@ -135,13 +137,13 @@ export class DebugView {
     });
   }
 
-  private async launch(request: Parameters<typeof api.debugStart>[0]): Promise<void> {
+  private async launch(request: Parameters<typeof api.debugStart>[0], at: string): Promise<void> {
     if (this.session || this.preparing) return toast('Une session de débogage est déjà en cours', 'error');
     await this.editors.saveAll(true);
     this.onOutput('', 'clear');
     this.early = [];
     await attempt(async () => {
-      const plan = await api.debugStart(request);
+      const plan = await api.debugStart(request, at);
       this.onState('starting');
       await this.connect(plan);
     });

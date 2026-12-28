@@ -3,7 +3,7 @@ import * as monaco from 'monaco-editor';
 import { isTestFile, testLines } from '../shared/test-lines';
 import { runnerName } from '../shared/test-setup';
 import type { TestItem } from '../shared/types';
-import { dirname, languageOf, pathOf, relative, workspace } from './context';
+import { dirname, folderOf, languageOf, pathInFolder, pathOf, settingsOf, workspace } from './context';
 import type { EditorArea } from './editor';
 import { ICONS, NAMES, type TestsView } from './tests';
 import { toast } from './ui';
@@ -25,7 +25,7 @@ export class TestLenses {
           const range = new monaco.Range(line, 1, line, 1);
           const button = (id: string, title: string, tooltip: string) => ({ range, command: { id: 'triskell.test', title, tooltip, arguments: [id, item] } });
           const { state, ms } = tests.result(item);
-          const by = (purpose: 'run' | 'debug' | 'coverage') => runnerName(workspace.settings, item.language, !!workspace.remote, purpose);
+          const by = (purpose: 'run' | 'debug' | 'coverage') => runnerName(settingsOf(item.target), item.language, !!workspace.remote, purpose);
           const all = { go: 'le paquet', python: 'le fichier', perl: '' }[item.language];
           return [
             button('run', `$(play) Lancer${item.name || !all ? '' : ` ${all}`}`, `Enregistre puis lance (${by('run')})`),
@@ -44,7 +44,7 @@ export class TestLenses {
   private items(model: monaco.editor.ITextModel): { line: number; item: TestItem }[] {
     const path = pathOf(model.uri);
     const language = languageOf(path);
-    if (!language || !workspace.trusted || !path.startsWith(`${workspace.root}/`) || !isTestFile(language, relative(path))) return [];
+    if (!language || !folderOf(path)?.trusted || !isTestFile(language, pathInFolder(path))) return [];
     const target = language === 'go' ? dirname(path) : path;
     return testLines(language, model.getValue()).map(({ line, name }) => ({ line, item: { id: `${language}\0${target}\0${name}`, language, target, name, file: path } }));
   }

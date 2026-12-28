@@ -1,9 +1,9 @@
 import { runnerName } from '../shared/test-setup';
 import type { CoverageReport, FileCoverage, Language, TestEvent, TestItem, TestState, Task } from '../shared/types';
 import { commandResults, readTestOutput, testCommand } from '../shared/test-command';
-import { api, on, relative, workspace } from './context';
+import { activeFolder, api, folderOf, named, on, settingsOf, shownPath, trustedFolders, workspace } from './context';
 import { LANGUAGES, openTestSetup } from './test-setup';
-import { attempt, h, icon, iconButton, toast } from './ui';
+import { attempt, cleanError, h, icon, iconButton, pick, toast } from './ui';
 
 export const ICONS: Record<TestState, string> = { unknown: 'circle-outline', running: 'loading', passed: 'pass', failed: 'error', skipped: 'debug-step-over' };
 export const NAMES: Record<TestState, string> = { unknown: 'non lancé', running: 'en cours', passed: 'réussi', failed: 'en échec', skipped: 'ignoré' };
@@ -68,19 +68,38 @@ export class TestsView {
   }
 
   async discover(): Promise<void> {
-    if (!workspace.trusted) return void (this.summary.textContent = 'Tests désactivés : ce dossier n’est pas approuvé.');
+    const folders = trustedFolders();
+    if (!folders.length) return void (this.summary.textContent = 'Tests désactivés : ce dossier n’est pas approuvé.');
     this.summary.textContent = 'Recherche des tests…';
-    const found = await attempt(() => api.testDiscover());
-    this.items = found?.items ?? [];
-    this.errors = found?.errors ?? [];
+    const found = await Promise.all(folders.map(({ root }) => api.testDiscover(root).then(({ items, errors }) => ({ items, errors: errors.map((e) => named(root, e)) }), (e) => {
+      // Dossier retiré entre-temps : plus rien à en dire.
+      if (folderOf(root)) toast(named(root, cleanError(e)), 'error');
+      return { items: [], errors: [] };
+    })));
+    this.items = found.flatMap((f) => f.items).filter((i) => folderOf(i.target));
+    this.errors = found.flatMap((f) => f.errors);
     this.render();
   }
 
-  configure(language?: Language): void {
-    if (!workspace.trusted) return toast('Ce dossier n’est pas approuvé');
-    const present = [...new Set(this.items.map((i) => i.language))];
+  /** `at` : le projet à configurer ; demandé s'il y en a plusieurs. */
+  async configure(language?: Language, at?: string): Promise<void> {
+    const folders = trustedFolders();
+    if (!folders.length) return toast('Ce dossier n’est pas approuvé');
+    at ??= folders.length === 1 ? folders[0].root : ((await pick('Commandes de test : quel projet ?', folders.map((f) => ({ label: f.name, value: f.root, icon: 'root-folder' })), { selected: activeFolder().root })) ?? undefined);
+    if (!at) return;
+    const present = [...new Set(this.items.filter((i) => rootOf(i) === at).map((i) => i.language))];
     const all = present.length ? present : (Object.keys(LANGUAGES) as Language[]);
-    openTestSetup(language ? [language, ...all.filter((l) => l !== language)] : all, () => this.onSettings());
+    await openTestSetup(at, language ? [language, ...all.filter((l) => l !== language)] : all, () => this.onSettings());
+  }
+
+  /** Un dossier a été ajouté ou retiré. */
+  foldersChanged(): void {
+    this.items = this.items.filter((i) => folderOf(i.target));
+    this.errors = [];
+    if (!this.element.hidden) void this.discover();
+    // Cherchés au prochain affichage : sinon « tout lancer » oublierait le nouveau dossier.
+    else this.items = [];
+    this.render();
   }
 
   /** Les réglages ont changé. */
@@ -90,11 +109,13 @@ export class TestsView {
 
   private showRunners(): void {
     const remote = !!workspace.remote;
-    this.runners.replaceChildren(...[...new Set(this.items.map((i) => i.language))].map((l) => {
-      const [run, debug, coverage] = (['run', 'debug', 'coverage'] as const).map((p) => runnerName(workspace.settings, l, remote, p));
+    this.runners.replaceChildren(...[...Map.groupBy(this.items, (i) => `${rootOf(i)}\0${i.language}`).values()].map(([first]) => {
+      const { language: l } = first;
+      const at = rootOf(first);
+      const [run, debug, coverage] = (['run', 'debug', 'coverage'] as const).map((p) => runnerName(settingsOf(at), l, remote, p));
       const text = run === debug && run === coverage ? run : `${run} ; débogage : ${debug} ; couverture : ${coverage}`;
-      return h('button', { title: 'Configurer les commandes de test', onclick: () => this.configure(l) },
-        h('strong', {}, `${LANGUAGES[l]} : `), text);
+      return h('button', { title: 'Configurer les commandes de test', onclick: () => void this.configure(l, at) },
+        h('strong', {}, `${named(at, LANGUAGES[l])} : `), text);
     }));
   }
 
@@ -137,7 +158,7 @@ export class TestsView {
   }
   rerun = () => this.again();
 
-  private command = (item: TestItem, coverage?: string) => testCommand(workspace.settings, item.language, !!workspace.remote, coverage ? 'coverage' : 'run');
+  private command = (item: TestItem, coverage?: string) => testCommand(settingsOf(item.target), item.language, !!workspace.remote, coverage ? 'coverage' : 'run');
   private usesCommand = (item: TestItem, coverage?: string) => !!this.command(item, coverage);
 
   private async run(items: TestItem[], coverage?: 'some' | 'all', every = false): Promise<void> {
@@ -151,11 +172,22 @@ export class TestsView {
     const own = items.filter((i) => this.usesCommand(i, coverage));
     const others = items.filter((i) => !own.includes(i));
     await attempt(() => this.onStopCommand());
-    if (!others.length) void api.testStop();
-    const report = others.length ? await attempt(() => api.testRun(others, coverage)) : undefined;
-    const measured = await attempt(() => this.runCommands(own, every, turn, coverage));
+    const byFolder = (list: TestItem[]) => [...Map.groupBy(list, rootOf)];
+    // Un lancement ne remplace que celui du même projet : arrêter aussi les autres.
+    if (!others.length || workspace.folders.length > 1) void api.testStop();
+    const reports: CoverageReport[] = [];
+    // Un projet à la fois : leurs tests peuvent partager une base ou un port.
+    for (const [root, list] of byFolder(others)) {
+      if (turn !== this.turn) break;
+      const report = await attempt(() => api.testRun(list, coverage, root));
+      if (report) reports.push(report);
+    }
+    for (const [root, list] of byFolder(own)) {
+      if (turn !== this.turn) break;
+      const report = await attempt(() => this.runCommands(root, list, every, turn, coverage));
+      if (report) reports.push(report);
+    }
     // Sans rapport (arrêt, échec), la mesure précédente reste affichée.
-    const reports = [report, measured].filter((r) => !!r);
     if (reports.length && turn === this.turn) {
       this.showCoverage({ files: reports.flatMap((r) => r.files), unloaded: reports.flatMap((r) => r.unloaded), errors: reports.flatMap((r) => r.errors) });
     }
@@ -163,19 +195,19 @@ export class TestsView {
     this.render();
   }
 
-  private async runCommands(items: TestItem[], every: boolean, turn: number, coverage?: 'some' | 'all'): Promise<CoverageReport | undefined> {
+  private async runCommands(root: string, items: TestItem[], every: boolean, turn: number, coverage?: 'some' | 'all'): Promise<CoverageReport | undefined> {
     const profiles: string[] = [];
     let complete = false;
     try {
-      complete = await this.runGroups(items, every, turn, coverage, profiles);
+      complete = await this.runGroups(root, items, every, turn, coverage, profiles);
     } finally {
       // Même arrêtée : les fichiers temporaires sont effacés à la lecture.
-      const report = profiles.length ? await attempt(() => api.testCoverage(profiles, items, coverage === 'all')) : undefined;
+      const report = profiles.length ? await attempt(() => api.testCoverage(profiles, items, coverage === 'all', root)) : undefined;
       if (complete && report) return report;
     }
   }
 
-  private async runGroups(items: TestItem[], every: boolean, turn: number, coverage: string | undefined, profiles: string[]): Promise<boolean> {
+  private async runGroups(root: string, items: TestItem[], every: boolean, turn: number, coverage: string | undefined, profiles: string[]): Promise<boolean> {
     const { results } = this;
     const inOne = (i: TestItem) => every && !!this.command(i, coverage)?.all;
     const whole = new Set(items.filter((i) => !i.name).map((i) => i.target));
@@ -184,7 +216,7 @@ export class TestsView {
     for (const group of Map.groupBy(items, key).values()) {
       if (turn !== this.turn) return false;
       // Le paquet ou le fichier entier passe avant ses tests : c'est lui qui est lancé.
-      const { task, targets, profile } = await api.testTask([...group].sort((a, b) => Number(!!a.name) - Number(!!b.name)), inOne(group[0]), coverage ? 'coverage' : 'run');
+      const { task, targets, profile } = await api.testTask([...group].sort((a, b) => Number(!!a.name) - Number(!!b.name)), inOne(group[0]), coverage ? 'coverage' : 'run', root);
       if (profile) profiles.push(profile);
       if (turn !== this.turn) return false;
       for (const { id } of group) results.set(id, { id, state: 'running' });
@@ -226,7 +258,7 @@ export class TestsView {
 
   showOutput(item: TestItem): void {
     const { state, output } = this.result(item);
-    this.onOutput(`${item.name || relative(item.target)} : ${NAMES[state]}\n\n${output}`);
+    this.onOutput(`${item.name || shownPath(item.target)} : ${NAMES[state]}\n\n${output}`);
   }
 
   showCoverage(report?: CoverageReport): void {
@@ -242,14 +274,14 @@ export class TestsView {
       h('div', { class: 'scroll' },
         ...report.files.map((f) => this.coverageRow(f)),
         report.unloaded.length > 0 && h('div', { class: 'group', title: 'Absents du pourcentage' }, `Chargés par aucun test (${report.unloaded.length})`),
-        ...report.unloaded.slice(0, 500).map((path) => h('div', { class: 'row', tabIndex: 0, title: relative(path), onclick: () => this.onOpenFile(path, 1), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && this.onOpenFile(path, 1) }, h('span', {}, relative(path))))),
+        ...report.unloaded.slice(0, 500).map((path) => h('div', { class: 'row', tabIndex: 0, title: shownPath(path), onclick: () => this.onOpenFile(path, 1), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && this.onOpenFile(path, 1) }, h('span', {}, shownPath(path))))),
     );
   }
 
   private coverageRow(f: FileCoverage): HTMLElement {
     const open = () => this.onOpenFile(f.path, f.miss[0] ?? f.partial[0] ?? 1);
-    return h('div', { class: 'row', tabIndex: 0, title: `${relative(f.path)}\n${f.covered} instruction(s) sur ${f.total}${f.mtime ? '' : '\nModifié pendant les tests : lignes non affichées'}`, onclick: open, onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && open() },
-      h('span', { class: 'path-end' }, relative(f.path)),
+    return h('div', { class: 'row', tabIndex: 0, title: `${shownPath(f.path)}\n${f.covered} instruction(s) sur ${f.total}${f.mtime ? '' : '\nModifié pendant les tests : lignes non affichées'}`, onclick: open, onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && open() },
+      h('span', { class: 'path-end' }, shownPath(f.path)),
       h('meter', { min: 0, max: f.total, value: f.covered, ariaLabel: 'Couverture' }),
       h('small', { class: 'percent' }, percent(f.covered, f.total)));
   }
@@ -274,9 +306,9 @@ export class TestsView {
       const state = r?.state ?? 'unknown';
       const children = i.name ? [i] : this.items.filter((x) => x.language === i.language && x.target === i.target);
       const show = () => this.showOutput(i);
-      return h('div', { class: `row test ${i.name ? 'nested' : ''}`, tabIndex: 0, title: `${relative(i.target)} ${i.name}\n${NAMES[state]}`, onclick: show, ondblclick: () => this.onOpen(i), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && show() },
+      return h('div', { class: `row test ${i.name ? 'nested' : ''}`, tabIndex: 0, title: `${shownPath(i.target)} ${i.name}\n${NAMES[state]}`, onclick: show, ondblclick: () => this.onOpen(i), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && show() },
         icon(ICONS[state], `t-${state} ${state === 'running' ? 'codicon-modifier-spin' : ''}`),
-        h('span', {}, i.name || relative(i.target) || '.'),
+        h('span', {}, i.name || shownPath(i.target) || '.'),
         !!r?.ms && h('small', {}, `${r.ms} ms`),
         h('span', { class: 'row-actions' },
           iconButton('go-to-file', 'Ouvrir', () => this.onOpen(i)),
@@ -292,3 +324,6 @@ const covers = (item: TestItem, id: string) => id === item.id || (item.name ? id
 
 /** Arrondi vers le bas : 100 % veut dire que tout a été lancé. */
 const percent = (covered: number, total: number) => `${Math.floor((covered / total) * 100)} %`;
+
+/** Projet d'un test. */
+const rootOf = (item: TestItem) => (folderOf(item.target) ?? workspace.folders[0]).root;

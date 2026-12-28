@@ -305,11 +305,11 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     },
 
     // ---- réglages ----
-    async settings(): Promise<Settings> {
+    async settings(at?: string): Promise<Settings> {
       // Connexion perdue : les réglages du poste suffisent à l'affichage.
-      if (!remote?.alive) return remote ? loadSettings(null, false) : local.methods.settings();
+      if (!remote?.alive) return remote ? loadSettings(null, false) : local.methods.settings(at);
       await remote.call('userSettings', userSettings());
-      return remote.call('settings');
+      return remote.call('settings', at);
     },
     chooseTheme: (id: string) => saveUserSetting('theme', id),
     setMatrixRain: (on: boolean) => saveUserSetting('matrixRain', on),
@@ -322,8 +322,8 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
       saveUserSetting('themes', { ...own, [id]: theme });
       saveUserSetting('theme', id);
     },
-    async settingsFile(scope: 'user' | 'workspace'): Promise<string> {
-      if (scope === 'workspace') return folder.projectSettingsFile();
+    async settingsFile(scope: 'user' | 'workspace', at?: string): Promise<string> {
+      if (scope === 'workspace') return folder.projectSettingsFile(at);
       ensureSettingsFile(userSettingsPath());
       return userSettingsPath();
     },
@@ -339,17 +339,17 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     },
 
     // ---- terminal ----
-    /** Sans tâche : un shell interactif. */
-    async termCreate(cols: number, rows: number, task?: Task): Promise<number> {
+    /** Sans tâche : un shell interactif, dans le dossier ouvert `at`. */
+    async termCreate(cols: number, rows: number, task?: Task, at?: string): Promise<number> {
       const id = ++nextTerm;
       const size = { name: 'xterm-256color', cols, rows };
       let term: pty.IPty;
       if (remote) {
-        const { script } = await remote.call('termPrepare', id, task);
+        const { script } = await remote.call('termPrepare', id, task, at);
         term = pty.spawn(native(which('ssh') ?? 'ssh'), remote.terminalArgs(script), { ...size, cwd: homedir(), env: { ...process.env, ...remote.askEnv() } as Record<string, string> });
       } else {
-        const { cwd } = local.control.termPrepare(id, task);
-        const { file, args, verbatim } = terminalProgram(await local.methods.settings(), task);
+        const { cwd } = local.control.termPrepare(id, task, at);
+        const { file, args, verbatim } = terminalProgram(local.methods.settings(task?.folder ?? at), task);
         term = pty.spawn(file, verbatim ? args.join(' ') : args, {
           ...size,
           cwd,

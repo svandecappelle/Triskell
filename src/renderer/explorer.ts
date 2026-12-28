@@ -11,6 +11,7 @@ export class Explorer {
   onNew: (folder: string) => void = () => {};
   onAddFolder: () => void = () => {};
   onRemoveFolder: (root: string) => void = () => {};
+  onTerminal: (root: string) => void = () => {};
   onHistory: (path: string) => void = () => {};
   onRenamed: (from: string, to: string) => void = () => {};
   private readonly tree = h('div', { class: 'tree', role: 'tree' });
@@ -108,7 +109,7 @@ export class Explorer {
         class: `row root ${f.missing ? 'missing' : ''} ${f.root === this.selected ? 'selected' : ''}`,
         role: 'treeitem',
         tabIndex: 0,
-        title: `${f.root}${i === 0 ? '\nDossier principal : langages, tests, tâches et débogage' : ''}`,
+        title: `${f.root}${i === 0 ? '\nDossier principal : le rouvrir rouvre aussi les autres' : ''}`,
         ariaExpanded: String(open),
         style: 'padding-left:8px',
         onclick: () => void this.activate(entry),
@@ -183,6 +184,7 @@ export class Explorer {
         ...(folder.missing ? [] : [
           { label: 'Nouveau fichier', run: () => this.onNew(this.folder) },
           { label: 'Nouveau dossier…', run: () => void this.createFolder() },
+          ...(folder.trusted ? [{ label: 'Ouvrir un terminal ici', run: () => this.onTerminal(folder.root) }] : []),
         ]),
         { label: 'Ajouter un dossier à l’espace de travail…', run: () => this.onAddFolder() },
         { label: 'Copier le chemin', run: () => void navigator.clipboard.writeText(folder.root) },

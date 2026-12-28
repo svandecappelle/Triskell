@@ -30,10 +30,11 @@ export interface WorkspaceHost {
   /** Dossier privé où déposer le script de départ d'un terminal ; seulement sur un serveur. */
   runDir?: string;
 }
-/** Dossier ajouté à côté du principal : on y lit, cherche et écrit. */
-interface Extra {
+/** Un dossier ouvert, avec ses propres réglages, outils et tests. */
+interface Project {
   root: string;
   trusted: boolean;
+  runner: TestRunner;
   symbols: SymbolIndex;
   unwatch: () => void;
 }
@@ -46,43 +47,38 @@ interface Term {
 
 export function createWorkspace(host: WorkspaceHost) {
   const { emit } = host;
-  let root: string | null = null;
-  let trusted = false;
-  let unwatch = () => {};
-  let runner: TestRunner | undefined;
-  let symbols: SymbolIndex | undefined;
-  let extras: Extra[] = [];
+  /** Le dossier principal, puis ceux qu'on lui a ajoutés. */
+  let projects: Project[] = [];
   /** Gardés après la fin du terminal : on peut encore cliquer dans sa sortie. */
   const terms = new Map<number, Term>();
   /** Liste des fichiers, pour les liens des terminaux ; relue après un changement sur le disque. */
   let fileList: Promise<string[]> | undefined;
   const processes = new Processes(emit);
 
-  const settings = () => loadSettings(root, trusted, host.userSettings());
-  const workspace = () => {
-    if (!root) throw new Error('Aucun dossier ouvert');
-    return root;
+  /** Les dossiers ouverts, le principal d'abord. */
+  const everywhere = () => {
+    if (!projects.length) throw new Error('Aucun dossier ouvert');
+    return projects;
   };
-  /** Le dossier principal, puis ceux qu'on lui a ajoutés. */
-  const everywhere = () => [{ root: workspace(), trusted, symbols: symbols! }, ...extras];
-  /** Un des dossiers ouverts, approuvé lui aussi. */
-  const trustedFolder = (at: string) => {
-    const f = everywhere().find((x) => x.root === at);
-    if (!f) throw new Error('Ce dossier n’est pas ouvert');
-    if (!f.trusted) throw new Error('Dossier non approuvé : fonction désactivée');
-    return at;
+  /** `at` : un des dossiers ouverts ; par défaut le principal. */
+  const project = (at?: string) => {
+    const found = at === undefined ? everywhere()[0] : everywhere().find((p) => p.root === at);
+    if (!found) throw new Error('Ce dossier n’est pas ouvert');
+    return found;
+  };
+  /** Outils, Git, tests et exécution peuvent lancer du code du projet : dossier approuvé exigé. */
+  const trusted = (at?: string) => {
+    const found = project(at);
+    if (!found.trusted) throw new Error('Dossier non approuvé : fonction désactivée');
+    return found;
+  };
+  const trustedRoot = (at?: string) => trusted(at).root;
+  /** Réglages d'un projet ; sans dossier ouvert, ceux de l'utilisateur. */
+  const settings = (at?: string) => {
+    const p = at === undefined ? projects[0] : project(at);
+    return loadSettings(p?.root ?? null, p?.trusted ?? false, host.userSettings());
   };
   const everyFile = async () => (await Promise.all(everywhere().map((f) => files.allFiles(f.root)))).flat();
-  const watch = (folder: string) => files.watchTree(folder, (paths) => {
-    fileList = undefined;
-    emit('fs-changed', paths);
-  });
-  /** Outils, Git, tests et exécution peuvent lancer du code du projet : dossier approuvé exigé. */
-  const trustedRoot = () => {
-    const r = workspace();
-    if (!trusted) throw new Error('Dossier non approuvé : fonction désactivée');
-    return r;
-  };
   const writable = (path: string) => {
     const p = resolve(path);
     // Résout les liens symboliques du plus proche dossier existant.
@@ -90,25 +86,28 @@ export function createWorkspace(host: WorkspaceHost) {
     while (!existsSync(base)) base = dirname(base);
     const real = realpath(base);
     // Le même dossier dans les deux cas : un lien ne mène pas d'un projet à l'autre.
-    if (root && everywhere().some((f) => files.isInside(f.root, real) && files.isInside(f.root, p))) return p;
+    if (projects.some((f) => files.isInside(f.root, real) && files.isInside(f.root, p))) return p;
     throw new Error('Écriture refusée : fichier hors des dossiers ouverts');
   };
 
+  const ownRoots = () => everywhere().filter((p) => p.trusted).map((p) => p.root);
+
   async function goHelper<T>(path: string, unsaved: Record<string, string>, use: (analyzer: Analyzer, open: Map<string, string>) => Promise<T>): Promise<T> {
-    const r = trustedRoot();
-    if (!files.isInside(r, path)) throw new Error('Ce fichier est hors du dossier ouvert');
-    const go = resolveTool('go', settings(), r);
-    if (!go) throw new Error(missingServers(r, settings()).go ?? 'Go est introuvable');
+    const at = everywhere().find((p) => files.isInside(p.root, path));
+    if (!at) throw new Error('Ce fichier est hors des dossiers ouverts');
+    const r = trustedRoot(at.root);
+    const go = resolveTool('go', settings(r), r);
+    if (!go) throw new Error(missingServers(r, settings(r)).go ?? 'Go est introuvable');
     const open = new Map(Object.entries(unsaved).filter(([f]) => f.endsWith('.go')));
     if (!open.has(path)) open.set(path, readFileSync(path, 'utf8'));
     return use(new Analyzer(go, join(resourcesDir(), 'go')), open);
   }
 
-  /** Appelables par l'interface. */
+  /** Appelables par l'interface. `at` est le dossier ouvert concerné. */
   const methods = {
     settings,
-    projectSettingsFile(): string {
-      const path = workspaceSettingsPath(workspace());
+    projectSettingsFile(at?: string): string {
+      const path = workspaceSettingsPath(project(at).root);
       ensureSettingsFile(path);
       return path;
     },
@@ -139,34 +138,34 @@ export function createWorkspace(host: WorkspaceHost) {
     },
 
     // ---- serveurs de langage et débogueurs ----
-    lspServers: (): LspServer[] => serverSpecs(trustedRoot(), settings()).map((s) => s.server),
-    lspMissing: () => missingServers(trustedRoot(), settings()),
-    async lspStart(id: string): Promise<number> {
-      const found = serverSpecs(trustedRoot(), settings()).find((s) => s.server.id === id);
+    lspServers: (at?: string): LspServer[] => serverSpecs(trustedRoot(at), settings(at)).map((s) => s.server),
+    lspMissing: (at?: string) => missingServers(trustedRoot(at), settings(at)),
+    async lspStart(id: string, at?: string): Promise<number> {
+      const found = serverSpecs(trustedRoot(at), settings(at)).find((s) => s.server.id === id);
       if (!found) throw new Error(`Serveur indisponible : ${id}`);
       return processes.start(found.spec, id);
     },
-    async debugStart(req: DebugRequest) {
-      const plan = debugPlan(trustedRoot(), settings(), req);
+    async debugStart(req: DebugRequest, at?: string) {
+      const plan = debugPlan(trustedRoot(at), settings(at), req);
       await preflight(plan);
       return { id: await processes.start(plan.spec), adapter: plan.adapter, launch: plan.launch };
     },
     /** Delve lancé par la commande de test, dans le dossier `dir`. */
-    async debugAttach(port: number, dir: string) {
-      const launch = await goAttach(trustedRoot(), settings(), dir);
+    async debugAttach(port: number, dir: string, at?: string) {
+      const launch = await goAttach(trustedRoot(at), settings(at), dir);
       return { id: await processes.attach(port), adapter: 'go', launch };
     },
     procSend: (id: number, msg: unknown) => processes.send(id, msg),
     procStop: (id: number) => processes.stop(id),
-    toolStatus: () => toolStatus(settings(), root),
+    toolStatus: (at?: string) => toolStatus(settings(at), at ?? projects[0]?.root ?? null),
     installTool: (id: string) => installTool(id, (t) => emit('install-log', t)),
 
     // ---- terminal et exécution ----
     /** Fichiers que peut désigner un chemin affiché dans ce terminal. */
     termLocate(id: number, path: string): Promise<string[]> {
-      const r = trustedRoot();
       const term = terms.get(id);
-      const folders = [term?.cwd ?? r, ...everywhere().map((f) => f.root)];
+      if (!everywhere().some((p) => p.trusted)) trustedRoot();
+      const folders = [term?.cwd ?? project().root, ...everywhere().map((f) => f.root)];
       try {
         // Le shell a pu changer de dossier.
         const pid = term!.pid ?? Number(readFileSync(term!.pidFile!, 'utf8'));
@@ -176,70 +175,75 @@ export function createWorkspace(host: WorkspaceHost) {
       }
       return locate(path, folders, () => (fileList ??= everyFile()));
     },
-    async tasks(): Promise<Task[]> {
-      const r = trustedRoot();
-      return projectTasks(r, settings(), await files.allFiles(r));
+    async tasks(at?: string): Promise<Task[]> {
+      const r = trustedRoot(at);
+      return (await projectTasks(r, settings(r), await files.allFiles(r))).map((t) => ({ ...t, folder: r }));
     },
     // ---- génération de code Go, avec ou sans gopls ----
     goTest: (path: string, at: { line: number; character: number }, unsaved: Record<string, string>): Promise<Generated> => goHelper(path, unsaved, (a, open) => a.generateTest(path, byteOffset(open.get(path)!, at), open)),
     goInterfaces: (path: string, unsaved: Record<string, string>): Promise<GoInterface[]> => goHelper(path, unsaved, (a, open) => a.interfaces(path, open)),
     goImplement: (path: string, target: { at?: { line: number; character: number }; type?: string }, wanted: { name: string; path: string }, unsaved: Record<string, string>): Promise<Generated> =>
       goHelper(path, unsaved, (a, open) => a.implement(path, { type: target.type, offset: target.at && byteOffset(open.get(path)!, target.at) }, wanted, open)),
-    async goDownload(): Promise<Task> {
-      const r = trustedRoot();
-      return goDownload(r, settings(), await files.allFiles(r));
+    async goDownload(at?: string): Promise<Task> {
+      const r = trustedRoot(at);
+      return { ...goDownload(r, settings(r), await files.allFiles(r)), folder: r };
     },
     /** Ligne de commande qui lance une configuration, à saisir dans un terminal. */
-    runCommand(config: LaunchConfig): string {
-      const r = trustedRoot();
+    runCommand(config: LaunchConfig, at?: string): string {
+      const r = trustedRoot(at);
       const program = expand(r, config.program);
-      const tool = resolveTool(config.language, settings(), r) ?? config.language;
+      const tool = resolveTool(config.language, settings(r), r) ?? config.language;
       const cwd = config.cwd ? expand(r, config.cwd) : config.language === 'go' ? dirname(program) : r;
       const head = {
         go: [tool, 'run', '.'],
         python: [tool, program],
-        perl: [tool, ...perlIncludes(r, settings()).map((p) => `-I${p}`), program],
+        perl: [tool, ...perlIncludes(r, settings(r)).map((p) => `-I${p}`), program],
       }[config.language];
-      const style = host.runDir ? 'sh' : terminalStyle(settings());
+      const style = host.runDir ? 'sh' : terminalStyle(settings(r));
       // Efface d'abord une éventuelle saisie en attente : Ctrl+U, ou Ctrl+Début pour PowerShell.
       return `${style === 'sh' ? '\x15' : '\x1b[1;5H'}${chain(style, [enter(style, cwd), withEnv(style, config.env ?? {}, commandLine(style, [...head, ...(config.args ?? [])]))])}`;
     },
 
     // ---- tests ----
-    testDiscover: () => (trustedRoot(), runner!.discover()),
-    testRun: (items: TestItem[], coverage?: 'some' | 'all') => (trustedRoot(), runner!.run(items, coverage)),
-    testCommandScopes: () => testCommandScopes(trustedRoot(), host.userSettings()),
-    saveTestCommands(language: Language, value: unknown): void {
-      const r = trustedRoot();
+    testDiscover: (at?: string) => trusted(at).runner.discover(),
+    testRun: (items: TestItem[], coverage?: 'some' | 'all', at?: string) => trusted(at).runner.run(items, coverage),
+    testCommandScopes: (at?: string) => testCommandScopes(trustedRoot(at), host.userSettings()),
+    saveTestCommands(language: Language, value: unknown, at?: string): void {
+      const r = trustedRoot(at);
       writable(workspaceSettingsPath(r));
       saveTestCommands(r, language, value, host.userSettings());
     },
     /** Oublie les commandes de test du projet : les globales reprennent. */
-    inheritTestCommands(language: Language): void {
-      const r = trustedRoot();
+    inheritTestCommands(language: Language, at?: string): void {
+      const r = trustedRoot(at);
       writable(workspaceSettingsPath(r));
       saveTestCommands(r, language, host.userSettings().testCommands?.[language], host.userSettings());
     },
-    testStop: () => runner?.stop(),
-    testTask: (items: TestItem[], all: boolean, purpose?: TestPurpose) => testTask(trustedRoot(), settings(), items, all, !!host.runDir, purpose),
-    testCoverage: (profiles: string[], items: TestItem[], all: boolean) => commandCoverage(trustedRoot(), profiles, items, all),
+    /** Dans tous les projets. */
+    testStop: () => projects.forEach((p) => p.runner.stop()),
+    async testTask(items: TestItem[], all: boolean, purpose?: TestPurpose, at?: string) {
+      const r = trustedRoot(at);
+      const made = await testTask(r, settings(r), items, all, !!host.runDir, purpose);
+      return { ...made, task: { ...made.task, folder: r } };
+    },
+    testCoverage: (profiles: string[], items: TestItem[], all: boolean, at?: string) => commandCoverage(trustedRoot(at), profiles, items, all),
 
     // ---- bases de données ----
-    dbServers: () => dbServers(trustedRoot()),
+    dbServers: () => (trustedRoot(), dbServers(...ownRoots())),
     dbOverview: (server: string, db?: string) => (trustedRoot(), dbOverview(server, db)),
     dbRows: (server: string, db: string, table: { schema: string; name: string }, offset: number, sort?: { column: string; desc: boolean }) => (trustedRoot(), dbRows(server, db, table, offset, sort)),
     dbQuery: (server: string, db: string, sql: string) => (trustedRoot(), dbQuery(server, db, sql)),
     dbShell: (server: string, db: string) => dbShell(trustedRoot(), server, db),
 
     // ---- conteneurs ----
-    containers: () => containers(trustedRoot()),
+    containers: () => (trustedRoot(), containers(...ownRoots())),
     containerDo: (id: string, action: ContainerAction) => (trustedRoot(), containerDo(id, action)),
     containerLogs: (id: string, times: boolean, since?: string) => containerLogs(trustedRoot(), id, times, since),
     containerShell: (id: string, name: string) => containerShell(trustedRoot(), id, name),
 
     // ---- git : `at` est le dossier ouvert dont on veut le dépôt ----
-    gitStatus: (at: string) => git.status(trustedFolder(at)),
-    gitInit: (at: string) => git.init(trustedFolder(at)),
+    gitStatus: (at: string) => git.status(trustedRoot(at)),
+    gitInit: (at: string) => git.init(trustedRoot(at)),
     gitStage: async (at: string, paths: string[]) => git.stage(await gitRoot(at), paths),
     gitUnstage: async (at: string, paths: string[]) => git.unstage(await gitRoot(at), paths),
     gitDiscard: async (at: string, paths: string[]) => git.discard(await gitRoot(at), paths),
@@ -276,50 +280,50 @@ export function createWorkspace(host: WorkspaceHost) {
     gitApplyHunk: async (at: string, path: string, staged: boolean, id: string, action: 'stage' | 'unstage' | 'discard') => git.applyHunk(await gitRoot(at), path, staged, id, action),
   };
   const gitRoot = async (at: string) => {
-    const s = await git.status(trustedFolder(at));
+    const s = await git.status(trustedRoot(at));
     if (!s.repo) throw new Error('Ce dossier n’est pas un dépôt Git');
     return s.root;
   };
 
   /** Réservé au processus principal : l'interface ne peut pas s'accorder la confiance. */
   const control = {
-    /** Le dossier doit être un chemin réel. */
+    /** Ouvre le dossier principal : un chemin réel, comme les autres. */
     open(folder: string, trust: boolean): void {
       control.close();
-      root = folder;
-      trusted = trust;
-      unwatch = watch(folder);
-      symbols = new SymbolIndex(folder);
-      runner = new TestRunner(folder, settings, resourcesDir(), (e) => emit('test-event', e));
+      control.addFolder(folder, trust);
     },
-    /** Ajoute un dossier à côté du principal ; un chemin réel, lui aussi. */
+    /** Ajoute un dossier à côté du principal. */
     addFolder(folder: string, trust: boolean): void {
-      workspace();
       control.removeFolder(folder);
-      extras.push({ root: folder, trusted: trust, symbols: new SymbolIndex(folder), unwatch: watch(folder) });
+      projects.push({
+        root: folder,
+        trusted: trust,
+        symbols: new SymbolIndex(folder),
+        runner: new TestRunner(folder, () => settings(folder), resourcesDir(), (e) => emit('test-event', e)),
+        unwatch: files.watchTree(folder, (paths) => {
+          fileList = undefined;
+          emit('fs-changed', paths);
+        }),
+      });
       fileList = undefined;
     },
     removeFolder(folder: string): void {
-      for (const f of extras) if (f.root === folder) f.unwatch();
-      extras = extras.filter((f) => f.root !== folder);
+      for (const p of projects.filter((x) => x.root === folder)) {
+        p.unwatch();
+        p.runner.stop();
+      }
+      projects = projects.filter((p) => p.root !== folder);
       fileList = undefined;
     },
     close(): void {
-      for (const f of extras) f.unwatch();
-      extras = [];
-      unwatch();
-      unwatch = () => {};
-      runner?.stop();
+      for (const p of [...projects]) control.removeFolder(p.root);
       processes.stopAll();
       terms.clear();
-      fileList = undefined;
-      root = null;
-      trusted = false;
     },
     /** Vérifie qu'un terminal peut s'ouvrir. Sur un serveur, renvoie le script à lancer dans la session SSH. */
-    termPrepare(id: number, task?: Task): { cwd: string; script?: string } {
-      const cwd = task?.cwd ?? trustedRoot();
-      trustedRoot();
+    termPrepare(id: number, task?: Task, at?: string): { cwd: string; script?: string } {
+      const folder = trustedRoot(task?.folder ?? at);
+      const cwd = task?.cwd ?? folder;
       if (!existsSync(cwd)) throw new Error(`Dossier introuvable : ${cwd}`);
       if (!host.runDir) return terms.set(id, { cwd }), { cwd };
       const pidFile = join(host.runDir, `${id}.pid`);

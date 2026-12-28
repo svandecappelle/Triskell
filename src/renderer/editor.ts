@@ -5,7 +5,7 @@ import { BUILTIN, COLOR_KEYS, SECRET_THEME, SYNTAX_KEYS } from '../shared/themes
 import { parseConflicts } from '../shared/conflicts';
 import type { Edit } from '../shared/search';
 import type { Session } from '../shared/types';
-import { api, basename, folderOf, isAbsolute, isUntitled, languageOf, onWindows, pathOf, titleOf, untitled, withSlashes, workspace } from './context';
+import { api, basename, folderOf, isAbsolute, isUntitled, languageOf, onWindows, pathOf, settingsOf, titleOf, untitled, withSlashes, workspace } from './context';
 import { type Doc, Group, isReadOnly, type Tab } from './editor-group';
 import { disposeMerge, type Merge } from './merge';
 import { ask, attempt, cleanError, h, resizable, toast } from './ui';
@@ -276,8 +276,7 @@ export class EditorArea {
   }
 
   applySettings(): void {
-    const { tabSize } = workspace.settings;
-    for (const d of this.docs.values()) d.model.updateOptions({ tabSize });
+    for (const d of this.docs.values()) d.model.updateOptions({ tabSize: settingsOf(d.path).tabSize });
   }
 
   /** Modèle partagé avec les serveurs de langage ; chargé depuis le disque au besoin. */
@@ -294,8 +293,9 @@ export class EditorArea {
       monaco.editor.setModelLanguage(model, /^#!.*perl/.test(text) ? 'perl' : 'python');
     }
     const go = languageOf(pathOf(uri)) === 'go';
-    model.updateOptions({ tabSize: workspace.settings.tabSize, insertSpaces: !go });
-    if (!go) model.detectIndentation(true, workspace.settings.tabSize);
+    const { tabSize } = settingsOf(pathOf(uri));
+    model.updateOptions({ tabSize, insertSpaces: !go });
+    if (!go) model.detectIndentation(true, tabSize);
     return model;
   }
 
@@ -543,7 +543,7 @@ export class EditorArea {
     if (isUntitled(doc.path)) return void (await this.saveNew(doc));
     const { model } = doc;
     // Aucun outil de mise en forme ne lit des marques de conflit.
-    if (workspace.settings.formatOnSave && !parseConflicts(model.getLinesContent()).length) await this.formatter(model).catch((e) => toast(cleanError(e), 'error'));
+    if (settingsOf(doc.path).formatOnSave && !parseConflicts(model.getLinesContent()).length) await this.formatter(model).catch((e) => toast(cleanError(e), 'error'));
     const version = model.getAlternativeVersionId();
     try {
       doc.mtime = await api.writeFile(doc.path, model.getValue(), doc.mtime);

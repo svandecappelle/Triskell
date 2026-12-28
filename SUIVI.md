@@ -15,10 +15,10 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [x] **15. Vue SQL** : tables et données de la base PostgreSQL des tests, suivies pendant qu'ils tournent.
 - [x] **16. Assistant des commandes de test** : remplir les commandes de lancement, de débogage et de couverture à partir de modèles, et dire avant de lancer si c'est votre commande ou le lanceur intégré qui servira.
 - [x] **17. Vue Docker** : conteneurs du poste ou du serveur, journaux, terminal, redémarrage, redirection de port.
-- [ ] **28. Plusieurs dossiers ouverts ensemble** (espace de travail), au même endroit : poste, ou même serveur SSH.
+- [x] **28. Plusieurs dossiers ouverts ensemble** (espace de travail), au même endroit : poste, ou même serveur SSH.
   - [x] étape 1 : ajouter et retirer un dossier, explorateur, édition, recherche, Ctrl+P, symboles, reprise de session
   - [x] étape 2 : Git avec un dépôt par dossier (vue, marge, blame, historique)
-  - [ ] étape 3 : complétion, Problèmes, tests, tâches, terminal, débogage et réglages de chaque projet ; serveurs de langage lancés au premier fichier ouvert
+  - [x] étape 3 : complétion, Problèmes, tests, tâches, terminal, débogage et réglages de chaque projet ; serveurs de langage lancés au premier fichier ouvert
   - [ ] plus tard, si besoin : mélanger dossiers du poste et dossiers SSH
 - [ ] **18. Requêtes HTTP** : appels écrits dans un fichier `.http`, réponse affichée à côté.
 - [x] **22. Charge de Triskell** : processeur et mémoire, sur le poste et sur le serveur SSH, en barres ou sur quinze minutes.

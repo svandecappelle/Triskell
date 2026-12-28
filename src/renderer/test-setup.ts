@@ -1,7 +1,7 @@
 /** Fenêtre qui remplit « testCommands », dans les réglages du projet ou dans les réglages globaux. */
 import { checkCommands, currentCommands, templates, type TestCommands, writeCommands } from '../shared/test-setup';
 import type { Language } from '../shared/types';
-import { api, onWindows, workspace } from './context';
+import { api, named, onWindows, settingsOf, workspace } from './context';
 import { attempt, h, toast } from './ui';
 
 export const LANGUAGES: Record<Language, string> = { go: 'Go', python: 'Python', perl: 'Perl' };
@@ -15,8 +15,9 @@ const FIELDS: { key: keyof TestCommands; label: string; goOnly?: boolean }[] = [
 
 type Scope = 'project' | 'global';
 
-export async function openTestSetup(languages: Language[], onSaved: () => Promise<unknown>): Promise<void> {
-  const written = await attempt(() => api.testCommandScopes());
+/** `at` : le projet à configurer. */
+export async function openTestSetup(at: string, languages: Language[], onSaved: () => Promise<unknown>): Promise<void> {
+  const written = await attempt(() => api.testCommandScopes(at));
   if (!written) return;
   document.querySelector('.test-setup')?.closest('.overlay')?.remove();
   const remote = !!workspace.remote;
@@ -37,7 +38,7 @@ export async function openTestSetup(languages: Language[], onSaved: () => Promis
   const values = () => Object.fromEntries(FIELDS.map(({ key }) => [key, areas.get(key)?.value.replace(/\s*\n\s*/g, ' ').trim() ?? ''])) as unknown as TestCommands;
 
   /** Réglages vus depuis la portée choisie. */
-  const seen = () => (scope === 'project' ? workspace.settings : { ...workspace.settings, testCommands: written.global });
+  const seen = () => (scope === 'project' ? settingsOf(at) : { ...settingsOf(at), testCommands: written.global });
   const finish = async (message: string, change: () => Promise<unknown>) => {
     if (!(await attempt(async () => (await change(), true)))) return;
     close();
@@ -66,7 +67,7 @@ export async function openTestSetup(languages: Language[], onSaved: () => Promis
       notes.set(key, note);
       return h('label', {}, h('span', {}, label), area, note);
     });
-    const models = templates(workspace.settings, language, onWindows());
+    const models = templates(settingsOf(at), language, onWindows());
     const model = h('select', { ariaLabel: 'Modèle de commandes' }, ...models.map((m, i) => h('option', { value: String(i) }, m.name)));
     const fill = h('button', { type: 'button', onclick: () => {
       const { commands } = models[Number(model.value)];
@@ -77,7 +78,7 @@ export async function openTestSetup(languages: Language[], onSaved: () => Promis
       ? overrides && 'Ce projet a ses propres commandes : elles y restent prioritaires.'
       : written.global[language] && (overrides ? 'Ces commandes remplacent celles de tous les projets.' : 'Commandes de tous les projets. Les modifier ici ne changera que ce projet.');
     body.replaceChildren(
-      about ? h('p', { class: 'hint scope-note' }, about, ' ', scope === 'project' && overrides && h('button', { type: 'button', onclick: () => void finish('Ce projet suit les commandes de test globales', () => api.inheritTestCommands(language)) }, 'Reprendre les commandes globales')) : '',
+      about ? h('p', { class: 'hint scope-note' }, about, ' ', scope === 'project' && overrides && h('button', { type: 'button', onclick: () => void finish('Ce projet suit les commandes de test globales', () => api.inheritTestCommands(language, at)) }, 'Reprendre les commandes globales')) : '',
       h('div', { class: 'setup-script' }, h('label', {}, 'Modèle ', model), fill),
       ...fields,
       h('p', { class: 'hint' }, `Paramètres : {File} fichier, {Dir} son dossier, {TestName} nom du test${language === 'go' ? ', {Port} port de Delve, {Profile} fichier de couverture à écrire' : ''}. Tout vider rend la main au lanceur intégré.`),
@@ -89,7 +90,7 @@ export async function openTestSetup(languages: Language[], onSaved: () => Promis
     const global = scope === 'global';
     await finish(`Commandes de test enregistrées ${global ? 'pour tous les projets' : 'dans .triskell/settings.json'}`, async () => {
       const next = writeCommands(seen().testCommands?.[language], remote, values());
-      await (global ? api.saveGlobalTestCommands(language, next) : api.saveTestCommands(language, next));
+      await (global ? api.saveGlobalTestCommands(language, next) : api.saveTestCommands(language, next, at));
     });
   };
   const form = h('form', {
@@ -100,7 +101,7 @@ export async function openTestSetup(languages: Language[], onSaved: () => Promis
       if (e.key === 'Escape') (e.preventDefault(), close());
     },
   },
-    h('h2', {}, 'Commandes de test'), h('div', { class: 'setup-script' }, languages.length > 1 ? select : h('strong', {}, LANGUAGES[language]), h('label', {}, 'Pour ', scopes)), body,
+    h('h2', {}, named(at, 'Commandes de test')), h('div', { class: 'setup-script' }, languages.length > 1 ? select : h('strong', {}, LANGUAGES[language]), h('label', {}, 'Pour ', scopes)), body,
     h('div', { class: 'actions' }, h('button', { type: 'button', onclick: close }, 'Annuler'), save));
   const overlay = h('div', { class: 'overlay' }, form);
   show();

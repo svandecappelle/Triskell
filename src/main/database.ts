@@ -21,12 +21,13 @@ const database = (name: string) => `dbname='${name.replace(/[\\']/g, '\\$&')}'`;
  * Conteneurs PostgreSQL démarrés ; `own` : celui de ce dossier, lancé par son docker compose, ou dont le nom contient celui du dossier.
  * Dans le doute (plusieurs copies du même projet), aucun n'est désigné : l'utilisateur choisit.
  */
-export async function dbServers(root: string): Promise<DbServer[]> {
+/** `roots` : dossiers ouverts. */
+export async function dbServers(...roots: string[]): Promise<DbServer[]> {
   const r = await docker(['ps', '--format', '{{.Names}}\t{{.Image}}\t{{.Label "com.docker.compose.project.working_dir"}}']);
   if (r.code) throw new Error(r.stderr.trim() || 'Docker ne répond pas');
   const all = r.stdout.split('\n').map((l) => l.split('\t')).filter(([name, image]) => image && /postgres|postgis|timescale|pgvector/i.test(`${image} ${name}`));
-  const named = namedAfter(root);
-  const composed = all.filter(([, , dir]) => !!dir && slash(dir.trim()) === root);
+  const named = namedAfter(...roots);
+  const composed = all.filter(([, , dir]) => !!dir && roots.includes(slash(dir.trim())));
   const own = composed.length ? composed : all.filter(([name, , dir]) => !dir && named(name));
   return all.map(([name]) => ({ name, own: own.length === 1 && own[0][0] === name }))
     .sort((a, b) => Number(b.own) - Number(a.own) || a.name.localeCompare(b.name));

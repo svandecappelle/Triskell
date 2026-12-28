@@ -31,6 +31,8 @@ export interface TaskConfig {
 export interface Task extends TaskConfig {
   source: 'settings' | 'make' | 'npm' | 'script' | 'check' | 'test';
   cwd: string;
+  /** Dossier ouvert dont elle vient ; par défaut le principal. */
+  folder?: string;
   description?: string;
   /** Programme à lancer sans passer par un shell, sous Windows où sh peut manquer. */
   argv?: string[];
@@ -208,7 +210,7 @@ export interface Session {
   split?: { active?: string; focused: boolean; ratio: number };
   breakpoints: { path: string; line: number; condition?: string }[];
 }
-/** Dossier de l'espace de travail. Le premier est le principal : celui des réglages, des langages et des tests. */
+/** Dossier de l'espace de travail. Le premier est le principal : son apparence s'applique à la fenêtre, et le rouvrir rouvre les autres. */
 export interface Folder {
   root: string;
   /** Unique dans l'espace de travail. */

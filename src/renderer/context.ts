@@ -28,8 +28,18 @@ export const workspace = { root: '', name: '', trusted: false, remote: null as s
 
 /** Dossier de l'espace de travail qui contient ce chemin. */
 export const folderOf = (path: string): Folder | undefined => workspace.folders.find((f) => path === f.root || path.startsWith(`${f.root}/`));
-/** Dans un dossier ajouté : langages, tests et exécution ne s'en occupent pas encore. */
-export const inAddedFolder = (path: string) => workspace.folders.indexOf(folderOf(path)!) > 0;
+/** Fichier affiché, pour savoir de quel projet on s'occupe ; fourni par l'éditeur. */
+export const shown = { path: (): string | null | undefined => null };
+/** Projet du fichier affiché, sinon le principal. */
+export const activeFolder = (): Folder => folderOf(shown.path() ?? '') ?? workspace.folders[0];
+/** Dossiers approuvés, le principal d'abord : les seuls dont on lance le code. */
+export const trustedFolders = () => workspace.folders.filter((f) => f.trusted && !f.missing);
+/** Précise le projet quand plusieurs sont ouverts. */
+export const named = (root: string, text: string) => (workspace.folders.length > 1 ? `${folderOf(root)?.name ?? basename(root)} : ${text}` : text);
+/** Réglages de chaque dossier ajouté. */
+export const addedSettings = new Map<string, Settings>();
+/** Réglages du projet qui contient ce chemin ; ailleurs, ceux du principal. */
+export const settingsOf = (path: string): Settings => addedSettings.get(folderOf(path)?.root ?? '') ?? workspace.settings;
 
 /** Chemin d'une adresse de Monaco, écrit comme partout dans Triskell : « C:/projet », même sous Windows. */
 export const pathOf = navigator.userAgent.includes('Windows') ? (uri: { fsPath: string }) => withSlashes(uri.fsPath) : (uri: { fsPath: string }) => uri.fsPath;
@@ -39,6 +49,11 @@ export const isAbsolute = (path: string) => /^(?:[a-z]:)?\//i.test(path);
 export const onWindows = () => /^(?:[A-Z]:|\/\/)/.test(workspace.root);
 
 export const relative = (path: string) => (path === workspace.root ? '.' : workspace.root && path.startsWith(`${workspace.root}/`) ? path.slice(workspace.root.length + 1) : path);
+/** Chemin dans son projet, quel qu'il soit. */
+export const pathInFolder = (path: string) => {
+  const root = folderOf(path)?.root;
+  return root === undefined ? path : path === root ? '.' : path.slice(root.length + 1);
+};
 /** Chemin à montrer : précédé du nom du dossier quand plusieurs sont ouverts. */
 export const shownPath = (path: string) => {
   const folder = workspace.folders.length > 1 && folderOf(path);

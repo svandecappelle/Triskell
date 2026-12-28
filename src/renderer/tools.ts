@@ -1,5 +1,5 @@
 import type { ToolStatus } from '../shared/types';
-import { api } from './context';
+import { activeFolder, api, named } from './context';
 import { attempt, h, icon, iconButton, toast } from './ui';
 
 const LANGUAGES = { go: 'Go', python: 'Python', perl: 'Perl' };
@@ -8,16 +8,19 @@ export class ToolsView {
   readonly element: HTMLElement;
   onInstalled: () => void = () => {};
   onInstalling: () => void = () => {};
+  /** Avec plusieurs projets, chacun peut avoir ses outils : on montre ceux du fichier affiché. */
+  private readonly title = h('h2', {}, 'Outils de langage');
   private readonly list = h('div', { class: 'scroll' });
   private busy = '';
 
   constructor() {
-    this.element = h('section', { class: 'view' }, h('header', {}, h('h2', {}, 'Outils de langage'), iconButton('refresh', 'Actualiser', () => void this.refresh())), this.list);
+    this.element = h('section', { class: 'view' }, h('header', {}, this.title, iconButton('refresh', 'Actualiser', () => void this.refresh())), this.list);
   }
 
   async refresh(): Promise<void> {
-    const tools = (await attempt(() => api.toolStatus())) ?? [];
+    const tools = (await attempt(() => api.toolStatus(activeFolder()?.root))) ?? [];
     const missing = tools.filter((t) => !t.path && t.installable);
+    this.title.textContent = activeFolder() ? named(activeFolder().root, 'outils de langage').replace(/^o/, 'O') : 'Outils de langage';
     this.list.replaceChildren(
       ...(missing.length > 1 ? [h('div', { class: 'form' }, h('button', { class: 'primary', disabled: !!this.busy, onclick: () => void this.install(missing) }, `Installer les ${missing.length} outils manquants`))] : []),
       ...[...Map.groupBy(tools, (t) => t.language)].flatMap(([language, list]) => [h('div', { class: 'group' }, LANGUAGES[language]), ...list.map((t) => this.row(t))]),

@@ -2,7 +2,7 @@ import type { Problem } from './lsp';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
 import * as monaco from 'monaco-editor';
-import { api, on, pathOf, shownPath, workspace } from './context';
+import { activeFolder, api, basename, on, pathOf, shownPath, workspace } from './context';
 import type { FileLink } from '../shared/file-links';
 import type { Task } from '../shared/types';
 import { DatabaseView } from './database';
@@ -16,6 +16,8 @@ type PanelTab = 'problems' | 'terminal' | 'console' | 'output' | 'database' | 'd
 const TITLES: Record<PanelTab, string> = { problems: 'Problèmes', terminal: 'Terminal', console: 'Console de débogage', output: 'Sortie', database: 'SQL', docker: 'Docker', journal: 'Journal' };
 
 interface Term {
+  /** Dossier ouvert d'où il part. */
+  at: string;
   id: number;
   xterm: Terminal;
   fit: FitAddon;
@@ -135,7 +137,7 @@ export class Panel {
       }, TITLES[t] + (t === 'problems' ? this.counts : t === 'journal' && this.journal.unseen ? ` (${this.journal.unseen})` : ''))),
       h('span', { class: 'spacer' }),
       this.active === 'terminal' && (this.terms.length > 1 || this.current?.task) && h('span', { class: 'term-list' }, ...this.terms.map((t, i) => h('button', { class: t === this.current ? 'active' : '', title: t.task?.task.command, onclick: () => this.select(t) },
-        t.task && icon(TASK_ICONS[t.task.state], `task-${t.task.state} ${t.task.state === 'running' ? 'codicon-modifier-spin' : ''}`), t.task?.task.name ?? String(i + 1)))),
+        t.task && icon(TASK_ICONS[t.task.state], `task-${t.task.state} ${t.task.state === 'running' ? 'codicon-modifier-spin' : ''}`), t.task?.task.name ?? (workspace.folders.length > 1 ? `${i + 1} ${basename(t.at)}` : String(i + 1))))),
       this.active === 'terminal' && this.current?.task && iconButton('debug-restart', 'Relancer la tâche', () => (this.current!.task!.task.source === 'test' ? this.onRerunTests() : void attempt(() => this.runTask(this.current!.task!.task)))),
       this.active === 'terminal' && this.current?.task?.state === 'running' && iconButton('debug-stop', 'Arrêter la tâche', () => void api.termKill(this.current!.id)),
       this.active === 'journal' && iconButton('copy', 'Copier tout le journal', () => this.journal.copyAll()),
@@ -149,8 +151,9 @@ export class Panel {
   }
 
   // ---- terminal ----
-  async newTerminal(task?: Task): Promise<Term> {
-    const id = await api.termCreate(80, 24, task);
+  /** `at` : dossier ouvert où le lancer ; par défaut celui du fichier affiché. */
+  async newTerminal(task?: Task, at = activeFolder().root): Promise<Term> {
+    const id = await api.termCreate(80, 24, task, at);
     const host = h('div', { class: 'term' });
     this.terminals.append(host);
     const { xterm, fit } = openXterm(host, this.fontSize);
@@ -158,7 +161,7 @@ export class Panel {
     xterm.onResize(({ cols, rows }) => void api.termResize(id, cols, rows));
     linkWeb(xterm, (url) => this.onOpenUrl(url));
     linkFiles(xterm, (path) => api.termLocate(id, path), (paths, link) => this.onOpenLink(paths, link));
-    const term: Term = { id, xterm, fit, host };
+    const term: Term = { id, xterm, fit, host, at };
     if (task) {
       const { promise: ended, resolve: end } = Promise.withResolvers<void>();
       term.task = { task, state: 'running', since: Date.now(), ended, end, code: -1, output: '' };
@@ -183,7 +186,7 @@ export class Panel {
 
   /** Une tâche relancée reprend sa place ; si elle tourne encore, elle est d'abord arrêtée. */
   async runTask(task: Task): Promise<void> {
-    const previous = this.terms.find((t) => t.task && t.task.task.name === task.name && t.task.task.command === task.command);
+    const previous = this.terms.find((t) => t.task && t.task.task.name === task.name && t.task.task.command === task.command && t.task.task.folder === task.folder);
     if (previous?.task?.state === 'running') {
       this.select(previous);
       if ((await api.confirm(`« ${task.name} » est déjà en cours`, 'La relancer arrête d’abord celle qui tourne.', ['Arrêter et relancer', 'Annuler'])) !== 0) return;

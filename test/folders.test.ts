@@ -53,6 +53,38 @@ test('plusieurs dossiers : recherche, symboles, fichiers, écriture et surveilla
   }
 });
 
+test('chaque projet a ses réglages, ses tâches, son terminal et sa confiance', async () => {
+  const [a, b] = [folder({ 'a.py': '' }), folder({ 'b.py': '', 'essai.t': '' })];
+  for (const [root, n] of [[a, 2], [b, 8]] as const) {
+    mkdirSync(join(root, '.triskell'));
+    writeFileSync(join(root, '.triskell', 'settings.json'), JSON.stringify({ tabSize: n, tasks: [{ name: `t${n}`, command: 'true' }] }));
+  }
+  const { methods, control } = createWorkspace({ emit: () => {}, trash: async () => {}, userSettings: () => ({}) });
+  try {
+    control.open(a, true);
+    expect(() => methods.settings(b)).toThrow('pas ouvert');
+    expect(() => control.termPrepare(1, undefined, b)).toThrow('pas ouvert');
+    control.addFolder(b, false);
+    // Non approuvé : ses réglages ne comptent pas, et rien ne s'y lance, même si le principal l'est.
+    expect(methods.settings(b).tabSize).toBe(4);
+    await expect(methods.tasks(b)).rejects.toThrow('non approuvé');
+    expect(() => methods.lspServers(b)).toThrow('non approuvé');
+    expect(() => methods.testDiscover(b)).toThrow('non approuvé');
+    expect(() => methods.runCommand({ name: '', language: 'python', program: 'b.py' }, b)).toThrow('non approuvé');
+    expect(() => control.termPrepare(1, { name: '', command: 'true', cwd: b, source: 'settings', folder: b }, a)).toThrow('non approuvé');
+    control.addFolder(b, true);
+    expect([methods.settings().tabSize, methods.settings(b).tabSize]).toEqual([2, 8]);
+    expect((await methods.tasks(b)).find((t) => t.source === 'settings')).toMatchObject({ name: 't8', cwd: b, folder: b });
+    expect((await methods.tasks()).find((t) => t.source === 'settings')).toMatchObject({ name: 't2', cwd: a, folder: a });
+    expect(control.termPrepare(1, undefined, b).cwd).toBe(b);
+    expect(methods.runCommand({ name: '', language: 'python', program: 'b.py' }, b)).toContain(join(b, 'b.py'));
+    expect((await methods.testDiscover(b)).items.map((i) => i.target)).toContain(join(b, 'essai.t'));
+    expect((await methods.testDiscover(a)).items).toEqual([]);
+  } finally {
+    control.close();
+  }
+});
+
 test('plusieurs dossiers : limite commune de résultats', async () => {
   const a = folder({ 'a.txt': 'mot\n'.repeat(3000) });
   const b = folder({ 'b.txt': 'mot\n'.repeat(3000) });

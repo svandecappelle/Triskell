@@ -2,7 +2,7 @@ import '@xterm/xterm/css/xterm.css';
 import * as monaco from 'monaco-editor';
 import 'virtual:seti.css';
 import './style.css';
-import { api, basename, languageOf, on, shownPath, workspace } from './context';
+import { activeFolder, addedSettings, api, basename, languageOf, named, on, shown, shownPath, trustedFolders, workspace } from './context';
 import { DebugView } from './debug';
 import { EditorArea } from './editor';
 import { Explorer } from './explorer';
@@ -28,7 +28,7 @@ import type { Folder, RecentTarget, Task } from '../shared/types';
 import { applyTheme as setTheme, currentTheme, onSystemTheme } from './theme';
 import { ToolsView } from './tools';
 import { Zoom } from './zoom';
-import { ask, attempt, h, icon, pick, resizable, toast } from './ui';
+import { ask, attempt, cleanError, h, icon, pick, resizable, toast } from './ui';
 
 const editors = new EditorArea();
 const lsp = new LanguageClients(editors);
@@ -126,7 +126,11 @@ applyTheme();
 async function loadSettings(): Promise<void> {
   const settings = await attempt(() => api.settings());
   if (!settings) return;
+  // Un fichier de réglages illisible ne gêne que son projet.
+  const added = await Promise.all(workspace.folders.slice(1).filter((f) => !f.missing).map(async ({ root }) => [root, await api.settings(root).catch((e) => void toast(named(root, cleanError(e)), 'error'))] as const));
   workspace.settings = settings;
+  addedSettings.clear();
+  for (const [root, own] of added) if (own) addedSettings.set(root, own);
   applyTheme();
   editors.applySettings();
   explorer.setRabbit(matrixShown() ? () => void pour() : undefined);
@@ -139,6 +143,8 @@ async function loadSettings(): Promise<void> {
 }
 
 // ---- liaisons ----
+shown.path = () => editors.focused.active?.path;
+explorer.onTerminal = (root) => void attempt(() => panel.newTerminal(undefined, root));
 explorer.onOpenAside = (path) => void attempt(() => editors.openAside(path));
 explorer.onOpen = (path) => void attempt(() => editors.open(path));
 explorer.onNew = (folder) => editors.newFile(folder);
@@ -152,6 +158,7 @@ editors.onActive = (path) => {
   void explorer.reveal(path);
   updateCursor();
   showBranch();
+  lsp.publishState();
   if (path) void api.fileShown(path);
 };
 editors.onSaved = (path) => {
@@ -177,13 +184,13 @@ panel.onOpenLink = (paths, { line, column }) => void attempt(async () => {
 panel.onBeforeTask = () => editors.saveAll(true);
 /** Dernier téléchargement des modules Go ; à la fin, les serveurs relisent le projet. */
 let goDownload = '';
-panel.onTaskEnd = (task) => task.command === goDownload && lsp.filesChanged([`${workspace.root}/go.mod`]);
-async function downloadGo(): Promise<void> {
-  const task = await api.goDownload();
+panel.onTaskEnd = (task) => task.command === goDownload && lsp.filesChanged([`${task.folder}/go.mod`]);
+async function downloadGo(at = activeFolder().root): Promise<void> {
+  const task = await api.goDownload(at);
   goDownload = task.command;
   await panel.runTask(task);
 }
-lsp.onGoModulesMissing = () => toast('Des dépendances Go de ce projet ne sont pas téléchargées : erreurs et complétion sont incomplètes.', 'error', { label: 'Télécharger', run: () => runCommand('go.download') });
+lsp.onGoModulesMissing = (root) => toast(named(root, 'Des dépendances Go de ce projet ne sont pas téléchargées : erreurs et complétion sont incomplètes.'), 'error', { label: 'Télécharger', run: () => void attempt(() => downloadGo(root)) });
 panel.onEvaluate = (e) => void debug.evaluate(e);
 panel.onProblems = (errors, warnings) => status.problems.replaceChildren(icon('error'), String(errors), icon('warning'), String(warnings));
 debug.onOutput = (text, category) => panel.log(text, category);
@@ -239,7 +246,7 @@ tools.onInstalled = () => void attempt(() => lsp.restart());
 on('install-log', (text) => panel.setOutput(text, true));
 on('fs-changed', (paths) => {
   // Réglages modifiés hors de l'IDE, par exemple par « git pull ».
-  if (paths.includes(`${workspace.root}/.triskell/settings.json`)) void loadSettings();
+  if (workspace.folders.some((f) => paths.includes(`${f.root}/.triskell/settings.json`))) void loadSettings();
   void explorer.changed(paths);
   void editors.externalChange(paths);
   void git.refresh(paths);
@@ -269,6 +276,7 @@ async function openFolder(path?: string | null): Promise<void> {
     await debug.stop();
     const opened = await api.openFolder(target);
     session.pause();
+    lsp.stop();
     editors.closeAll();
     panel.closeTerminals();
     panel.database.reset();
@@ -309,6 +317,8 @@ async function removeFolder(root: string): Promise<void> {
 }
 async function useFolders(folders: Folder[]): Promise<void> {
   workspace.folders = folders;
+  await loadSettings();
+  tests.foldersChanged();
   editors.foldersChanged();
   lsp.foldersChanged();
   void git.foldersChanged().then(() => annotations.update(git.repositories));
@@ -344,7 +354,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
     if (folder) await openFolder(folder);
   } },
   'folder.add': { label: 'Ajouter un dossier à l’espace de travail…', run: addFolder },
-  'go.download': { label: 'Go : télécharger les dépendances', run: downloadGo },
+  'go.download': { label: 'Go : télécharger les dépendances', run: () => downloadGo() },
   'folder.reconnect': { label: 'Rétablir la connexion SSH', run: () => workspace.remote && openFolder(remoteUri(workspace.remote, workspace.root)) },
   'folder.ports': { label: 'Rediriger un port du serveur (SSH)…', run: () => ports.show() },
   'file.new': { label: 'Nouveau fichier', keys: 'ctrl+n', run: () => editors.newFile() },
@@ -412,7 +422,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'terminal.new': { label: 'Nouveau terminal', keys: 'ctrl+shift+t', run: () => panel.newTerminal() },
   'lsp.restart': { label: 'Redémarrer les serveurs de langage', run: () => lsp.restart() },
   'settings.user': { label: 'Réglages globaux (tous les projets)', keys: 'ctrl+,', run: async () => editors.open(await api.settingsFile('user')) },
-  'settings.workspace': { label: 'Réglages du projet', run: async () => editors.open(await api.settingsFile('workspace')) },
+  'settings.workspace': { label: 'Réglages du projet', run: async () => editors.open(await api.settingsFile('workspace', activeFolder().root)) },
   'theme.pick': { label: 'Choisir un thème de couleurs…', run: pickTheme },
   'keymap.pick': { label: 'Raccourcis clavier : par défaut, Neovim ou Emacs…', run: pickKeymap },
   'theme.create': { label: 'Personnaliser le thème de couleurs…', run: createTheme },
@@ -529,12 +539,20 @@ const CONFIGURE = 'configurer';
 const CONFIGURE_ALL = 'configurer partout';
 async function runTask(): Promise<void> {
   let tasks: Task[] = [];
-  const key = (t: Task) => `${t.source} ${t.name}`;
-  const items = api.tasks().then((list) => {
+  const key = (t: Task) => `${t.source} ${t.name} ${t.folder}`;
+  const read = async () => {
+    const folders = trustedFolders();
+    if (folders.length < 2) return api.tasks(folders[0]?.root);
+    // Celles du projet affiché d'abord ; des réglages illisibles n'empêchent pas de lancer les autres.
+    const active = activeFolder().root;
+    folders.sort((a, b) => Number(b.root === active) - Number(a.root === active));
+    return (await Promise.all(folders.map(({ root }) => api.tasks(root).catch((e): Task[] => (toast(named(root, cleanError(e)), 'error'), []))))).flat();
+  };
+  const items = read().then((list) => {
     // La dernière lancée en tête : Entrée suffit pour la relancer.
     tasks = list.sort((a, b) => Number(key(b) === lastTask) - Number(key(a) === lastTask));
     return [
-      ...tasks.map((t, i) => ({ label: t.name, detail: t.description || (t.command === t.name ? '' : t.command), icon: TASK_ICONS[t.source], value: String(i) })),
+      ...tasks.map((t, i) => ({ label: t.name, detail: [workspace.folders.length > 1 && t.folder && named(t.folder, '').replace(/ : $/, ''), t.description || (t.command === t.name ? '' : t.command)].filter(Boolean).join(' · '), icon: TASK_ICONS[t.source], value: String(i) })),
       { label: 'Ajouter ou modifier des tâches…', detail: 'réglages du projet, « tasks »', icon: 'edit', value: CONFIGURE },
       { label: 'Ajouter ou modifier des tâches pour tous les projets…', detail: 'réglages globaux, « tasks »', icon: 'edit', value: CONFIGURE_ALL },
     ];
@@ -549,10 +567,10 @@ async function runTask(): Promise<void> {
 }
 
 async function runFile(): Promise<void> {
-  const config = debug.currentConfig();
-  if (!config) return;
+  const current = debug.currentConfig();
+  if (!current) return;
   await editors.saveAll(true);
-  await panel.runInTerminal(await api.runCommand(config));
+  await panel.runInTerminal(await api.runCommand(current.config, current.at));
 }
 
 const shortcuts = new Map([...Object.entries(commands).filter(([, c]) => c.keys).map(([id, c]) => [c.keys!, id] as const), ...Object.entries(ALIASES)]);
