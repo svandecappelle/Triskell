@@ -1878,6 +1878,34 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
+  test('Git : conflit annoncé même si la vue s’actualisait déjà', async (ctx) => {
+    const root = project();
+    const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    const commit = (text: string, message: string) => (writeFileSync(join(root, 'texte.txt'), text), git('add', '-A'), git('commit', '-qm', message));
+    for (const args of [['init', '-q', '-b', 'master'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false']]) git(...args);
+    commit('départ\n', 'départ');
+    git('switch', '-qc', 'autre');
+    commit('droite\n', 'côté droit');
+    git('switch', '-q', 'master');
+    commit('gauche\n', 'côté gauche');
+    // « git status » lit l'état, puis tarde à répondre : la fusion se termine pendant ce temps.
+    const bin = tempDir('triskell-git-');
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\nPATH=\${PATH#*:}\ncase " $* " in *' status '*) git "$@"; code=$?; sleep 1.5; exit $code ;; esac\nexec git "$@"\n`, { mode: 0o755 });
+    const { page, errors } = await launch(ctx, root, { env: { PATH: `${bin}:${process.env.PATH}` } });
+    await page.click('.activity [title="Git"]');
+    const view = page.locator('.view:not([hidden])');
+    await view.locator('button.group:has-text("Branches")').click();
+    const row = view.locator('.git-branches .row:has-text("autre")');
+    await row.waitFor();
+    await view.locator('[title="Actualiser"]').click();
+    await row.hover();
+    await row.locator('[title="Fusionner dans la branche actuelle"]').click();
+    await page.waitForSelector('.toast.error');
+    expect(await page.locator('.toast.error').allInnerTexts()).toEqual(['Des fichiers sont en conflit : réglez-les dans la section « Conflits ».']);
+    await view.locator('.notice:has-text("Fusion en cours")').waitFor();
+    expect(errors).toEqual([]);
+  });
+
   test('Git : conflit en trois volets', async (ctx) => {
     const root = project();
     const git = (...args: string[]) => sh(root, 'git', ...args).trim();

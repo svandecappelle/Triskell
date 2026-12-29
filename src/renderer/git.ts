@@ -55,7 +55,8 @@ class Repo {
   private readonly message = h('textarea', { placeholder: 'Message de commit (Ctrl+Entrée)', ariaLabel: 'Message de commit', rows: 3 });
   private readonly amend = h('input', { type: 'checkbox', onchange: () => void this.toggleAmend() });
   private data: Data = { commits: [], branches: [], stashes: [] };
-  private running = false;
+  /** Lecture en cours ; finie quand ce qui est montré est à jour. */
+  private reading?: Promise<boolean>;
   private again = false;
   private busy = '';
 
@@ -107,13 +108,25 @@ class Repo {
     ]);
   }
 
+  /** Au retour, l'état est postérieur à l'appel, même si une lecture était déjà en cours. */
   async refresh(): Promise<void> {
     if (!this.folder.trusted) {
       this.body.replaceChildren(h('p', { class: 'hint' }, 'Git est désactivé : ce dossier n’est pas approuvé.'));
       return;
     }
-    if (this.running) return void (this.again = true);
-    this.running = true;
+    if (this.reading) {
+      this.again = true;
+      await this.reading;
+      return;
+    }
+    this.reading = this.read();
+    if (!(await this.reading)) return;
+    await this.refreshMerges();
+    await this.refreshDiff();
+  }
+
+  /** Vrai si l'état a été lu et affiché. */
+  private async read(): Promise<boolean> {
     // Dossier retiré pendant la lecture : son erreur n'intéresse plus personne.
     const read = <T>(run: () => Promise<T>) => attempt(() => run().catch((e) => {
       if (!this.gone) throw e;
@@ -127,20 +140,18 @@ class Repo {
       ]);
       this.data = { commits: commits ?? [], branches: branches ?? [], stashes: stashes ?? [] };
     }
-    this.running = false;
-    if (this.gone) return;
-    if (this.again) {
+    if (this.again && !this.gone) {
       this.again = false;
-      return this.refresh();
+      return this.read();
     }
-    if (!status) return;
+    this.reading = undefined;
+    if (this.gone || !status) return false;
     const interrupted = status.operation && status.operation !== this.status?.operation;
     this.status = status;
     this.view.changed(this);
     this.render();
     if (interrupted) this.element.scrollIntoView({ block: 'start' });
-    await this.refreshMerges();
-    await this.refreshDiff();
+    return true;
   }
 
   /** Une seule commande qui modifie le dépôt à la fois. */
