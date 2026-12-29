@@ -42,11 +42,13 @@ async function session(ctx: TestContext, root: string, req: Omit<DebugRequest, '
   const started = c.start(plan.adapter, plan.launch);
   let failure: Error | undefined;
   started.catch((e) => (failure = e));
+  // Le premier arrêt en Go attend la compilation, bibliothèque standard comprise sur une machine neuve.
+  let first = true;
   const stop = (n: number) =>
     until(() => {
       if (failure) throw failure;
       return log.stops >= n;
-    }, `arrêt n° ${n}`);
+    }, `arrêt n° ${n}`, first && req.language === 'go' ? 45_000 : undefined).finally(() => (first = false));
   const vars = async (frame = log.top.id, scope = 0) => {
     const list = await c.variables((await c.scopes(frame))[scope].variablesReference);
     return Object.fromEntries(list.map((v) => [v.name, v]));

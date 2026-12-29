@@ -138,10 +138,12 @@ jobs:
           mkdir -p captures
           npm run build
           npx vitest run --exclude test/e2e.test.ts
-          npx vitest run test/e2e.test.ts -t application --retry=1 --maxConcurrency=2
+      # Les étapes suivantes tournent même après un échec : un seul passage montre tout. L'envoi, lui, exige que tout ait réussi.
+      - name: Tests de l'application
+        if: ${{ !cancelled() }}
+        run: npx vitest run test/e2e.test.ts -t application --retry=1 --maxConcurrency=2
         env:
           TRISKELL_SHOTS: captures
-      # Les étapes suivantes tournent même après un échec : un seul passage montre tout. L'envoi, lui, exige que tout ait réussi.
       - name: Tests SSH
         if: ${{ !cancelled() }}
         timeout-minutes: 12
