@@ -8,6 +8,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
+    "icons": "electron --no-sandbox --ozone-platform-hint=auto scripts/icons.cjs",
     "start": "npm run build && electron .",
     "start:no-sandbox": "npm run build && electron . --no-sandbox",
     "test": "npm run build && vitest run",
@@ -62,6 +63,7 @@
       "node_modules/**"
     ],
     "linux": {
+      "icon": "build/icons",
       "target": [
         "deb",
         "AppImage"
@@ -83,6 +85,7 @@
       "en-US"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "artifactName": "${productName}-${version}-win-${arch}.${ext}",
       "files": [
         "package.json",
@@ -95,5 +98,6 @@
       "allowToChangeInstallationDirectory": true
     }
   },
+  "desktopName": "triskell.desktop",
   "homepage": "https://example.invalid/triskell"
 }

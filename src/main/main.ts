@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { parseRemote } from '../shared/remote';
 import { createApi } from './api';
 import { loadShellEnv } from './env';
-import { join, normalize, pathToFileURL, resolve, slash } from './paths';
+import { join, normalize, pathToFileURL, resolve, slash, WINDOWS } from './paths';
 import type { RecentItem } from './recent';
 import { createUpdates } from './updates';
 
@@ -155,6 +155,8 @@ async function start(): Promise<void> {
     minWidth: 800,
     minHeight: 500,
     title: 'Triskell',
+    // Sous Windows, la fenêtre prend l'icône du programme, qui a toutes les tailles.
+    icon: WINDOWS && app.isPackaged ? undefined : join(__dirname, 'icon.png'),
     backgroundColor: '#1b1d23',
     webPreferences: { preload: join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });

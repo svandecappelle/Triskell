@@ -40,6 +40,7 @@ await Promise.all([
   build({ ...web, entryPoints: { app: 'src/renderer/app.ts' }, format: 'esm', outdir: 'dist/renderer', plugins: [seti, vim] }),
   build({ ...web, entryPoints: { 'editor.worker': 'node_modules/monaco-editor/esm/vs/editor/editor.worker.js', 'json.worker': 'node_modules/monaco-editor/esm/vs/language/json/json.worker.js' }, format: 'iife', outdir: 'dist/renderer' }),
   cp('src/renderer/index.html', 'dist/renderer/index.html'),
+  cp('build/icons/256x256.png', 'dist/icon.png'),
   cp(setiLicense, 'dist/renderer/seti-ui.LICENSE.md'),
   cp('node_modules/monaco-vim/LICENSE', 'dist/renderer/monaco-vim.LICENSE.txt'),
   cp('node_modules/monaco-vim/LICENSE.codemirror.txt', 'dist/renderer/monaco-vim.LICENSE.codemirror.txt'),

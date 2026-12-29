@@ -405,6 +405,8 @@ Thèmes intégrés : `dark`, `light`, `seti`, `one-dark`, `dracula`, `nord`, `mo
 Clés de `colors` : `bg`, `side`, `panel`, `line`, `text`, `muted`, `accent`, `accentText`, `hover`, `selection`, `error`, `warning`, `ok`.
 Clés de `syntax` : `comment`, `keyword`, `string`, `number`, `type`, `variable`, `operator`.
 
+Icône de Triskell : `build/icon.svg`, et `build/icon-petit.svg` jusqu'à 48 px. Après un changement, `npm run icons` refait toutes les tailles. Les logos de Go et de Python et le chameau de Perl sont des marques de leurs propriétaires.
+
 Icônes de fichiers : [seti-ui](https://github.com/jesseweed/seti-ui) (MIT).
 
 Sans réglage, `.venv` ou `venv` à la racine du projet est utilisé pour Python.
