@@ -65,7 +65,7 @@ for (const target of targets) {
   if (!run('node_modules/electron-builder/cli.js', params)) stop(`Échec du paquet ${NAMES[target]}.`);
   // Un motif « files » mal écrit dans package.json embarquerait tout le dossier du projet.
   const folder = `${target}${arch === 'x64' ? '' : `-${arch}`}-unpacked`;
-  const strangers = new Set(listPackage(join(output, folder, 'resources', 'app.asar')).map((f) => f.split(/[\\/]/)[1]).filter((f) => !['dist', 'node_modules', 'package.json'].includes(f)));
+  const strangers = new Set(listPackage(join(output, folder, 'resources', 'app.asar')).map((f) => f.split(/[\\/]/)[1]).filter((f) => !['dist', 'node_modules', 'package.json', 'LICENSE'].includes(f)));
   if (strangers.size) stop(`Paquet à ne pas diffuser, il contient aussi : ${[...strangers].join(', ')}`);
 }
 console.log(`\nDans ${output}/ : ${readdirSync(output).filter((f) => /\.(deb|AppImage|exe|zip)$/.test(f)).join(', ') || 'dossiers seulement'}`);

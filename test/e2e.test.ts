@@ -1145,8 +1145,9 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
 
     const first = await launch(ctx, root, { env: env(image) });
     expect(await help(first.app)).toEqual(expect.arrayContaining(['Ajouter Triskell au menu des applications', 'Retirer Triskell du menu des applications']));
-    // Rien n'est écrit sans demande.
-    expect(existsSync(data)).toBe(false);
+    // Rien n'est écrit sans demande. Le dossier, lui, peut être créé par un autre programme.
+    const icon = join(data, 'icons', 'triskell.png');
+    expect([existsSync(entry), existsSync(icon)]).toEqual([false, false]);
     await palette(first.page, 'Ajouter Triskell');
     await first.page.click('.pick-item:has-text("Ajouter Triskell au menu des applications")');
     await first.page.waitForSelector('.toast:has-text("Triskell est dans le menu des applications")');
