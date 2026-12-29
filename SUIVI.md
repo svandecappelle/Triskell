@@ -44,7 +44,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [ ] **29. Git : préparer un commit plus vite** : sélection de plusieurs fichiers, indexer quelques lignes d'un bloc, modifier dans la comparaison, passer au fichier modifié suivant.
 - [x] **30. Git : vue plus lisible** : bouton « Synchroniser ↓2 ↑3 », fichiers en arbre ou en liste avec le nombre de lignes, actions toujours visibles sur la ligne choisie.
 - [ ] **31. Git : s'y retrouver dans l'historique** : recherche par message, auteur ou identifiant ; comparer deux commits ou deux branches.
-- [x] **34. État Git dans l'explorateur** : lettre et couleur des fichiers modifiés, point sur les dossiers qui en contiennent.
+- [x] **34. État Git dans l'explorateur** : lettre et couleur des fichiers modifiés, point sur les dossiers qui en contiennent, éléments ignorés en gris.
 - [ ] **32. Git : se rattraper** : annuler la dernière action, réorganiser les commits non envoyés. *Délicat : réécrit l'historique.*
 
 ## Avant de diffuser à l'équipe

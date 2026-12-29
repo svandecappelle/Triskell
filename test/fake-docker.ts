@@ -38,7 +38,7 @@ else if (args[1] === 'inspect') {
     save(list);
   }, 300);
 } else if (args[0] === 'logs') {
-  const c = list.find((c) => c.id === last), since = args.includes('--since');
+  const c = list.find((c) => c.id === last) ?? die('No such container'), since = args.includes('--since');
   console.log((since ? 'suite' : 'tout') + ' de ' + c.name + (args.includes('-t') ? ' avec heures' : '') + ' main.go:1');
   setInterval(() => { const now = read().find((x) => x.id === c.id); if (now?.status !== 'running' || now.started !== c.started) process.exit(0); }, 50);
 } else if (args[0] === 'exec') {

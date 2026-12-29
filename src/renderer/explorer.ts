@@ -1,5 +1,5 @@
 import type { Entry, GitStatus } from '../shared/types';
-import { api, basename, dirname, folderOf, isAbsolute, relative, shownPath, workspace } from './context';
+import { api, basename, dirname, folderOf, gitAt, isAbsolute, relative, shownPath, workspace } from './context';
 import { fileIconElement } from './file-icon';
 import { LABELS } from './git';
 import { ask, attempt, contextMenu, h, icon, iconButton } from './ui';
@@ -26,6 +26,9 @@ export class Explorer {
   private selected = '';
   /** Fichiers modifiés selon Git, puis dossiers qui en contiennent, par chemin complet. */
   private changes = { files: new Map<string, { status: string; compare: boolean }>(), dirs: new Map<string, string>() };
+  /** Fichiers et dossiers ignorés par Git, parmi ceux affichés. */
+  private ignored = new Set<string>();
+  private asked = 0;
   private rabbit?: () => void;
 
   constructor() {
@@ -67,6 +70,26 @@ export class Explorer {
       }
     }));
     this.render();
+    void this.readIgnored();
+  }
+
+  /** Après l'affichage, qui n'a pas à attendre Git. */
+  private async readIgnored(): Promise<void> {
+    const turn = ++this.asked;
+    const shown = [...this.expanded, workspace.root];
+    const lists = await Promise.all(workspace.folders.filter((f) => f.trusted && !f.missing).map((f) =>
+      gitAt(f.root).gitIgnored(shown.filter((d) => folderOf(d) === f)).catch(() => [])));
+    // Une demande plus récente répondra.
+    if (turn !== this.asked) return;
+    this.ignored = new Set(lists.flat());
+    this.decorate();
+  }
+  /** Le contenu d'un dossier ignoré l'est aussi. */
+  private isIgnored(path: string): boolean {
+    for (let p = path; ; p = dirname(p)) {
+      if (this.ignored.has(p)) return true;
+      if (p === dirname(p)) return false;
+    }
   }
 
   /** Ne relit que les dossiers affichés touchés par la modification. */
@@ -115,10 +138,13 @@ export class Explorer {
       const file = this.changes.files.get(path)?.status;
       const status = file ?? this.changes.dirs.get(path);
       const title = row.dataset.title!;
+      // Un fichier suivi malgré tout montre son état, pas l'exclusion.
+      const ignored = !status && this.isIgnored(path);
+      row.classList.toggle('ignored', ignored);
       if (!status) {
         delete row.dataset.git;
         delete row.dataset.mark;
-        row.title = title;
+        row.title = ignored ? `${title}\nIgnoré par Git` : title;
         continue;
       }
       row.dataset.git = status === '?' ? 'new' : status;
@@ -226,6 +252,7 @@ export class Explorer {
     this.expanded.add(e.path);
     this.children.set(e.path, (await attempt(() => api.listDir(e.path))) ?? []);
     this.render();
+    void this.readIgnored();
   }
 
   private menu(ev: MouseEvent, e: Entry): void {

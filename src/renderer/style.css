@@ -64,6 +64,8 @@ textarea { resize: vertical; }
 .row:hover { background: var(--hover); }
 .row.selected { background: var(--selection); }
 .row.root { font-weight: 600; } .row.root small { font-weight: 400; margin-left: auto; } .row.root.missing { opacity: .6; }
+/* Ignoré par Git. */
+.tree .row.ignored > * { opacity: .5; }
 /* État Git dans l'explorateur : une lettre pour un fichier, un point pour un dossier. */
 .tree .row[data-git] { --git: var(--warning); } .tree .row[data-git='new'], .tree .row[data-git='A'] { --git: var(--ok); } .tree .row[data-git='U'], .tree .row[data-git='D'] { --git: var(--error); }
 .tree .row[data-git] > span:nth-child(2) { color: var(--git); }

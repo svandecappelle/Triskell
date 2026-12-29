@@ -2141,6 +2141,22 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.click('.context-menu >> text=Voir les modifications');
     await page.waitForSelector('.tab.active:has-text("x.txt (modifications)")');
 
+    // Ignorés : en gris, contenu compris ; un nouveau .gitignore compte aussitôt.
+    const grey = () => page.locator('.tree .row.ignored').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.title));
+    expect(await grey()).toEqual([]);
+    mkdirSync(join(root, 'zone', 'sub'), { recursive: true });
+    writeFileSync(join(root, 'zone', 'sub', 'z.txt'), '');
+    writeFileSync(join(root, '.gitignore'), 'zone/\n*.txt\n');
+    await until(async () => (await grey()).join() === 'zone,neuf.txt', 'dossier et fichier non suivi ignorés, pas les fichiers suivis');
+    await page.click('.tree .row[data-title="zone"]');
+    await page.click('.tree .row[data-title="zone/sub"]');
+    await until(async () => (await grey()).join() === 'zone,zone/sub,zone/sub/z.txt,neuf.txt', 'contenu ignoré');
+    expect(await page.getAttribute('.tree .row[data-title="zone"]', 'title')).toBe('zone\nIgnoré par Git');
+    await shot('explorateur-ignores');
+    rmSync(join(root, '.gitignore'));
+    rmSync(join(root, 'zone'), { recursive: true });
+    await until(async () => (await grey()).length === 0 && !('zone' in (await marks())), 'plus rien d’ignoré');
+
     git('add', '-A');
     git('commit', '-qm', 'tout');
     await shows({ propre: '', src: '', 'src/main': '', 'src/main/x.txt': '', 'a.txt': '', 'b.txt': '', 'neuf.txt': '', 'parti.txt': '' }, 'tout validé');
@@ -2861,6 +2877,8 @@ else csv([['requete'], [sql]]);
     await state('arrêté (code 143)');
     await button('Démarrer').click();
     await state('en marche');
+    // Suivi rouvert : retiré plus tôt, le conteneur n'aurait plus de journaux à donner.
+    await until(async () => (await logs()).split('──').at(-1)!.includes('suite de'), 'journaux après le second démarrage');
     // Supprimé, puis recréé par les tests sous le même nom.
     const [neighbour] = fake.read();
     fake.write([neighbour]);
@@ -3162,12 +3180,17 @@ else csv([['requete'], [sql]]);
     await set('package main\n\nimport "bytes"\n\nfunc main() {\n\tfmt.Println(os.Args)\n}\n');
     await until(async () => (await markers(page, 'main.go')).some((x) => x.includes('undefined: os')), 'erreur sur os');
     await cursor(page, 6, 15);
-    await page.keyboard.press('Control+.');
-    await page.waitForSelector('.action-widget :text("Importer \\"os\\"")');
+    // L'ampoule : les corrections sont connues. Une analyse qui se termine à cet instant peut encore refermer le menu.
+    await page.waitForSelector('.lightBulbWidget');
+    await until(async () => {
+      await page.keyboard.press('Control+.');
+      return page.waitForSelector('.action-widget :text("Importer \\"os\\"")', { timeout: 2000 }).then(() => true, () => false);
+    }, 'correction proposée');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Shift+Alt+O');
     await until(async () => (await value(page)) === 'package main\n\nimport (\n\t"fmt"\n\t"os"\n)\n\nfunc main() {\n\tfmt.Println(os.Args)\n}\n', 'imports organisés');
-    expect(errors).toEqual([]);
+    // « Canceled » : Monaco renonce à une première demande du menu.
+    expect(errors.filter((e) => e !== 'Canceled')).toEqual([]);
   });
 
   test('Perl : références et renommage dans le projet', async (ctx) => {

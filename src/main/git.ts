@@ -325,3 +325,13 @@ export async function ignored(dir: string): Promise<string[]> {
   const r = await exec('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], { cwd: dir }).catch(() => null);
   return r?.code === 0 ? r.stdout.split('\0').filter(Boolean) : [];
 }
+/**
+ * Ce qui est ignoré parmi le contenu de ces dossiers, et les dossiers ignorés où ils se trouvent ; chemins complets.
+ * « ls-files » conviendrait moins : il compte un dossier dont seul le contenu est ignoré, et échoue dans un dossier ignoré.
+ */
+export async function ignoredIn(root: string, at: string, dirs: string[]): Promise<string[]> {
+  const raw = await git(at, ['--no-optional-locks', 'status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=all', '--', '.']);
+  const shown = new Set(dirs);
+  return raw.split('\0').filter((r) => r.startsWith('!! ')).map((r) => `${root}/${r.slice(3).replace(/\/$/, '')}`)
+    .filter((p) => shown.has(p.slice(0, p.lastIndexOf('/'))) || dirs.some((d) => d === p || d.startsWith(`${p}/`)));
+}

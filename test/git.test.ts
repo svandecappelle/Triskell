@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import * as git from '../src/main/git';
@@ -294,6 +294,19 @@ test.concurrent('lignes ajoutées et supprimées : index, renommage, binaire, d�
   write('neuf é.txt', 'b\n');
   write('non suivi', 'x\n');
   expect(await git.stats(root)).toEqual({ staged: [['renommé\tici.txt', 1, 1]], changes: [['neuf é.txt', 0, 1]] });
+});
+
+test.concurrent('ignorés parmi les dossiers affichés, y compris depuis un sous-dossier ou un dossier ignoré', async () => {
+  const { root, run, write } = repo();
+  for (const d of ['build/sub', 'neuf/deep', 'src']) mkdirSync(join(root, d), { recursive: true });
+  write('.gitignore', 'build/\n*.log\n');
+  for (const f of ['build/sub/a', 'neuf/ok', 'neuf/é x.log', 'neuf/deep/y.log', 'src/suivi.log', 'src/z.log']) write(f, '');
+  run('add', '-f', 'src/suivi.log');
+  const at = async (from: string, ...dirs: string[]) => (await git.ignoredIn(root, join(root, from), dirs.map((d) => join(root, d)))).map((p) => p.slice(root.length + 1)).sort();
+  expect(await at('.', '.')).toEqual(['build']);
+  expect(await at('.', '.', 'neuf', 'src')).toEqual(['build', 'neuf/é x.log', 'src/z.log']);
+  expect(await at('src', 'src')).toEqual(['src/z.log']);
+  expect(await at('build/sub', 'build/sub')).toEqual(['build']);
 });
 
 test('graphe : fusion, colonnes réutilisées, racines', () => {

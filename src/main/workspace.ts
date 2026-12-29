@@ -244,6 +244,11 @@ export function createWorkspace(host: WorkspaceHost) {
     // ---- git : `at` est le dossier ouvert dont on veut le dépôt ----
     gitStatus: (at: string) => git.status(trustedRoot(at)),
     gitStats: async (at: string) => git.stats(await gitRoot(at)),
+    /** Vide hors d'un dépôt. */
+    gitIgnored: async (at: string, dirs: string[]): Promise<string[]> => {
+      const { repo, root } = await git.status(trustedRoot(at));
+      return repo ? git.ignoredIn(root, at, dirs) : [];
+    },
     gitInit: (at: string) => git.init(trustedRoot(at)),
     gitStage: async (at: string, paths: string[]) => git.stage(await gitRoot(at), paths),
     gitUnstage: async (at: string, paths: string[]) => git.unstage(await gitRoot(at), paths),
