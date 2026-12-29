@@ -1,6 +1,20 @@
-# Triskell
+<p align="center">
+  <img src="build/icon.svg" alt="Logo de Triskell : trois spirales reliées, une pour Go, une pour Python, une pour Perl" width="160" height="160">
+</p>
 
-IDE de bureau pour Go, Python et Perl (Electron + Monaco), pour Linux et Windows.
+<h1 align="center">Triskell</h1>
+
+<p align="center"><strong>Go, Python et Perl dans un seul IDE de bureau, pour Linux et Windows.</strong></p>
+
+Un service en Go, des scripts en Python, un socle en Perl que personne n'a réécrit : beaucoup de projets mêlent ces langages, et Perl est souvent le moins bien outillé des trois. Triskell leur donne la même place : complétion, navigation, renommage, tests et débogage, avec les mêmes raccourcis. D'où son nom et son logo, trois spirales reliées en un seul signe.
+
+- **Prêt à l'emploi** : la complétion et la navigation sont intégrées pour les trois langages, sans greffon à choisir. Les outils facultatifs (gopls, ruff, Delve…) s'installent depuis l'application.
+- **Du code au commit** : tests et couverture au-dessus du code, tâches du projet, historique Git et conflits en trois volets.
+- **L'environnement autour du code** : journaux des conteneurs Docker ou Podman, et tables PostgreSQL qui se mettent à jour pendant qu'un test tourne.
+- **À distance comme sur le poste** : ouvrez un dossier par SSH, et les outils, les tests et le débogueur tournent sur le serveur.
+- **Rien dans votre dos** : le code d'un projet n'est pas exécuté sans votre accord, les mises à jour non plus ne s'installent pas seules, et le journal des erreurs reste sur votre poste.
+
+Triskell est un logiciel libre, sous licence MIT, construit avec Electron et Monaco, l'éditeur de VS Code.
 
 ## Démarrer
 
