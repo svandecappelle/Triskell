@@ -350,6 +350,9 @@ async function renderWelcome(): Promise<void> {
 }
 
 // ---- commandes ----
+/** L'AppImage seule n'est pas déjà dans le menu des applications. */
+let isAppImage = false;
+void attempt(async () => (isAppImage = await api.appMenuSupported()));
 const commands: Record<string, { label: string; keys?: string; hidden?: () => boolean; run: () => unknown }> = {
   'folder.open': { label: 'Ouvrir un dossier…', keys: 'ctrl+o', run: () => openFolder() },
   'folder.openRemote': { label: 'Ouvrir un dossier distant (SSH)…', keys: 'ctrl+shift+r', run: async () => {
@@ -432,11 +435,18 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   matrix: { label: '', hidden: () => true, run: () => wakeUp(() => chooseTheme(SECRET_THEME)) },
   'matrix.rain': { label: 'Pluie de code derrière l’éditeur : activer ou couper', hidden: () => !matrixShown(), run: toggleRain },
   'update.check': { label: 'Rechercher une mise à jour de Triskell…', run: () => updates.check() },
+  'appMenu.add': { label: 'Ajouter Triskell au menu des applications', hidden: () => !isAppImage, run: async () => {
+    await api.appMenuAdd();
+    toast('Triskell est dans le menu des applications. Relancez-le de là pour voir son icône dans le dock.');
+  } },
+  'appMenu.remove': { label: 'Retirer Triskell du menu des applications', hidden: () => !isAppImage, run: async () => {
+    toast((await api.appMenuRemove()) ? 'Triskell n’est plus dans le menu des applications.' : 'Triskell n’était pas dans le menu des applications.');
+  } },
   'tools.show': { label: 'Outils de langage', run: () => showView('tools') },
 };
 // « + » demande Maj sur la rangée du haut, pas sur le pavé numérique ; en AZERTY, les chiffres se tapent avec Maj et « \ » avec AltGr.
 const ALIASES = { 'ctrl++': 'zoom.in', 'ctrl+shift++': 'zoom.in', 'ctrl+à': 'zoom.reset', 'ctrl+shift+0': 'zoom.reset', 'ctrl+*': 'editor.split', 'ctrl+&': 'editor.left', 'ctrl+é': 'editor.right' };
-const NEEDS_NO_FOLDER = new Set(['folder.open', 'folder.openRemote', 'view.panel', 'theme.pick', 'keymap.pick', 'update.check']);
+const NEEDS_NO_FOLDER = new Set(['folder.open', 'folder.openRemote', 'view.panel', 'theme.pick', 'keymap.pick', 'update.check', 'appMenu.add', 'appMenu.remove']);
 
 function runCommand(id: string): void {
   if (!workspace.root && !NEEDS_NO_FOLDER.has(id)) return;

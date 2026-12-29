@@ -25,7 +25,7 @@ async function launch(ctx: TestContext, root: string, options: { trusted?: boole
     executablePath: packaged ?? join(repo, 'node_modules', 'electron', 'dist', 'electron'),
     // --no-sandbox : uniquement ici, sur un projet créé par le test.
     args: ['--no-sandbox', '--ozone-platform=headless', ...(packaged ? [] : [repo]), ...(options.folder === false ? [] : [root])],
-    env: { ...process.env, TRISKELL_USER_DATA: home, XDG_CONFIG_HOME: join(home, 'config'), TRISKELL_NO_SHELL_ENV: '1', SHELL: '/bin/bash', ...options.env } as Record<string, string>,
+    env: { ...process.env, TRISKELL_USER_DATA: home, XDG_CONFIG_HOME: join(home, 'config'), TRISKELL_NO_SHELL_ENV: '1', SHELL: '/bin/bash', ...(options.env?.APPIMAGE ? { XDG_DATA_HOME: join(home, 'donnees') } : {}), ...options.env } as Record<string, string>,
   });
   // Répond aux boîtes de dialogue natives par le premier bouton, ou « Édition seule ».
   await app.evaluate(({ dialog }, response) => {
@@ -1127,6 +1127,48 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(readFileSync(image, 'utf8')).toBe(fresh);
     expect(readFileSync(join(place, 'lancee.txt'), 'utf8')).toContain(`--no-sandbox`);
     expect(readdirSync(join(home, 'sessions')).some((f) => readFileSync(join(home, 'sessions', f), 'utf8').includes('brouillon bonjour'))).toBe(true);
+  });
+
+  test.skipIf(!!packaged)('menu des applications : ajout, AppImage renommée, retrait ; rien hors d’une AppImage', async (ctx) => {
+    const root = small({ 'a.txt': 'bonjour\n' });
+    const place = tempDir('triskell-menu-');
+    const [image, renamed] = [join(place, 'Triskell.AppImage'), join(place, 'Triskell 2.AppImage')];
+    writeFileSync(image, '', { mode: 0o755 });
+    const data = join(place, 'donnees');
+    const entry = join(data, 'applications', 'triskell.desktop');
+    const env = (APPIMAGE: string) => ({ APPIMAGE, APPDIR: join(repo, 'node_modules'), XDG_DATA_HOME: data });
+    const help = (app: ElectronApplication) => app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.at(-1)!.submenu!.items.map((i) => i.label));
+    const palette = async (page: Page, text: string) => {
+      await page.keyboard.press('Control+Shift+P');
+      await page.fill('.pick input', text);
+    };
+
+    const first = await launch(ctx, root, { env: env(image) });
+    expect(await help(first.app)).toEqual(expect.arrayContaining(['Ajouter Triskell au menu des applications', 'Retirer Triskell du menu des applications']));
+    // Rien n'est écrit sans demande.
+    expect(existsSync(data)).toBe(false);
+    await palette(first.page, 'Ajouter Triskell');
+    await first.page.click('.pick-item:has-text("Ajouter Triskell au menu des applications")');
+    await first.page.waitForSelector('.toast:has-text("Triskell est dans le menu des applications")');
+    expect(readFileSync(entry, 'utf8')).toContain(`Exec="${image}"\n`);
+    expect(readFileSync(join(data, 'icons', 'triskell.png'))).toEqual(readFileSync(join(repo, 'build', 'icons', '256x256.png')));
+    await first.app.evaluate(({ app }) => app.exit(0)).catch(() => {});
+
+    renameSync(image, renamed);
+    const second = await launch(ctx, root, { env: env(renamed) });
+    await until(() => readFileSync(entry, 'utf8').includes(`Exec="${renamed}"\n`), 'entrée mise à jour');
+    const remove = () => second.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.at(-1)!.submenu!.items.find((i) => i.label.startsWith('Retirer'))!.click());
+    await remove();
+    await second.page.waitForSelector('.toast:has-text("n’est plus dans le menu")');
+    expect([existsSync(entry), existsSync(join(data, 'icons', 'triskell.png'))]).toEqual([false, false]);
+    await remove();
+    await second.page.waitForSelector('.toast:has-text("n’était pas dans le menu")');
+
+    const plain = await launch(ctx, root);
+    expect((await help(plain.app)).filter((l) => l.includes('menu des applications'))).toEqual([]);
+    await palette(plain.page, 'menu des applications');
+    await until(async () => (await plain.page.locator('.pick-item').count()) === 0, 'aucune commande');
+    expect([...first.errors, ...second.errors, ...plain.errors]).toEqual([]);
   });
 
   test.skipIf(!!packaged)('mise à jour : dépôt GitHub privé, avec la connexion de gh', async (ctx) => {

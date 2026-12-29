@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, Menu, type MenuItemConstructorOptions, net
 import { statSync } from 'node:fs';
 import { parseRemote } from '../shared/remote';
 import { createApi } from './api';
+import { createAppMenu, runningAppImage } from './app-menu';
 import { loadShellEnv } from './env';
 import { join, normalize, pathToFileURL, resolve, slash, WINDOWS } from './paths';
 import type { RecentItem } from './recent';
@@ -15,7 +16,7 @@ let dirty = 0;
 
 type Recents = ReturnType<typeof createApi>['recents'];
 
-function menu(window: BrowserWindow, recents?: Recents): Menu {
+function menu(window: BrowserWindow, recents?: Recents, appImage = false): Menu {
   const item = (label: string, id: string, accelerator?: string): MenuItemConstructorOptions => ({
     label,
     accelerator,
@@ -133,6 +134,7 @@ function menu(window: BrowserWindow, recents?: Recents): Menu {
       label: 'Aide',
       submenu: [
         item('Rechercher une mise à jour…', 'update.check'),
+        ...(appImage ? [item('Ajouter Triskell au menu des applications', 'appMenu.add'), item('Retirer Triskell du menu des applications', 'appMenu.remove')] : []),
         sep,
         { label: `Triskell ${app.getVersion()}`, enabled: false },
       ],
@@ -171,9 +173,13 @@ async function start(): Promise<void> {
     restarting = { after, answer };
     window.close();
   }));
-  const { api: own, dispose, recents } = createApi(window, app.getPath('userData'), () => Menu.setApplicationMenu(menu(window, recents)));
-  const api = { ...own, ...updates.methods };
-  Menu.setApplicationMenu(menu(window, recents));
+  const appMenu = createAppMenu(runningAppImage(), join(__dirname, 'icon.png'));
+  // Entrée d'un autre outil, ou dossier illisible : rien à suivre, et la commande le dira.
+  void appMenu.refresh().catch(() => {});
+  const showMenu = () => Menu.setApplicationMenu(menu(window, recents, appMenu.supported));
+  const { api: own, dispose, recents } = createApi(window, app.getPath('userData'), showMenu);
+  const api = { ...own, ...updates.methods, ...appMenu.methods };
+  showMenu();
   ipcMain.handle('call', async (event, method: string, args: unknown[]) => {
     if (!event.senderFrame?.url.startsWith(`${ORIGIN}/`)) throw new Error('Origine refusée');
     if (method === 'setDirty') return void (dirty = Number(args[0]));

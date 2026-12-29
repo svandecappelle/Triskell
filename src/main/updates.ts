@@ -6,8 +6,9 @@ import { app, shell } from 'electron';
 import { AppImageUpdater, type AppUpdater, CancellationToken, DebUpdater, NsisUpdater, type ProgressInfo, type UpdateInfo } from 'electron-updater';
 import { accessSync, constants, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { UpdateState } from '../shared/types';
+import { runningAppImage } from './app-menu';
 import { exec } from './exec';
-import { dirname, join, realpath, slash, WINDOWS } from './paths';
+import { dirname, join, slash, WINDOWS } from './paths';
 import { githubRepo, releasePage, replaceAppImage } from './release';
 import { spawn } from './spawn';
 import { userSettings } from './settings';
@@ -33,10 +34,7 @@ export function createUpdates(userData: string, emit: (state: UpdateState) => vo
   const testConfig = app.isPackaged ? undefined : process.env.TRISKELL_UPDATE_CONFIG;
   const resources = slash(process.resourcesPath);
   const configPath = testConfig ?? join(resources, 'app-update.yml');
-  // Un terminal lancé depuis une autre AppImage transmet aussi ces variables.
-  const { APPIMAGE, APPDIR } = process.env;
-  // Chemins réels : avec un TMPDIR fini par « / », APPDIR contient « // ».
-  const appImage = APPIMAGE && APPDIR && existsSync(APPDIR) && realpath(process.execPath).startsWith(`${realpath(APPDIR)}/`) ? APPIMAGE : null;
+  const appImage = runningAppImage();
   const isDeb = !WINDOWS && !appImage && existsSync(join(resources, 'package-type')) && readFileSync(join(resources, 'package-type'), 'utf8').trim() === 'deb';
 
   let updater: AppUpdater | undefined;

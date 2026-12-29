@@ -81,6 +81,8 @@ Triskell cherche une nouvelle version peu après son lancement, puis toutes les 
 | `.zip` Windows, ou cas où le remplacement est impossible | lien vers la page de téléchargement |
 | Depuis les sources | aucune : `git pull`, puis `npm start` |
 
+L'AppImage n'apparaît pas d'elle-même dans le menu des applications, et son fichier garde une icône générique. **Aide > Ajouter Triskell au menu des applications** l'y met, sans `sudo` : lancé de là, Triskell a son icône dans le dock et peut y être épinglé. L'entrée suit l'AppImage si vous la déplacez ou la renommez, dès que vous relancez celle-ci. **Aide > Retirer Triskell du menu des applications** efface les deux fichiers créés, `applications/triskell.desktop` et `icons/triskell.png` dans `~/.local/share`.
+
 Si le dépôt des versions est **privé**, installez [`gh`](https://cli.github.com), l'outil de GitHub, puis lancez une fois `gh auth login` avec un compte qui y a accès. Triskell demande alors à `gh` son jeton à chaque recherche ; il ne l'enregistre pas et ne l'envoie qu'à GitHub.
 
 Pour ne plus chercher : `"updates": false` dans les réglages globaux ; ceux d'un projet n'y changent rien. Les versions viennent de GitHub : voir [Développer](#développer).

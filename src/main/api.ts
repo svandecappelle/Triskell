@@ -16,6 +16,7 @@ import { addFile, addFolder, folderNames, recentFolders, recentItems, type Recen
 import { answers, knownHosts, RemoteHost } from './remote';
 import { Sessions } from './session';
 import { ensureSettingsFile, loadSettings, saveGlobalTestCommands, saveUserSetting, userSettings, userSettingsPath } from './settings';
+import type { createAppMenu } from './app-menu';
 import type { createUpdates } from './updates';
 import { createWorkspace, type Workspace } from './workspace';
 
@@ -429,4 +430,4 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
   return { api, dispose, recents };
 }
 
-export type Api = ReturnType<typeof createApi>['api'] & ReturnType<typeof createUpdates>['methods'];
+export type Api = ReturnType<typeof createApi>['api'] & ReturnType<typeof createUpdates>['methods'] & ReturnType<typeof createAppMenu>['methods'];

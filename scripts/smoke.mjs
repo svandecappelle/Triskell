@@ -30,7 +30,7 @@ try {
   app = await _electron.launch({
     executablePath: resolve(program),
     args: [...options, ...(WINDOWS ? [] : ['--ozone-platform=headless']), root],
-    env: { ...process.env, TRISKELL_USER_DATA: home, TRISKELL_NO_SHELL_ENV: '1', ...(WINDOWS ? { APPDATA: home } : { XDG_CONFIG_HOME: home }) },
+    env: { ...process.env, TRISKELL_USER_DATA: home, TRISKELL_NO_SHELL_ENV: '1', ...(WINDOWS ? { APPDATA: home } : { XDG_CONFIG_HOME: home, XDG_DATA_HOME: join(home, 'donnees') }) },
     timeout: 60_000,
   });
   page = await app.firstWindow();
