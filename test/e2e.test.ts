@@ -1501,6 +1501,32 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(again.errors).toEqual([]);
   });
 
+  test('à propos : logo, version et licence, même sans dossier ouvert', async (ctx) => {
+    const { app, page, errors, shot } = await launch(ctx, project(), { folder: false, wait: false });
+    await page.waitForFunction(() => (window as any).__triskell);
+    const { version, license } = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
+    const open = () => app.evaluate(({ Menu }) => {
+      const help = Menu.getApplicationMenu()!.items.find((i) => i.label === 'Aide')!;
+      help.submenu!.items.find((i) => i.label === 'À propos de Triskell')!.click();
+    });
+    const dialog = page.locator('.about-dialog');
+    await open();
+    await dialog.waitFor();
+    expect(await dialog.locator('dd').allInnerTexts()).toEqual([version, license ?? 'aucune licence définie']);
+    await expect.poll(() => dialog.locator('img').evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await shot('a-propos');
+    // Une seule fenêtre à la fois.
+    await open();
+    await page.waitForTimeout(200);
+    expect(await dialog.count()).toBe(1);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    await open();
+    await dialog.locator('button:has-text("Fermer")').click();
+    await dialog.waitFor({ state: 'detached' });
+    expect(errors).toEqual([]);
+  });
+
   test('onglets : fermer tous, les autres, à gauche, à droite, avec une seule question', async (ctx) => {
     const root = project();
     const { app, page, errors, shot } = await launch(ctx, root);

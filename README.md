@@ -71,7 +71,7 @@ Tout va dans `~/.local/share/triskell/tools`. `GOPROXY` et `pip.conf` du poste s
 
 ## Mises à jour
 
-Triskell cherche une nouvelle version peu après son lancement, puis toutes les six heures. S'il en trouve une, son numéro apparaît dans la barre d'état : cliquez dessus pour lire les nouveautés, télécharger, puis **Redémarrer et mettre à jour**. Rien n'est téléchargé ni installé sans votre accord, et les onglets et textes non enregistrés reviennent au redémarrage. **Aide > Rechercher une mise à jour…** répond tout de suite, même pour une version ignorée.
+Triskell cherche une nouvelle version peu après son lancement, puis toutes les six heures. S'il en trouve une, son numéro apparaît dans la barre d'état : cliquez dessus pour lire les nouveautés, télécharger, puis **Redémarrer et mettre à jour**. Rien n'est téléchargé ni installé sans votre accord, et les onglets et textes non enregistrés reviennent au redémarrage. **Aide > Rechercher une mise à jour…** répond tout de suite, même pour une version ignorée. **Aide > À propos de Triskell** donne la version installée.
 
 | Installation | Mise à jour |
 |---|---|

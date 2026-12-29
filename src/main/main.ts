@@ -136,7 +136,7 @@ function menu(window: BrowserWindow, recents?: Recents, appImage = false): Menu 
         item('Rechercher une mise à jour…', 'update.check'),
         ...(appImage ? [item('Ajouter Triskell au menu des applications', 'appMenu.add'), item('Retirer Triskell du menu des applications', 'appMenu.remove')] : []),
         sep,
-        { label: `Triskell ${app.getVersion()}`, enabled: false },
+        item('À propos de Triskell', 'about.show'),
       ],
     },
   ]);
