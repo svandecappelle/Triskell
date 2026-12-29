@@ -232,10 +232,19 @@ export class Group {
   }
 
   private menu(e: MouseEvent, tab: Tab): void {
+    // Relu au clic. Une entrée sans rien à fermer n'est pas montrée.
+    const closeAll = (label: string, which: (i: number, own: number) => boolean) => {
+      const gone = () => this.tabs.filter((_, i) => which(i, this.tabs.indexOf(tab)));
+      return this.tabs.length > 1 && gone().length ? [{ label, run: () => void this.area.requestCloseAll(gone(), this) }] : [];
+    };
     contextMenu(e, [
       ...(tab.doc ? [{ label: 'Ouvrir aussi de l’autre côté', run: () => void this.area.openAside(tab.path) }] : []),
       ...(this.area.isSplit || this.tabs.length > 1 ? [{ label: 'Déplacer de l’autre côté', run: () => this.area.moveAside(tab, this) }] : []),
       { label: 'Fermer', run: () => void this.area.requestClose(tab, this) },
+      ...closeAll('Fermer tous les onglets', () => true),
+      ...closeAll('Fermer tous les onglets sauf celui-ci', (i, own) => i !== own),
+      ...closeAll('Fermer tous les onglets à gauche', (i, own) => i < own),
+      ...closeAll('Fermer tous les onglets à droite', (i, own) => i > own),
     ]);
   }
 

@@ -595,24 +595,38 @@ export class EditorArea {
   }
 
   async requestClose(tab = this.current.active, group = this.current, discard = false): Promise<void> {
-    if (!tab) return;
-    const { doc } = tab;
+    if (tab) await this.requestCloseAll([tab], group, discard);
+  }
+
+  /** Ferme des onglets d'un même côté, avec une seule question pour tous. Annuler n'en ferme aucun. */
+  async requestCloseAll(tabs: Tab[], group: Group, discard = false): Promise<void> {
+    const closing = new Set(tabs);
     // Encore visible de l'autre côté : rien n'est perdu.
-    const last = !!doc && this.groups.flatMap((g) => g.tabs).filter((t) => t.doc === doc).length === 1;
-    if (last && !discard && this.isDirty(doc)) {
-      const choice = await api.confirm(`Enregistrer « ${titleOf(tab.path)} » ?`, 'Ses modifications seront perdues sinon.', ['Enregistrer', 'Ne pas enregistrer', 'Annuler']);
+    const elsewhere = (doc: Doc) => this.groups.some((g) => g !== group && g.tabs.some((t) => t.doc === doc));
+    const dirty = discard ? [] : tabs.filter((t) => t.doc && this.isDirty(t.doc) && !elsewhere(t.doc));
+    if (dirty.length) {
+      const names = dirty.map((t) => `« ${titleOf(t.path)} »`);
+      const choice = dirty.length === 1
+        ? await api.confirm(`Enregistrer ${names[0]} ?`, 'Ses modifications seront perdues sinon.', ['Enregistrer', 'Ne pas enregistrer', 'Annuler'])
+        : await api.confirm(`Enregistrer ${dirty.length} fichiers ?`, `Leurs modifications seront perdues sinon : ${names.slice(0, 10).join(', ')}${names.length > 10 ? '…' : ''}`, ['Tout enregistrer', 'Ne pas enregistrer', 'Annuler']);
       if (choice === 2) return;
-      if (choice === 0 && isUntitled(doc.path)) {
-        const next = await this.saveNew(doc);
-        const saved = next && !this.isDirty(next) && group.tabs.find((t) => t.doc === next);
-        return saved ? this.close(saved, group) : undefined;
-      }
       if (choice === 0) {
-        await this.save(doc);
-        if (this.isDirty(doc)) return;
+        for (const tab of dirty) {
+          let doc: Doc | undefined = tab.doc!;
+          if (isUntitled(doc.path)) {
+            // Le vrai fichier prend la place du nouveau, dans un autre onglet.
+            doc = await this.saveNew(doc);
+            const saved = doc && group.tabs.find((t) => t.doc === doc);
+            if (saved) closing.delete(tab), closing.add(saved);
+          } else await this.save(doc);
+          if (!doc || this.isDirty(doc)) return;
+        }
       }
     }
-    this.close(tab, group);
+    // L'onglet affiché en dernier : ses voisins ne défilent pas à l'écran.
+    const { active } = group;
+    for (const tab of closing) if (tab !== active) this.close(tab, group);
+    if (active && closing.has(active)) this.close(active, group);
   }
 
   private close(tab: Tab, group: Group): void {

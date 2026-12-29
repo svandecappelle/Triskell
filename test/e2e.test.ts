@@ -1501,6 +1501,105 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(again.errors).toEqual([]);
   });
 
+  test('onglets : fermer tous, les autres, à gauche, à droite, avec une seule question', async (ctx) => {
+    const root = project();
+    const { app, page, errors, shot } = await launch(ctx, root);
+    const names = () => page.locator('.tab').allInnerTexts().then((all) => all.map((t) => t.trim()).join());
+    const open = async () => {
+      for (const f of ['main.go', 'app.py', 'main.pl', 'lib/Calc.pm']) await openFile(page, f);
+      expect(await names()).toBe('main.go,app.py,main.pl,Calc.pm');
+    };
+    const menu = async (tab: string) => {
+      await page.click(`.tab:has-text("${tab}")`, { button: 'right' });
+      return (await page.locator('.context-menu button').allInnerTexts()).filter((t) => t.startsWith('Fermer'));
+    };
+    const close = async (tab: string, label: string) => {
+      await menu(tab);
+      await page.click(`.context-menu button:text-is("${label}")`);
+    };
+    const answer = (response: number) => app.evaluate(({ dialog }, r) => {
+      (globalThis as any).questions = [];
+      dialog.showMessageBox = (async (...a: any[]) => ((globalThis as any).questions.push(a.at(-1).message), { response: r, checkboxChecked: false })) as any;
+    }, response);
+    const questions = () => app.evaluate(() => (globalThis as any).questions as string[]);
+    const [ALL, OTHERS, LEFT, RIGHT] = ['Fermer tous les onglets', 'Fermer tous les onglets sauf celui-ci', 'Fermer tous les onglets à gauche', 'Fermer tous les onglets à droite'];
+
+    await open();
+    expect(await menu('main.pl')).toEqual(['Fermer', ALL, OTHERS, LEFT, RIGHT]);
+    await shot('fermer-onglets');
+    await page.keyboard.press('Escape');
+    // Rien à gauche du premier, ni à droite du dernier.
+    expect(await menu('main.go')).toEqual(['Fermer', ALL, OTHERS, RIGHT]);
+    await page.keyboard.press('Escape');
+    expect(await menu('Calc.pm')).toEqual(['Fermer', ALL, OTHERS, LEFT]);
+    await page.keyboard.press('Escape');
+
+    // L'onglet affiché se ferme : celui du clic prend sa place.
+    await close('app.py', RIGHT);
+    await expect.poll(names).toBe('main.go,app.py');
+    await page.waitForSelector('.tab.active:has-text("app.py")');
+    await open();
+    await close('main.pl', LEFT);
+    await expect.poll(names).toBe('main.pl,Calc.pm');
+    await page.waitForSelector('.tab.active:has-text("Calc.pm")');
+    await close('main.pl', OTHERS);
+    await expect.poll(names).toBe('main.pl');
+    await page.waitForSelector('.tab.active:has-text("main.pl")');
+    expect(await menu('main.pl')).toEqual(['Fermer']);
+    await page.keyboard.press('Escape');
+
+    // Deux fichiers modifiés : une question, et Annuler garde tout.
+    for (const f of ['main.go', 'app.py']) {
+      await openFile(page, f);
+      await page.evaluate(() => (window as any).__triskell.editors.editor.focus());
+      await page.keyboard.press('Control+Home');
+      await page.keyboard.type('X');
+    }
+    await expect.poll(() => page.locator('.tab.dirty').count()).toBe(2);
+    await answer(2);
+    await close('main.pl', ALL);
+    await expect.poll(questions).toEqual(['Enregistrer 2 fichiers ?']);
+    expect(await names()).toBe('main.pl,main.go,app.py');
+    // Un seul concerné : la question le nomme. Sans enregistrer, le disque ne change pas.
+    await answer(1);
+    await close('main.go', RIGHT);
+    await expect.poll(names).toBe('main.pl,main.go');
+    expect(await questions()).toEqual(['Enregistrer « app.py » ?']);
+    expect(readFileSync(join(root, 'app.py'), 'utf8')).toBe(FILES['app.py']);
+
+    // Tout enregistrer, nouveau fichier compris ; renoncer à le nommer ne ferme rien.
+    await page.keyboard.press('Control+n');
+    await page.keyboard.type('neuf');
+    await answer(0);
+    await close('main.pl', ALL);
+    await page.waitForSelector('.pick input');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.pick input', { state: 'detached' });
+    expect(await names()).toBe('main.pl,main.go,Nouveau fichier');
+    await close('main.pl', ALL);
+    await page.waitForSelector('.pick input');
+    await page.fill('.pick input', 'neuf.txt');
+    await page.keyboard.press('Enter');
+    await expect.poll(names).toBe('');
+    expect(readFileSync(join(root, 'neuf.txt'), 'utf8')).toBe('neuf');
+    expect(readFileSync(join(root, 'main.go'), 'utf8')).toMatch(/^X/);
+
+    // Éditeur partagé : l'autre côté n'est pas touché, et un fichier encore visible en face ne demande rien.
+    await openFile(page, 'main.pl');
+    await openFile(page, 'app.py');
+    await page.keyboard.press('Control+\\');
+    await page.waitForSelector('.editor-group >> nth=1');
+    await page.keyboard.type('Y');
+    await expect.poll(() => page.locator('.tab.dirty').count()).toBe(2);
+    await answer(2);
+    await page.locator('.editor-group').first().locator('.tab:has-text("main.pl")').click({ button: 'right' });
+    await page.click(`.context-menu button:text-is("${ALL}")`);
+    await expect.poll(names).toBe('app.py');
+    expect(await questions()).toEqual([]);
+    expect(await page.locator('.tab.dirty').count()).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
   test('éditeur partagé : même fichier des deux côtés, déplacements, fermeture, session', async (ctx) => {
     const root = project();
     const first = await launch(ctx, root);
