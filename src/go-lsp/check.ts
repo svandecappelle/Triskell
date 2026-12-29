@@ -1,10 +1,10 @@
 /** Erreurs Go obtenues du seul outil `go` : syntaxe, références introuvables, types, imports. */
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import type { Diagnostic } from 'vscode-languageserver-protocol';
 import { exec, type ExecResult } from '../main/exec';
 import { walk } from '../main/files';
-import { basename, dirname, exe, join, native, relative, resolve, tmpdir } from '../main/paths';
+import { basename, dirname, exe, join, native, relative, resolve, slash, tmpdir } from '../main/paths';
 
 export interface GoError {
   file: string;
@@ -75,10 +75,17 @@ const originals = (replace: Record<string, string>, dir: string) => {
   }, text);
 };
 
-/** gofmt voisin de `go`, ou celui du PATH. */
+/** gofmt voisin de `go`, ou du programme vers lequel ce lien mène (/usr/bin/go), ou celui du PATH. */
 export function gofmt(go: string): string {
-  const own = join(dirname(go), exe('gofmt'));
-  return existsSync(own) ? own : 'gofmt';
+  const beside = (path: string) => join(dirname(path), exe('gofmt'));
+  if (existsSync(beside(go))) return beside(go);
+  try {
+    const real = beside(slash(realpathSync(go)));
+    if (existsSync(real)) return real;
+  } catch {
+    // `go` a disparu : son lancement l'expliquera.
+  }
+  return 'gofmt';
 }
 
 /** Réponse de `go` quand un module cité dans go.mod manque sur la machine : GOPROXY=off vient de goOptions, pas de l'utilisateur. */
@@ -155,7 +162,8 @@ export async function checkPackage(go: string, dir: string, open: Map<string, st
       exec(go, ['list', '-e', '-test', '-export', '-gcflags=-e', '-overlay', overlay, '-json=Error,DepsErrors', t], options)));
     // Un import introuvable empêche la compilation : gofmt garde la main sur la syntaxe.
     const syntax = Promise.all(mine.map(async ([file, input]) => {
-      const r = await exec(gofmt(go), ['-e'], { ...options, input });
+      // Sans gofmt, `go list` signale déjà l'essentiel.
+      const r = await exec(gofmt(go), ['-e'], { ...options, input }).catch(() => ({ stderr: '' }));
       return parseErrors(r.stderr.replaceAll('<standard input>', file), dir);
     }));
     const original = originals(Replace, dir);

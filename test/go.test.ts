@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { Analyzer, byteOffset, format, type NavigateAction } from '../src/go-lsp/analyze';
+import { checkPackage, gofmt } from '../src/go-lsp/check';
 import { tempDir } from './fixture';
 
 const go = join(execFileSync('go', ['env', 'GOROOT'], { encoding: 'utf8' }).trim(), 'bin', 'go');
@@ -350,4 +351,27 @@ test('gofmt : modifications minimales, erreur de syntaxe, fins de ligne', async 
   }
   expect(await format(go, join(dir, 'a.go'), 'package a\r\n\r\nvar x = 1\r\n')).toEqual([]);
   await expect(format(go, join(dir, 'a.go'), 'package a\nfunc {')).rejects.toThrow('ligne:2');
+});
+
+test('gofmt : trouvé derrière un lien vers go, et son absence n’arrête pas la vérification', async () => {
+  const bin = tempDir('triskell-lien-');
+  symlinkSync(go, join(bin, 'go'));
+  expect(gofmt(join(bin, 'go'))).toBe(join(dirname(realpathSync(go)), 'gofmt'));
+
+  const root = tempDir('triskell-gofmt-');
+  const file = join(root, 'main.go');
+  const text = 'package main\n\nfunc main() {\n\tpasLa()\n}\n';
+  writeFileSync(join(root, 'go.mod'), 'module exemple\n\ngo 1.21\n');
+  writeFileSync(file, text);
+  // Un script à la place de go : ni voisin, ni lien, ni PATH ne mènent à gofmt.
+  const alone = join(tempDir('triskell-seul-'), 'go');
+  writeFileSync(alone, `#!/bin/sh\nPATH='${process.env.PATH}' exec '${go}' "$@"\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = '/absent';
+  try {
+    const found = await checkPackage(alone, root, new Map([[file, text]]));
+    expect(found.get(file)!.map((d) => d.message).join()).toContain('pasLa');
+  } finally {
+    process.env.PATH = path;
+  }
 });
