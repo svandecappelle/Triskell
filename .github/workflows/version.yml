@@ -1,61 +1,106 @@
-# Étiquette « v0.2.0 » : tests, paquets, puis version en brouillon dans le dépôt Triskell-releases.
-# Lancé à la main (onglet Actions) : la même chose, sans rien envoyer.
+# Bouton « Run workflow » de l'onglet Actions : tests, paquets, puis version dans la page Releases de ce dépôt.
+# Le numéro n'est commité et étiqueté que si tout a réussi. « essai » fait tout, sauf l'envoi.
 name: Version
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      type:
+        description: 'correctif 0.2.0 → 0.2.1 · nouveautes → 0.3.0 · majeure → 1.0.0 · actuel : numéro de package.json · essai : rien n’est envoyé'
+        type: choice
+        options: [correctif, nouveautes, majeure, actuel, essai]
+        default: correctif
+      notes:
+        description: 'Nouveautés, séparées par « ; » (vide : les commits depuis la version précédente)'
+        type: string
+      publier:
+        description: 'Publier aussitôt, sans passer par le brouillon'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# Une version à la fois.
 concurrency:
-  group: version-${{ github.ref }}
+  group: version
 
 defaults:
   run:
     shell: bash
 
 env:
-  RELEASES: svandecappelle/Triskell-releases
   NODE: '24'
 
 jobs:
-  brouillon:
-    if: github.ref_type == 'tag'
+  numero:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.calcul.outputs.version }}
+      notes: ${{ steps.calcul.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Vérifier le numéro, puis créer le brouillon
+          fetch-depth: 0
+      - name: Calculer le numéro et les nouveautés
+        id: calcul
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          TYPE: ${{ inputs.type }}
+          NOTES: ${{ inputs.notes }}
         run: |
+          if [ "$TYPE" != essai ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Une version se fait depuis main, pas depuis $GITHUB_REF_NAME"
+            exit 1
+          fi
+          case "$TYPE" in
+            correctif) npm version patch --no-git-tag-version ;;
+            nouveautes) npm version minor --no-git-tag-version ;;
+            majeure) npm version major --no-git-tag-version ;;
+          esac
           version=$(node -p "require('./package.json').version")
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::L'étiquette $GITHUB_REF_NAME ne correspond pas à la version $version de package.json"
+          if [ "$TYPE" != essai ] && git rev-parse -q --verify "refs/tags/v$version"; then
+            echo "::error::La version $version existe déjà : choisissez un autre type"
             exit 1
           fi
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::Le secret RELEASES_TOKEN manque : voir « Publier une version » dans README.md"
+          if [ -n "$NOTES" ]; then
+            notes=$(tr ';' '\n' <<< "$NOTES" | sed -E 's/^[[:space:]]*(- )?//; /^[[:space:]]*$/d; s/^/- /')
+          elif [ "$TYPE" != actuel ] && last=$(git describe --tags --abbrev=0 --match 'v*' 2> /dev/null); then
+            notes=$(git log "$last..HEAD" --no-merges --format='- %s' | grep -vE '^- Version [0-9]' || true)
+          else
+            notes=$(cat NOUVEAUTES.md)
+          fi
+          mark="fin-$(node -p 'crypto.randomUUID()')"
+          { echo "version=$version"; echo "notes<<$mark"; echo "${notes:-- Corrections}"; echo "$mark"; } >> "$GITHUB_OUTPUT"
+      - name: Créer le brouillon
+        if: inputs.type != 'essai'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.calcul.outputs.version }}
+          NOTES: ${{ steps.calcul.outputs.notes }}
+        run: |
+          # Restes d'un essai manqué : seulement les brouillons que ce fichier n'a pas pu finir.
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 50 --json tagName,isDraft,name --jq '.[] | select(.isDraft and (.name | startswith("INCOMPLET"))) | .tagName' | while read -r old; do
+            gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes < /dev/null
+          done
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::La version $VERSION est déjà dans la page Releases"
             exit 1
           fi
-          # Une version déjà publiée n'est jamais modifiée.
-          if draft=$(gh release view "v$version" --repo "$RELEASES" --json isDraft --jq .isDraft); then
-            [ "$draft" = true ] && exit 0
-            echo "::error::La version $version est déjà publiée : changez de numéro"
-            exit 1
-          fi
-          gh release create "v$version" --repo "$RELEASES" --draft --title "INCOMPLET — Triskell $version" --notes-file NOUVEAUTES.md
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "INCOMPLET — Triskell $VERSION" --notes "$NOTES"
 
   linux:
-    needs: brouillon
-    if: ${{ !cancelled() && needs.brouillon.result != 'failure' }}
+    needs: numero
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # Pour l'envoi seulement : le jeton n'est donné qu'à cette étape, ni à npm ni aux tests.
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.numero.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,6 +112,12 @@ jobs:
         with:
           go-version: '1.26'
           cache: false
+      - name: Numéro et nouveautés
+        env:
+          NOTES: ${{ needs.numero.outputs.notes }}
+        run: |
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          printf '%s\n' "$NOTES" > NOUVEAUTES.md
       - name: Installer
         run: |
           npm ci
@@ -110,16 +161,20 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
       - name: Envoyer dans le brouillon
-        if: github.ref_type == 'tag'
+        if: inputs.type != 'essai'
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-        run: gh release upload "$GITHUB_REF_NAME" --repo "$RELEASES" --clobber release/*.deb release/*.AppImage release/latest-linux.yml
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" --clobber release/*.deb release/*.AppImage release/latest-linux.yml
 
   windows:
-    needs: brouillon
-    if: ${{ !cancelled() && needs.brouillon.result != 'failure' }}
+    needs: numero
     runs-on: windows-2025
     timeout-minutes: 60
+    # Pour l'envoi seulement : le jeton n'est donné qu'à cette étape, ni à npm ni aux tests.
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.numero.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,6 +182,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE }}
+      - name: Numéro et nouveautés
+        env:
+          NOTES: ${{ needs.numero.outputs.notes }}
+        run: |
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          printf '%s\n' "$NOTES" > NOUVEAUTES.md
       - run: npm ci
       # Écrits pour Linux et jamais passés sous Windows : pour information, tant qu'ils n'y ont pas été adaptés.
       - name: Tests unitaires (sans bloquer)
@@ -158,20 +219,43 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
       - name: Envoyer dans le brouillon
-        if: github.ref_type == 'tag'
+        if: inputs.type != 'essai'
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-        run: gh release upload "$GITHUB_REF_NAME" --repo "$RELEASES" --clobber release/*.exe release/*.exe.blockmap release/*.zip release/latest.yml
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" --clobber release/*.exe release/*.exe.blockmap release/*.zip release/latest.yml
 
-  complet:
-    needs: [linux, windows]
-    if: github.ref_type == 'tag'
+  fin:
+    needs: [numero, linux, windows]
+    if: inputs.type != 'essai'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.numero.outputs.version }}
+      NOTES: ${{ needs.numero.outputs.notes }}
     steps:
-      - name: Marquer le brouillon comme prêt
-        env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Commiter le numéro et l'étiqueter
         run: |
-          gh release edit "$GITHUB_REF_NAME" --repo "$RELEASES" --draft --title "Triskell ${GITHUB_REF_NAME#v}"
-          echo "Brouillon prêt : relisez-le puis publiez-le sur https://github.com/$RELEASES/releases" >> "$GITHUB_STEP_SUMMARY"
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          printf '%s\n' "$NOTES" > NOUVEAUTES.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git diff --quiet || git commit -qam "Version $VERSION"
+          git tag "v$VERSION"
+          # main a pu avancer pendant la construction : l'étiquette reste sur ce qui a été construit.
+          git fetch -q origin main
+          git merge -q --no-edit origin/main
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+      - name: Finir la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLIER: ${{ inputs.publier }}
+        run: |
+          if [ "$PUBLIER" = true ]; then draft=false; else draft=true; fi
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --title "Triskell $VERSION" --draft=$draft
+          if [ $draft = true ]; then text="est en brouillon : relisez-la, puis cliquez sur Publish release"; else text="est publiée"; fi
+          echo "Triskell $VERSION $text : $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"

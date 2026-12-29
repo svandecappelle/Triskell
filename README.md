@@ -425,19 +425,23 @@ npm run dist:all  # sous Linux : les deux
 
 `npm run dist -- linux win --dir` choisit les systèmes ; `--dir` s'arrête au dossier de l'application, plus rapide. Linux construit aussi le paquet Windows : un `.zip`, plus un installateur si Wine est présent. Windows ne construit que le sien, et télécharge alors sur nodejs.org le Node.js destiné aux serveurs SSH ; sans réseau, il faudra Node.js 22 sur le serveur. macOS n'est pas pris en charge.
 
-**Publier une version** : les mises à jour viennent des versions GitHub du dépôt [`svandecappelle/Triskell-releases`](https://github.com/svandecappelle/Triskell-releases/releases), réservé aux paquets (`RELEASES` dans `scripts/dist.mjs`). Le code peut rester dans un dépôt privé. Celui des versions aussi, si toute l'équipe utilise `gh` ; mais sur un compte personnel, chaque invité peut y écrire, donc publier une fausse version : une organisation permet un accès en lecture seule.
+**Publier une version** : sur GitHub, **Actions > Version > Run workflow**, choisissez le type, puis **Run workflow**. En ligne de commande : `gh workflow run version.yml -f type=correctif`.
 
-1. Changez `version` dans `package.json` et `package-lock.json` (`npm version 0.2.0 --no-git-tag-version`) et le texte de `NOUVEAUTES.md`, puis commitez.
-2. `git tag v0.2.0 && git push origin main v0.2.0` : GitHub Actions (`.github/workflows/version.yml`) lance les tests, construit et essaie les paquets Linux et Windows, puis les dépose dans une version **en brouillon**.
-3. Relisez le brouillon sur GitHub et publiez-le : Triskell le propose alors à tous. Tant que son titre commence par « INCOMPLET », il manque des paquets.
+| Type | Numéro |
+|---|---|
+| `correctif` | 0.2.0 → 0.2.1 |
+| `nouveautes` | 0.2.0 → 0.3.0 |
+| `majeure` | 0.2.0 → 1.0.0 |
+| `actuel` | celui de `package.json`, avec le texte de `NOUVEAUTES.md` |
+| `essai` | inchangé ; tout est construit et essayé, rien n'est envoyé |
 
-Pour essayer sans rien envoyer : onglet **Actions > Version > Run workflow**.
+GitHub (`.github/workflows/version.yml`) lance les tests, construit et essaie les paquets Linux et Windows, puis, si tout a réussi, commite le numéro sur `main`, crée l'étiquette et remplit une version **en brouillon** dans la page [Releases](https://github.com/svandecappelle/Triskell/releases). Relisez-la et cliquez sur **Publish release** : Triskell la propose alors à tous. La case « Publier aussitôt » saute cette relecture. Un brouillon « INCOMPLET » vient d'un essai manqué ; le suivant l'efface. Faites ensuite `git pull` pour recevoir le nouveau numéro.
 
-À préparer une fois : créer `Triskell-releases`, avec un README ; créer un jeton GitHub *fine-grained* limité à ce dépôt, avec la permission « Contents : Read and write » ; l'enregistrer dans le dépôt du code sous **Settings > Secrets and variables > Actions**, nom `RELEASES_TOKEN`. À son expiration, l'envoi échouera : renouvelez-le.
+Le dépôt étant privé, seules les personnes qui y ont accès reçoivent les mises à jour, avec `gh`. Sur un compte personnel, chaque invité peut aussi écrire dans le dépôt, donc publier une fausse version ; une organisation permet un accès en lecture seule. L'adresse (`RELEASES` dans `scripts/dist.mjs`) est inscrite dans chaque paquet.
 
 Pour un serveur interne : `TRISKELL_UPDATE_URL=https://serveur/triskell npm run dist`, puis déposez-y les paquets et, en dernier, les `latest*.yml` de `release/`. `node scripts/smoke.mjs <programme>` vérifie qu'un paquet démarre.
 
-Les paquets ne sont pas signés : qui peut écrire dans ce dépôt, ou sur ce serveur, peut diffuser une fausse version. Limitez-en l'accès.
+Les paquets ne sont pas signés : qui peut écrire dans le dépôt, ou sur ce serveur, peut diffuser une fausse version. Limitez-en l'accès.
 
 Dans le code, les chemins s'écrivent toujours avec `/` : passer par `src/main/paths.ts`, `spawn.ts` et `which.ts` plutôt que par `node:path` et `node:child_process`.
 

@@ -12,8 +12,8 @@ import { delimiter, join } from 'node:path';
 const NAMES = { linux: 'Linux', win: 'Windows' };
 const WINDOWS = process.platform === 'win32';
 const OPTIONS = ['--arm64', '--x64', '--dir'];
-/** Dépôt réservé aux paquets. Public, il se lit sans compte ; privé, avec la connexion de « gh ». */
-const RELEASES = { owner: 'svandecappelle', repo: 'Triskell-releases' };
+/** Dépôt dont la page Releases porte les paquets. Privé, il se lit avec la connexion de « gh » ; public, sans compte. */
+const RELEASES = { owner: 'svandecappelle', repo: 'Triskell' };
 const output = process.env.TRISKELL_RELEASE || 'release';
 
 function stop(message) {
