@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import type { ContainerAction, GitCarried, GitStash, Language, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem, TestPurpose } from '../shared/types';
 import { dbOverview, dbQuery, dbRows, dbServers, dbShell } from './database';
-import { containerDo, containerLogs, containers, containerShell } from './docker';
+import { containerDo, containerLogs, containers, containerShell, engine } from './docker';
 import { debugPlan, type DebugRequest, expand, goAttach, perlIncludes, preflight } from './debug';
 import * as files from './files';
 import * as git from './git';
@@ -230,17 +230,17 @@ export function createWorkspace(host: WorkspaceHost) {
     testCoverage: (profiles: string[], items: TestItem[], all: boolean, at?: string) => commandCoverage(trustedRoot(at), profiles, items, all),
 
     // ---- bases de données ----
-    dbServers: () => (trustedRoot(), dbServers(...ownRoots())),
-    dbOverview: (server: string, db?: string) => (trustedRoot(), dbOverview(server, db)),
-    dbRows: (server: string, db: string, table: { schema: string; name: string }, offset: number, sort?: { column: string; desc: boolean }) => (trustedRoot(), dbRows(server, db, table, offset, sort)),
-    dbQuery: (server: string, db: string, sql: string) => (trustedRoot(), dbQuery(server, db, sql)),
-    dbShell: (server: string, db: string) => dbShell(trustedRoot(), server, db),
+    dbServers: () => (trustedRoot(), dbServers(dbAccess(), ...ownRoots())),
+    dbOverview: (server: string, db?: string) => (trustedRoot(), dbOverview(dbAccess(), server, db)),
+    dbRows: (server: string, db: string, table: { schema: string; name: string }, offset: number, sort?: { column: string; desc: boolean }) => (trustedRoot(), dbRows(dbAccess(), server, db, table, offset, sort)),
+    dbQuery: (server: string, db: string, sql: string) => (trustedRoot(), dbQuery(dbAccess(), server, db, sql)),
+    dbShell: (server: string, db: string) => dbShell(dbAccess(), trustedRoot(), server, db),
 
     // ---- conteneurs ----
-    containers: () => (trustedRoot(), containers(...ownRoots())),
-    containerDo: (id: string, action: ContainerAction) => (trustedRoot(), containerDo(id, action)),
-    containerLogs: (id: string, times: boolean, since?: string) => containerLogs(trustedRoot(), id, times, since),
-    containerShell: (id: string, name: string) => containerShell(trustedRoot(), id, name),
+    containers: () => (trustedRoot(), containers(containerEngine(), ...ownRoots())),
+    containerDo: (id: string, action: ContainerAction) => (trustedRoot(), containerDo(containerEngine(), id, action)),
+    containerLogs: (id: string, times: boolean, since?: string) => containerLogs(containerEngine(), trustedRoot(), id, times, since),
+    containerShell: (id: string, name: string) => containerShell(containerEngine(), trustedRoot(), id, name),
 
     // ---- git : `at` est le dossier ouvert dont on veut le dépôt ----
     gitStatus: (at: string) => git.status(trustedRoot(at)),
@@ -292,6 +292,9 @@ export function createWorkspace(host: WorkspaceHost) {
     await action(root);
     return { kept: false };
   };
+  /** Le projet principal dit comment joindre conteneurs et bases, même avec plusieurs dossiers. */
+  const containerEngine = () => engine(settings(trustedRoot()).containers);
+  const dbAccess = () => ({ engine: containerEngine(), commands: settings(trustedRoot()).databases });
   const gitRoot = async (at: string) => {
     const s = await git.status(trustedRoot(at));
     if (!s.repo) throw new Error('Ce dossier n’est pas un dépôt Git');

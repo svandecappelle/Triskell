@@ -10,6 +10,9 @@ export interface Fake {
   id?: string;
   code?: number;
   health?: string;
+  /** Nomme la santé comme Podman 3. */
+  podman3?: boolean;
+  image?: string;
   dir?: string;
   started?: string;
   ip?: string;
@@ -26,9 +29,9 @@ const save = (list) => { fs.writeFileSync(file + '.' + process.pid, JSON.stringi
 const die = (text) => { console.error(text); process.exit(1); };
 if (fail) die(fail);
 const last = args.at(-1);
-if (args[0] === 'ps') console.log(list.map((c) => c.id).join('\\n'));
+if (args[0] === 'ps') console.log(list.filter((c) => args[1] === '-aq' || c.status === 'running').map((c) => c.id).join('\\n'));
 else if (args[1] === 'inspect') {
-  for (const c of list) if (args.includes(c.id) && !c.vanishing) console.log(JSON.stringify({ id: c.id, name: '/' + c.name, image: 'registre/' + c.name + ':1', status: c.status, code: c.code ?? 0, started: c.started, health: c.health ?? '', dir: c.dir ?? '', ports: c.ports ?? null, ips: [c.ip ?? '', ''] }));
+  for (const c of list) if (args.includes(c.id) && !c.vanishing) console.log(JSON.stringify({ id: c.id, name: '/' + c.name, image: c.image ?? 'registre/' + c.name + ':1', state: { Status: c.status, ExitCode: c.code ?? 0, StartedAt: c.started, ...(c.health && { [c.podman3 ? 'Healthcheck' : 'Health']: { Status: c.health } }) }, dir: c.dir ?? '', ports: c.ports ?? null, networks: c.ip ? { vide: null, pont: { IPAddress: c.ip } } : null }));
   if (list.some((c) => c.vanishing)) die('Error response from daemon: No such container');
 } else if (['start', 'stop', 'restart'].includes(args[0])) {
   const c = list.find((c) => c.id === last) ?? die('No such container');
@@ -48,7 +51,7 @@ else if (args[1] === 'inspect') {
 }
 `;
 
-export function fakeDocker(list: Fake[]) {
+export function fakeDocker(list: Fake[], program = 'docker') {
   const bin = tempDir('triskell-docker-');
   const file = join(bin, 'etat.json');
   const put = (value: object) => {
@@ -59,7 +62,7 @@ export function fakeDocker(list: Fake[]) {
   const write = (l: Fake[]) => put({ list: l.map((c) => ({ id: createHash('sha256').update(`${c.name}${made++}`).digest('hex'), started: '2026-12-26T10:00:00.123456789Z', ...c })) });
   write(list);
   writeFileSync(join(bin, 'docker.cjs'), SCRIPT);
-  writeFileSync(join(bin, 'docker'), `#!/bin/sh\nexec '${process.execPath}' '${bin}/docker.cjs' '${file}' "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(bin, program), `#!/bin/sh\nexec '${process.execPath}' '${bin}/docker.cjs' '${file}' "$@"\n`, { mode: 0o755 });
   return {
     bin,
     /** Créé quand le shell d'un conteneur a été quitté proprement. */

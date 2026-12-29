@@ -18,6 +18,8 @@ export const DEFAULTS: Settings = {
     basedpyright: { analysis: { typeCheckingMode: 'standard', autoImportCompletions: true, diagnosticMode: 'openFilesOnly' } },
     gopls: { staticcheck: true, usePlaceholders: true, completeUnimported: true },
   },
+  containers: '',
+  databases: {},
   perlInclude: ['lib', 'local/lib/perl5'],
   launch: [],
   tasks: [],

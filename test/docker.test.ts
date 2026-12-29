@@ -1,10 +1,17 @@
 /** Conteneurs : ce que Triskell comprend de Docker, et ce qu'il lui demande. */
 import { execFileSync } from 'node:child_process';
 import { afterEach, expect, test, vi } from 'vitest';
-import { containerDo, containerLogs, containers, containerShell, namedAfter } from '../src/main/docker';
+import { containerDo as act, containerLogs as logs, containers as list, containerShell as shellOf, engine, namedAfter } from '../src/main/docker';
 import { fakeDocker } from './fake-docker';
 
 afterEach(() => vi.unstubAllEnvs());
+/** Moteur trouvé par Triskell, sans réglage. */
+const found = () => engine('');
+const containers = (...roots: string[]) => list(found(), ...roots);
+const containerDo = (...a: Tail<typeof act>) => act(found(), ...a);
+const containerLogs = (...a: Tail<typeof logs>) => logs(found(), ...a);
+const containerShell = (...a: Tail<typeof shellOf>) => shellOf(found(), ...a);
+type Tail<F extends (...a: any) => any> = Parameters<F> extends [any, ...infer T] ? T : never;
 const use = (list: Parameters<typeof fakeDocker>[0]) => {
   const fake = fakeDocker(list);
   vi.stubEnv('PATH', `${fake.bin}:${process.env.PATH}`);
@@ -44,7 +51,7 @@ test('un conteneur effacé entre-temps ne cache pas les autres ; les pannes sont
   fake.fail('Cannot connect to the Docker daemon');
   await expect(containers('/x')).rejects.toThrow('Cannot connect');
   vi.stubEnv('PATH', '/absent');
-  await expect(containers('/x')).rejects.toThrow('Docker est introuvable');
+  await expect(containers('/x')).rejects.toThrow('Ni Docker ni Podman');
 });
 
 test('actions, journaux et terminal : seuls des identifiants passent', async () => {
@@ -61,4 +68,24 @@ test('actions, journaux et terminal : seuls des identifiants passent', async () 
   const shell = containerShell('/x', id, 'a');
   expect(shell.container).toBe(true);
   expect(execFileSync('/bin/sh', ['-c', shell.command.replace('docker exec -it', 'echo')], { encoding: 'utf8' })).toBe(`${id} sh -c command -v bash >/dev/null && exec bash; exec sh\n`);
+});
+
+test('Podman : pris s’il est seul, ou choisi par le réglage, avec ses options', async () => {
+  const fake = fakeDocker([{ name: 'blog-db', status: 'running', health: 'healthy', podman3: true }], 'podman');
+  // Seul dans le PATH : /bin et /usr/bin peuvent contenir un vrai Docker.
+  vi.stubEnv('PATH', fake.bin);
+  expect(found()).toEqual({ argv: ['podman'], name: 'Podman', auto: true });
+  const [c] = await containers('/x/blog');
+  expect(c).toMatchObject({ name: 'blog-db', status: 'running', health: 'healthy', own: true });
+  expect(containerLogs('/x', c.id, false).command).toBe(`exec podman logs -f --tail 1000 ${c.id}`);
+  fake.fail('permission denied');
+  await expect(containers('/x')).rejects.toThrow(/^permission denied$/);
+
+  use([{ name: 'a', status: 'running' }]);
+  expect(found().argv).toEqual(['docker']);
+  expect(engine('sudo -n podman')).toEqual({ argv: ['sudo', '-n', 'podman'], name: 'Podman', auto: false });
+  expect(engine(['/opt/mes outils/docker', '--context', 'x']).argv[0]).toBe('/opt/mes outils/docker');
+  expect(shellOf(engine('sudo -n podman'), '/x', c.id, 'a').command).toMatch(/^exec sudo -n podman exec -it /);
+  await expect(list(engine('absent-1'), '/x')).rejects.toThrow('« absent-1 », demandé par le réglage « containers »');
+  expect(() => engine({ a: 1 })).toThrow('« containers » doit être une commande');
 });

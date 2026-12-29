@@ -21,8 +21,11 @@ let fromDesk: Partial<Settings> = {};
 const { methods, control } = createWorkspace({
   emit: (event, payload) => send({ event, payload }),
   trash,
-  // Les chemins d'outils du poste n'ont pas de sens ici : ceux du serveur les remplacent.
-  userSettings: () => ({ ...fromDesk, tools: userSettings().tools ?? {} }),
+  // Les programmes du poste n'ont pas de sens ici : ceux du serveur les remplacent.
+  userSettings: () => {
+    const { tools = {}, containers = '', databases = {} } = userSettings();
+    return { ...fromDesk, tools, containers, databases };
+  },
   runDir,
 });
 

@@ -2998,7 +2998,8 @@ const args = process.argv.slice(2), sql = args.at(-1);
 const s = JSON.parse(require('fs').readFileSync(${JSON.stringify(state)}, 'utf8'));
 require('fs').appendFileSync(${JSON.stringify(calls)}, 'x');
 const csv = (rows) => console.log(rows.map((r) => r.map((v) => v === null ? '\\x01' : '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\\n'));
-if (args[0] === 'ps') console.log(s.servers.map((n) => n + '\\tiaas/postgres-18:master').join('\\n'));
+if (args[0] === 'ps') console.log(s.servers.join('\\n'));
+else if (args[1] === 'inspect') for (const n of args.slice(4)) console.log(JSON.stringify({ id: n, name: '/' + n, image: 'iaas/postgres-18:master', state: { Status: 'running' }, dir: '' }));
 else if (args[1] === '-it') { console.log('PSQL ' + args.at(-1)); setTimeout(() => {}, 60000); }
 else if (sql.includes('pg_database')) csv([['datname'], ...(s.early ? [] : [['blog']]), ['postgres']]);
 else if (sql.includes('pg_class')) csv([['a','b','c','d','e'], ...s.tables.map(([n, c]) => ['public', n, 'r', c, s.pending || 0])]);
@@ -3062,6 +3063,29 @@ else csv([['requete'], [sql]]);
     expect(await cells()).toEqual(['show tout']);
     await page.click('[title^="Ouvrir psql"]');
     await until(async () => (await page.locator('.term:not([hidden]) .xterm-rows').innerText()).includes("PSQL dbname='blog'"), 'psql');
+    expect(errors).toEqual([]);
+  });
+
+  test('Podman et base des réglages : choisis dans le projet, suivis sans relancer', async (ctx) => {
+    const root = project();
+    const fake = fakeDocker([{ name: 'caisse', status: 'running', health: 'healthy', podman3: true }], 'podman');
+    writeFileSync(join(fake.bin, 'ma-base'), `#!/bin/sh\ncase "$*" in *pg_database*) printf 'datname\\nblog\\n';; *pg_class*) printf 'a,b,c,d,e\\npublic,articles,r,3,0\\n';; *) echo "BASE $*"; sleep 60;; esac\n`, { mode: 0o755 });
+    mkdirSync(join(root, '.triskell'));
+    const settings = (value: object) => writeFileSync(join(root, '.triskell', 'settings.json'), JSON.stringify(value));
+    settings({ containers: 'moteur-absent' });
+    const { page, errors } = await launch(ctx, root, { env: { PATH: `${fake.bin}:${process.env.PATH}` } });
+    await page.click('.panel-tabs [role=tab]:has-text("Docker")');
+    await page.waitForSelector('.docker-note:has-text("« moteur-absent », demandé par le réglage « containers »")');
+    settings({ containers: 'podman', databases: { 'Ma base': 'ma-base -h localhost' } });
+    await page.waitForSelector('.docker-list .row:has-text("caisse")');
+    await page.click('.docker-list .row:has-text("caisse")');
+    await until(async () => (await page.locator('.docker-logs .xterm-rows').innerText()).includes('tout de caisse'), 'journaux');
+    await page.click('.panel-tabs [role=tab]:has-text("SQL")');
+    // Seule base connue : ouverte sans clic.
+    await page.waitForSelector('.db-tables .row:has-text("articles")');
+    expect(await page.locator('.db-tools select').first().inputValue()).toBe('Ma base');
+    await page.click('[title^="Ouvrir psql"]');
+    await until(async () => (await page.locator('.term:not([hidden]) .xterm-rows').innerText()).includes("BASE -h localhost -X -d dbname='blog'"), 'psql');
     expect(errors).toEqual([]);
   });
 

@@ -56,6 +56,8 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
         theme: { type: 'string', description: '« auto », un thème intégré ou une clé de « themes »', examples: ['auto', ...THEMES] },
         themes: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { label: { type: 'string' }, extends: { type: 'string', examples: THEMES }, colors: colors(COLOR_KEYS), syntax: colors(SYNTAX_KEYS) } } },
         shell: { type: 'string', description: 'Shell des terminaux du poste : « bash », « pwsh » ou un chemin. Vide : celui du compte, ou PowerShell sous Windows.' },
+        containers: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], examples: ['podman', 'docker', 'sudo -n docker'], description: 'Programme des conteneurs, avec ses options. Vide : Docker, ou Podman s’il est seul installé.' },
+        databases: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], examples: ['psql -h localhost -U moi'] }, description: 'Bases de l’onglet SQL, par nom : la commande psql qui s’y connecte, sans la base ni le mot de passe (~/.pgpass)' },
         tools: { type: 'object' }, lsp: { type: 'object' }, perlInclude: { type: 'array', items: { type: 'string' } }, launch: { type: 'array' }, tasks: { type: 'array' },
         testCommands: { ...testCommands(true), description: 'Commande qui remplace le lanceur de tests. Paramètres : {File}, {Dir}, {TestName}, et selon le cas {Port} ou {Profile}' },
         testTemplates: { type: 'object', additionalProperties: testCommands(false), description: 'Modèles proposés par l’assistant des commandes de test, par nom' },

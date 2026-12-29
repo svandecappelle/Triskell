@@ -69,6 +69,10 @@ export interface Settings {
   tools: Record<string, string>;
   /** Réglages transmis aux serveurs de langage, par section. */
   lsp: Record<string, any>;
+  /** Programme des conteneurs, avec ses options : « podman ». Vide : Docker, ou Podman s'il est seul installé. */
+  containers: string | string[];
+  /** Bases de l'onglet SQL hors conteneur, ou d'un accès particulier : commande psql par nom. */
+  databases: Record<string, string | string[]>;
   perlInclude: string[];
   launch: LaunchConfig[];
   tasks: TaskConfig[];

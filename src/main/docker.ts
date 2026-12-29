@@ -1,21 +1,47 @@
-/** Conteneurs Docker de la machine du dossier : état, actions, journaux et terminal. */
-import { quote } from '../shared/text';
+/** Conteneurs Docker ou Podman de la machine du dossier : état, actions, journaux et terminal. */
+import { quote, splitArgs } from '../shared/text';
 import type { Container, ContainerAction, ContainerPort, Task } from '../shared/types';
 import { exec, type ExecResult } from './exec';
 import { basename, slash, WINDOWS } from './paths';
+import { which } from './which';
 
 const COMPOSE_DIR = 'com.docker.compose.project.working_dir';
-/** Seuls ces champs sortent de Docker : l'environnement d'un conteneur contient souvent des mots de passe. */
-const FIELDS = `{"id":{{json .ID}},"name":{{json .Name}},"image":{{json .Config.Image}},"status":{{json .State.Status}},"code":{{json .State.ExitCode}},"started":{{json .State.StartedAt}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}""{{end}},"dir":{{json (index .Config.Labels "${COMPOSE_DIR}")}},"ports":{{json .NetworkSettings.Ports}},"ips":[{{range .NetworkSettings.Networks}}{{json .IPAddress}},{{end}}""]}`;
+/**
+ * Seuls ces champs sortent du moteur : l'environnement d'un conteneur contient souvent des mots de passe.
+ * L'état et les réseaux sont pris entiers : selon sa version, Podman ne nomme pas la santé comme Docker, et refuserait tout le modèle.
+ */
+const FIELDS = `{"id":{{json .ID}},"name":{{json .Name}},"image":{{json .Config.Image}},"state":{{json .State}},"dir":{{json (index .Config.Labels "${COMPOSE_DIR}")}},"ports":{{json .NetworkSettings.Ports}},"networks":{{json .NetworkSettings.Networks}}}`;
 /** Un moteur bloqué ne doit pas figer la vue. */
 const PATIENCE = 15_000;
 const TAIL = 1000;
 
-export async function docker(args: string[], signal?: AbortSignal, onStdout?: (text: string) => void): Promise<ExecResult> {
+/** Programme qui gère les conteneurs, et son nom pour les messages. */
+export interface Engine {
+  argv: string[];
+  name: 'Docker' | 'Podman';
+  /** Choisi par Triskell, faute de réglage. */
+  auto: boolean;
+}
+
+/** Commande d'un réglage : un texte, ou la liste de ses mots. Elle est lancée sans shell. */
+export function commandWords(value: unknown, key: string): string[] {
+  const words = typeof value === 'string' ? splitArgs(value) : value;
+  if (!Array.isArray(words) || !words.every((w) => typeof w === 'string')) throw new Error(`Réglages : « ${key} » doit être une commande, ou la liste de ses mots`);
+  return words;
+}
+
+/** `setting` : réglage « containers ». Vide : Docker, ou Podman s'il est seul installé. */
+export function engine(setting: unknown): Engine {
+  const words = commandWords(setting, 'containers');
+  const argv = words.length ? words : [!which('docker') && which('podman') ? 'podman' : 'docker'];
+  return { argv, name: argv.some((w) => /podman/i.test(basename(slash(w)))) ? 'Podman' : 'Docker', auto: !words.length };
+}
+
+export async function docker({ argv: [program, ...first], auto }: Engine, args: string[], signal?: AbortSignal, onStdout?: (text: string) => void): Promise<ExecResult> {
   try {
-    return await exec('docker', args, { signal, onStdout });
+    return await exec(program, [...first, ...args], { signal, onStdout });
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('Docker est introuvable sur cette machine');
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(auto ? 'Ni Docker ni Podman ne sont installés sur cette machine' : `« ${program} », demandé par le réglage « containers », est introuvable sur cette machine`);
     throw e;
   }
 }
@@ -27,28 +53,29 @@ export function namedAfter(...roots: string[]): (name: string) => boolean {
   return (name) => folders.some((f) => words(name).includes(f));
 }
 
-function explain({ stderr }: ExecResult): string {
+function explain({ name }: Engine, { stderr }: ExecResult): string {
   const text = stderr.trim();
-  if (/permission denied/i.test(text)) return `Votre compte n’a pas accès à Docker sur cette machine : il doit faire partie du groupe « docker ».\n${text}`;
-  return text || 'Docker ne répond pas';
+  if (name === 'Docker' && /permission denied/i.test(text)) return `Votre compte n’a pas accès à Docker sur cette machine : il doit faire partie du groupe « docker ».\n${text}`;
+  return text || `${name} ne répond pas`;
 }
 
+interface Health {
+  Status?: string;
+}
 interface Inspected {
   id: string;
   name: string;
   image: string;
-  status: string;
-  code: number;
-  started: string;
-  health: string;
+  /** Podman 3 dit « Healthcheck ». */
+  state: { Status: string; ExitCode: number; StartedAt: string; Health?: Health | null; Healthcheck?: Health | null };
   dir: string;
   ports: Record<string, { HostIp: string; HostPort: string }[] | null> | null;
-  ips: string[];
+  networks: Record<string, { IPAddress?: string } | null> | null;
 }
 
 /** Ports TCP joignables depuis la machine : par leur port publié, sinon par l'adresse du conteneur. */
-function reachable({ ports, ips }: Inspected): ContainerPort[] {
-  const ip = ips.find((a) => a);
+function reachable({ ports, networks }: Inspected): ContainerPort[] {
+  const ip = Object.values(networks ?? {}).find((n) => n?.IPAddress)?.IPAddress;
   return Object.entries(ports ?? {}).flatMap(([name, bindings]): ContainerPort[] => {
     const [port, protocol] = name.split('/');
     if (protocol !== 'tcp') return [];
@@ -61,25 +88,27 @@ function reachable({ ports, ips }: Inspected): ContainerPort[] {
   }).sort((a, b) => a.port - b.port);
 }
 
-/** Ceux du dossier d'abord, puis ceux qui tournent. */
-export async function containers(...roots: string[]): Promise<Container[]> {
+/** Détail des conteneurs ; `running` : seulement ceux qui tournent. */
+export async function inspect(engine: Engine, running = false): Promise<Inspected[]> {
   const signal = AbortSignal.timeout(PATIENCE);
-  const list = await docker(['ps', '-aq', '--no-trunc'], signal);
-  if (list.code) throw new Error(explain(list));
+  const list = await docker(engine, ['ps', running ? '-q' : '-aq', '--no-trunc'], signal);
+  if (list.code) throw new Error(explain(engine, list));
   const ids = list.stdout.split('\n').filter((l) => l);
   if (!ids.length) return [];
-  const details = await docker(['container', 'inspect', '--format', FIELDS, ...ids], signal);
+  const details = await docker(engine, ['container', 'inspect', '--format', FIELDS, ...ids], signal);
   // Un conteneur effacé entre les deux commandes manque, les autres sont là.
-  if (details.code && !/no such/i.test(details.stderr)) throw new Error(explain(details));
+  if (details.code && !/no such/i.test(details.stderr)) throw new Error(explain(engine, details));
+  return details.stdout.split('\n').filter((l) => l).map((l) => JSON.parse(l) as Inspected).map((c) => ({ ...c, name: c.name.replace(/^\//, '') }));
+}
+
+/** Ceux du dossier d'abord, puis ceux qui tournent. */
+export async function containers(engine: Engine, ...roots: string[]): Promise<Container[]> {
   const named = namedAfter(...roots);
-  return details.stdout.split('\n').filter((l) => l).map((l) => JSON.parse(l) as Inspected).map((c): Container => {
-    const name = c.name.replace(/^\//, '');
-    return {
-      id: c.id, name, image: c.image, status: c.status, code: c.code, health: c.health, started: c.started,
-      own: c.dir ? roots.some((root) => slash(c.dir) === root || slash(c.dir).startsWith(`${root}/`)) : named(name),
-      ports: reachable(c),
-    };
-  }).sort((a, b) => Number(b.own) - Number(a.own) || Number(b.status === 'running') - Number(a.status === 'running') || a.name.localeCompare(b.name));
+  return (await inspect(engine)).map((c): Container => ({
+    id: c.id, name: c.name, image: c.image, status: c.state.Status, code: c.state.ExitCode, health: (c.state.Health ?? c.state.Healthcheck)?.Status ?? '', started: c.state.StartedAt,
+    own: c.dir ? roots.some((root) => slash(c.dir) === root || slash(c.dir).startsWith(`${root}/`)) : named(c.name),
+    ports: reachable(c),
+  })).sort((a, b) => Number(b.own) - Number(a.own) || Number(b.status === 'running') - Number(a.status === 'running') || a.name.localeCompare(b.name));
 }
 
 /** Un identifiant ne peut pas être pris pour une option, ni par le shell. */
@@ -88,22 +117,22 @@ function checked(id: string): string {
   return id;
 }
 
-export async function containerDo(id: string, action: ContainerAction): Promise<void> {
+export async function containerDo(engine: Engine, id: string, action: ContainerAction): Promise<void> {
   if (!['start', 'stop', 'restart', 'unpause'].includes(action)) throw new Error(`Action inconnue : ${action}`);
-  const r = await docker([action, checked(id)]);
-  if (r.code) throw new Error(explain(r));
+  const r = await docker(engine, [action, checked(id)]);
+  if (r.code) throw new Error(explain(engine, r));
 }
 
-/** Docker remplace le shell de la tâche : il reçoit lui-même Ctrl+C. */
-export const dockerTask = (task: Pick<Task, 'name' | 'cwd' | 'container'>, args: string[]): Task =>
-  ({ ...task, command: `exec docker ${args.map(quote).join(' ')}`, source: 'settings', ...(WINDOWS && { argv: ['docker', ...args] }) });
+/** Le programme remplace le shell de la tâche : il reçoit lui-même Ctrl+C. */
+export const programTask = (task: Pick<Task, 'name' | 'cwd' | 'container'>, argv: string[]): Task =>
+  ({ ...task, command: `exec ${argv.map(quote).join(' ')}`, source: 'settings', ...(WINDOWS && { argv }) });
 
 /** Suit les journaux. `since` : date de départ, pour reprendre après un redémarrage sans répéter les précédents. */
-export function containerLogs(root: string, id: string, times: boolean, since?: string): Task {
+export function containerLogs(engine: Engine, root: string, id: string, times: boolean, since?: string): Task {
   if (since && !/^[\d:.TZ+-]+$/.test(since)) throw new Error(`Date invalide : ${since}`);
-  return dockerTask({ name: 'Journaux', cwd: root }, ['logs', '-f', ...(times ? ['-t'] : []), ...(since ? ['--since', since] : ['--tail', String(TAIL)]), checked(id)]);
+  return programTask({ name: 'Journaux', cwd: root }, [...engine.argv, 'logs', '-f', ...(times ? ['-t'] : []), ...(since ? ['--since', since] : ['--tail', String(TAIL)]), checked(id)]);
 }
 
-export function containerShell(root: string, id: string, name: string): Task {
-  return dockerTask({ name, cwd: root, container: true }, ['exec', '-it', checked(id), 'sh', '-c', 'command -v bash >/dev/null && exec bash; exec sh']);
+export function containerShell(engine: Engine, root: string, id: string, name: string): Task {
+  return programTask({ name, cwd: root, container: true }, [...engine.argv, 'exec', '-it', checked(id), 'sh', '-c', 'command -v bash >/dev/null && exec bash; exec sh']);
 }
