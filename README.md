@@ -47,7 +47,7 @@ sudo apt install -y git build-essential python3 libnss3 libgtk-3-0t64 libasound2
 
 Copiez le projet dans WSL, sans `node_modules`, par exemple dans `~/triskell`, puis suivez les étapes ci-dessus. Évitez `/mnt/c` : c'est lent, les changements de fichiers y sont mal détectés et le bac à sable ne peut pas s'y activer.
 
-Pour installer Triskell dans WSL : `npm run dist`, puis `sudo apt install ./release/triskell_0.1.0_amd64.deb`. Pour la vue Docker, activez l'intégration WSL dans Docker Desktop.
+Pour installer Triskell dans WSL : `npm run dist`, puis `sudo apt install ./release/triskell_0.2.0_amd64.deb`. Pour la vue Docker, activez l'intégration WSL dans Docker Desktop.
 
 ### Premier lancement
 

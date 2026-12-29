@@ -1,7 +1,7 @@
 {
   "name": "triskell",
   "productName": "Triskell",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "IDE pour Go, Python et Perl",
   "private": true,
   "main": "dist/main.js",
