@@ -20,6 +20,7 @@ import { SymbolIndex } from './symbols';
 import { locate, projectTasks, goDownload } from './tasks';
 import { commandCoverage, testTask, TestRunner } from './testing';
 import { installTool, resolveTool, toolStatus } from './tools';
+import { watchTree } from './watch';
 
 export type Emit = <K extends keyof MainEvents>(event: K, payload: MainEvents[K]) => void;
 export interface WorkspaceHost {
@@ -312,7 +313,7 @@ export function createWorkspace(host: WorkspaceHost) {
         trusted: trust,
         symbols: new SymbolIndex(folder),
         runner: new TestRunner(folder, () => settings(folder), resourcesDir(), (e) => emit('test-event', e)),
-        unwatch: files.watchTree(folder, (paths) => {
+        unwatch: watchTree(folder, (paths) => {
           fileList = undefined;
           emit('fs-changed', paths);
         }),

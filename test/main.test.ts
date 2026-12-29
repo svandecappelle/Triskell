@@ -1,9 +1,10 @@
-import { mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import * as files from '../src/main/files';
 import * as git from '../src/main/git';
 import { TestRunner } from '../src/main/testing';
+import { watchTree } from '../src/main/watch';
 import type { TestEvent } from '../src/shared/types';
 import { has, project, settings, sh, sleep, tempDir, until } from './fixture';
 
@@ -53,7 +54,7 @@ test('surveillance : modification signalée, dossiers ignorés passés sous sile
   const root = project();
   mkdirSync(join(root, '__pycache__'));
   const seen: string[] = [];
-  const stop = files.watchTree(root, (p) => seen.push(...p));
+  const stop = watchTree(root, (p) => seen.push(...p));
   await sleep(200);
   writeFileSync(join(root, '__pycache__', 'a'), '');
   writeFileSync(join(root, 'lib', 'Calc.pm'), '1;');
@@ -61,6 +62,82 @@ test('surveillance : modification signalée, dossiers ignorés passés sous sile
   stop();
   expect(seen).toContain(join(root, 'lib', 'Calc.pm'));
   expect(seen.some((p) => p.includes('__pycache__'))).toBe(false);
+});
+
+test('surveillance : fichier remplacé plusieurs fois, dossiers créés, renommés, supprimés puis recréés', async () => {
+  const root = tempDir('triskell-remplace-');
+  mkdirSync(join(root, 'src'));
+  mkdirSync(join(root, 'node_modules', 'x'), { recursive: true });
+  writeFileSync(join(root, 'src', 'a.txt'), '0');
+  let seen: string[] = [];
+  const stop = watchTree(root, (p) => seen.push(...p));
+  await sleep(200);
+  const step = async (act: () => void, ...expected: string[]) => {
+    seen = [];
+    act();
+    await until(() => expected.every((p) => seen.includes(join(root, p))), `${expected} : ${seen}`);
+    await sleep(300);
+  };
+  // Comme vim, « sed -i » ou « git checkout ».
+  const replace = (file: string) => (writeFileSync(join(root, 'neuf'), String(Math.random())), renameSync(join(root, 'neuf'), join(root, file)));
+  for (let i = 0; i < 3; i++) await step(() => replace('src/a.txt'), 'src/a.txt');
+  await step(() => (mkdirSync(join(root, 'n1/n2'), { recursive: true }), writeFileSync(join(root, 'n1/n2/f'), '')), 'n1/n2/f');
+  await step(() => replace('n1/n2/f'), 'n1/n2/f');
+  await step(() => renameSync(join(root, 'n1'), join(root, 'm1')), 'n1', 'm1');
+  await step(() => replace('m1/n2/f'), 'm1/n2/f');
+  await step(() => rmSync(join(root, 'm1'), { recursive: true }), 'm1');
+  await step(() => mkdirSync(join(root, 'm1')), 'm1');
+  await step(() => writeFileSync(join(root, 'm1/g'), ''), 'm1/g');
+  seen = [];
+  writeFileSync(join(root, 'node_modules/x/y'), '');
+  await sleep(500);
+  expect(seen).toEqual([]);
+  stop();
+  writeFileSync(join(root, 'src/b.txt'), '');
+  await sleep(500);
+  expect(seen).toEqual([]);
+});
+
+test('surveillance : commit, branche et fetch faits dans un terminal, dépôt entier, sous-dossier ou copie de travail', async () => {
+  const origin = tempDir('triskell-origine-');
+  sh(origin, 'git', 'init', '-q', '--bare', '-b', 'master');
+  const root = tempDir('triskell-surveille-');
+  const run = (at: string, ...args: string[]) => sh(at, 'git', ...args);
+  run(root, 'init', '-q', '-b', 'master');
+  for (const [k, v] of [['user.email', 't@example.com'], ['user.name', 'T'], ['commit.gpgsign', 'false']]) run(root, 'config', k, v);
+  run(root, 'remote', 'add', 'origin', origin);
+  mkdirSync(join(root, 'sous'));
+  writeFileSync(join(root, 'sous', 'a.txt'), 'a');
+  run(root, 'add', '-A');
+  run(root, 'commit', '-qm', 'départ');
+  const copy = join(tempDir('triskell-copie-'), 'copie');
+  run(root, 'worktree', 'add', '-q', '-b', 'copie', copy);
+
+  for (const [open, repo] of [[root, root], [join(root, 'sous'), root], [copy, copy]]) {
+    let seen: string[] = [];
+    const stop = watchTree(open, (p) => seen.push(...p));
+    await sleep(300);
+    const step = async (what: string, act: () => unknown) => {
+      seen = [];
+      act();
+      await until(() => seen.some((p) => p.startsWith(join(open, '.git/'))), `${what} dans ${open}`);
+      await sleep(400);
+      expect(seen.filter((p) => /\.lock$|objects|logs/.test(p))).toEqual([]);
+    };
+    // Deux fois : la référence est remplacée à chaque commit, pas réécrite.
+    for (const n of [1, 2]) {
+      await step('index', () => (writeFileSync(join(repo, 'sous', 'a.txt'), `${open}${n}`), run(repo, 'add', '-A')));
+      await step('commit', () => run(repo, 'commit', '-qm', `n${n}`));
+    }
+    await step('push', () => run(repo, 'push', '-q', 'origin', 'HEAD'));
+    await step('branche', () => run(repo, 'switch', '-qc', `b${open.length}`));
+    // Lire l'état ne doit pas relancer la surveillance.
+    seen = [];
+    await git.status(open);
+    await sleep(500);
+    expect(seen).toEqual([]);
+    stop();
+  }
 });
 
 test('Git : du dépôt vide au commit, au diff et à la branche', async () => {

@@ -2256,7 +2256,10 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     rmSync(join(root, 'zone'), { recursive: true });
     await until(async () => (await grey()).length === 0 && !('zone' in (await marks())), 'plus rien d’ignoré');
 
+    // Indexé, puis validé plus tard dans un terminal : l'index ne change plus au moment du commit.
     git('add', '-A');
+    await shows({ propre: '', src: '●', 'src/main': '●', 'src/main/x.txt': 'M', 'a.txt': 'M', 'b.txt': 'M', 'neuf.txt': 'A', 'parti.txt': '' }, 'tout indexé');
+    await page.waitForTimeout(600);
     git('commit', '-qm', 'tout');
     await shows({ propre: '', src: '', 'src/main': '', 'src/main/x.txt': '', 'a.txt': '', 'b.txt': '', 'neuf.txt': '', 'parti.txt': '' }, 'tout validé');
     rmSync(join(root, 'src/main/x.txt'));
@@ -3461,7 +3464,7 @@ else csv([['requete'], [sql]]);
 describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
   // Un serveur par test : le premier coupe toutes les connexions du sien.
   let servers: Server[] = [];
-  beforeAll(async () => void (servers = await Promise.all(Array.from({ length: 9 }, () => startServer()))));
+  beforeAll(async () => void (servers = await Promise.all(Array.from({ length: 10 }, () => startServer()))));
   afterAll(() => servers.forEach((s) => s.stop()));
   /** Le ssh de Windows ne partage pas ses connexions : ce mode s'essaie aussi ici, chacun avec son serveur. */
   const modes = (shared: number, separate: number): { mode: string; index: number; more: Record<string, string> }[] => [
@@ -3512,6 +3515,33 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     await page.keyboard.press('Control+F10');
     await page.locator('.codelens-decoration a').filter({ hasText: 'Ignoré' }).waitFor({ timeout: 30_000 });
     expect(await page.locator('.term').count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('explorateur : add, commit et fichier remplacé, faits dans un autre terminal, plusieurs fois', async (ctx) => {
+    const root = small({ 'a.txt': 'a\n', 'b.txt': 'b\n' });
+    const git = (...args: string[]) => sh(root, 'git', ...args);
+    for (const args of [['init', '-q', '-b', 'master'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false'], ['add', '-A'], ['commit', '-qm', 'départ']]) git(...args);
+    const { page, errors } = await launch(ctx, `ssh://essai${root}`, { env: servers[9].env, wait: false });
+    await connected(page);
+    await openFile(page, 'b.txt');
+    const mark = async (expected: string, what: string) => {
+      await until(async () => (await page.getAttribute('.tree .row[data-title="a.txt"]', 'data-mark') ?? '') === expected, what);
+      await page.waitForTimeout(500);
+    };
+    // Le premier passage marchait : Node perdait les fichiers au deuxième remplacement.
+    for (const n of [1, 2, 3]) {
+      writeFileSync(join(root, 'a.txt'), `${n}\n`);
+      await mark('M', `modifié ${n}`);
+      git('add', 'a.txt');
+      await page.waitForTimeout(500);
+      git('commit', '-qm', `n${n}`);
+      await mark('', `validé ${n}`);
+      writeFileSync(join(root, '.neuf'), `texte ${n}\n`);
+      renameSync(join(root, '.neuf'), join(root, 'b.txt'));
+      await until(async () => (await value(page)) === `texte ${n}\n`, `fichier remplacé relu ${n}`);
+      git('commit', '-qam', `b${n}`);
+    }
     expect(errors).toEqual([]);
   });
 
