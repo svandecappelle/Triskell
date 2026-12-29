@@ -1,6 +1,6 @@
 /** Dossier ouvert : tout ce qui lit ses fichiers ou lance ses programmes. Tourne sur le poste, ou sur le serveur dans l'agent SSH. */
 import { existsSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
-import type { ContainerAction, GitStash, Language, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem, TestPurpose } from '../shared/types';
+import type { ContainerAction, GitCarried, GitStash, Language, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem, TestPurpose } from '../shared/types';
 import { dbOverview, dbQuery, dbRows, dbServers, dbShell } from './database';
 import { containerDo, containerLogs, containers, containerShell } from './docker';
 import { debugPlan, type DebugRequest, expand, goAttach, perlIncludes, preflight } from './debug';
@@ -256,7 +256,7 @@ export function createWorkspace(host: WorkspaceHost) {
     gitCherryPick: async (at: string, hash: string) => git.cherryPick(await gitRoot(at), hash),
     gitRevert: async (at: string, hash: string) => git.revert(await gitRoot(at), hash),
     gitBranches: async (at: string) => git.branches(await gitRoot(at)),
-    gitCheckout: async (at: string, branch: string, remote: boolean) => (remote ? git.checkoutRemote : git.checkout)(await gitRoot(at), branch),
+    gitCheckout: async (at: string, branch: string, remote: boolean, carry = false) => carried(await gitRoot(at), carry, `Avant de passer sur ${branch}`, (root) => (remote ? git.checkoutRemote : git.checkout)(root, branch)),
     gitCreateBranch: async (at: string, branch: string, from?: string) => git.createBranch(await gitRoot(at), branch, from),
     gitRenameBranch: async (at: string, from: string, to: string) => git.renameBranch(await gitRoot(at), from, to),
     gitDeleteBranch: async (at: string, branch: string, force: boolean) => git.deleteBranch(await gitRoot(at), branch, force),
@@ -264,7 +264,7 @@ export function createWorkspace(host: WorkspaceHost) {
     gitRemotes: async (at: string) => git.remotes(await gitRoot(at)),
     gitAddRemote: async (at: string, url: string) => git.addRemote(await gitRoot(at), url),
     gitFetch: async (at: string) => git.fetch(await gitRoot(at)),
-    gitPull: async (at: string, mode?: 'ff' | 'merge' | 'rebase') => git.pull(await gitRoot(at), mode),
+    gitPull: async (at: string, mode?: 'ff' | 'merge' | 'rebase', carry = false) => carried(await gitRoot(at), carry, 'Avant la récupération', (root) => git.pull(root, mode)),
     gitPush: async (at: string) => git.push(await gitRoot(at)),
     gitFinish: async (at: string, action: 'continue' | 'abort') => git.finish(await gitRoot(at), action),
     gitResolve: async (at: string, path: string, side: 'current' | 'incoming') => git.resolve(await gitRoot(at), path, side),
@@ -278,6 +278,12 @@ export function createWorkspace(host: WorkspaceHost) {
     gitBlame: async (at: string, path: string, text: string) => git.blame(await gitRoot(at), path, text),
     gitHunks: async (at: string, path: string, staged: boolean) => git.hunks(await gitRoot(at), path, staged),
     gitApplyHunk: async (at: string, path: string, staged: boolean, id: string, action: 'stage' | 'unstage' | 'discard') => git.applyHunk(await gitRoot(at), path, staged, id, action),
+  };
+  /** `carry` : les modifications en cours sont mises de côté le temps de l'action. */
+  const carried = async (root: string, carry: boolean, message: string, action: (root: string) => Promise<unknown>): Promise<GitCarried> => {
+    if (carry) return git.carry(root, message, () => action(root));
+    await action(root);
+    return { kept: false };
   };
   const gitRoot = async (at: string) => {
     const s = await git.status(trustedRoot(at));

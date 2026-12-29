@@ -1948,6 +1948,83 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
+  test('Git : modifications en cours et envoi refusé, sans passer par un terminal', async (ctx) => {
+    const root = small({ 'texte.txt': 'un\n', 'b.txt': 'b\n' });
+    const [remote, other] = [tempDir('triskell-distant-'), join(tempDir('triskell-collegue-'), 'depot')];
+    const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    const them = (...args: string[]) => sh(other, 'git', ...args).trim();
+    sh(remote, 'git', 'init', '-q', '--bare', '-b', 'master');
+    const identity = [['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false']];
+    for (const args of [['init', '-q', '-b', 'master'], ...identity]) git(...args);
+    git('add', '-A');
+    git('commit', '-qm', 'départ');
+    git('remote', 'add', 'origin', remote);
+    git('push', '-qu', 'origin', 'master');
+    git('switch', '-qc', 'autre');
+    writeFileSync(join(root, 'texte.txt'), 'autre\n');
+    git('commit', '-qam', 'autre');
+    git('switch', '-q', 'master');
+    sh(root, 'git', 'clone', '-q', remote, other);
+    for (const args of identity) them(...args);
+    writeFileSync(join(other, 'c.txt'), 'c\n');
+    them('add', '-A');
+    them('commit', '-qm', 'collègue');
+    them('push', '-q');
+    writeFileSync(join(root, 'texte.txt'), 'à moi\n');
+
+    const { app, page, errors, shot } = await launch(ctx, root);
+    const answer = (response: number) => app.evaluate(({ dialog }, r) => {
+      dialog.showMessageBox = (async (...a: any[]) => ((globalThis as any).question = a.at(-1).message, { response: r, checkboxChecked: false })) as any;
+    }, response);
+    const question = () => app.evaluate(() => (globalThis as any).question as string | undefined);
+    const branch = () => git('branch', '--show-current');
+    await page.click('.activity [title="Git"]');
+    const view = page.locator('.view:not([hidden])');
+    await view.locator('button.group:has-text("Branches")').click();
+    const row = view.locator('.git-branches .row:has-text("autre")');
+
+    // Un simple clic ne change rien ; un refus non plus.
+    await answer(1);
+    await row.click();
+    await row.dblclick();
+    await until(async () => (await question())?.includes('empêchent de changer de branche'), 'question');
+    expect([branch(), readFileSync(join(root, 'texte.txt'), 'utf8'), git('stash', 'list')]).toEqual(['master', 'à moi\n', '']);
+    // Accepté : la même ligne change là-bas, le conflit est annoncé et la remise gardée.
+    await answer(0);
+    await row.hover();
+    await shot('git-branches');
+    await row.locator('[title="Passer sur cette branche"]').click();
+    await page.waitForSelector('.toast.error:has-text("en conflit avec les nouveaux fichiers")');
+    expect(branch()).toBe('autre');
+    await view.locator('.git-conflicts .row:has-text("texte.txt")').waitFor();
+    await view.locator('.git-stashes .row:has-text("Avant de passer sur autre")').waitFor();
+
+    git('reset', '-q', '--hard');
+    git('stash', 'drop', '-q');
+    await view.locator('[title="Actualiser"]').click();
+    await view.locator('.git-conflicts').waitFor({ state: 'detached' });
+    writeFileSync(join(root, 'b.txt'), 'en cours\n');
+    await view.locator('.git-branches .row:has-text("master")').first().focus();
+    await page.keyboard.press('Enter');
+    await until(() => branch() === 'master', 'retour au clavier, modification sans gêne gardée');
+
+    // Le collègue a envoyé avant : rebaser, avec une modification en cours, puis envoyer.
+    writeFileSync(join(root, 'texte.txt'), 'validé\n');
+    git('commit', '-qm', 'à envoyer', 'texte.txt');
+    await answer(2);
+    await view.locator('[title="Envoyer (push)"]').click();
+    await until(async () => (await question())?.includes('des commits que vous n’avez pas'), 'envoi refusé');
+    expect(them('ls-remote', 'origin', 'master').split(/\s/)[0]).toBe(them('rev-parse', 'HEAD'));
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBox = (async (...a: any[]) => ({ response: a.at(-1).message.includes('des commits que vous') ? 1 : 0, checkboxChecked: false })) as any;
+    });
+    await view.locator('[title="Envoyer (push)"]').click();
+    await page.waitForSelector('.toast:has-text("Commits envoyés")');
+    expect(git('log', '--format=%s', 'origin/master')).toBe('à envoyer\ncollègue\ndépart');
+    expect([git('stash', 'list'), readFileSync(join(root, 'b.txt'), 'utf8')]).toEqual(['', 'en cours\n']);
+    expect(errors).toEqual([]);
+  });
+
   test('Git : conflit en trois volets', async (ctx) => {
     const root = project();
     const git = (...args: string[]) => sh(root, 'git', ...args).trim();

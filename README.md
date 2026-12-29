@@ -356,7 +356,9 @@ Vue **Tests**, bouton « avec la couverture » : pour tout le projet, un fichier
 
 - **Valider** : fichier par fichier, bloc par bloc (barre au-dessus d'une comparaison), corriger ou annuler le dernier commit.
 - **Historique** : graphe des branches, détail d'un commit au clic, report et annulation au clic droit, historique d'un seul fichier.
-- **Branches** : créer, renommer, supprimer, fusionner, suivre une branche distante. **Remises** : mettre de côté et reprendre.
+- **Branches** : créer, renommer, supprimer, fusionner, suivre une branche distante. Double-clic ou Entrée pour changer de branche. **Remises** : mettre de côté et reprendre.
+- **Modifications en cours qui gênent** : pour changer de branche ou récupérer, Triskell propose de les remiser, puis de les reprendre. Ce qui ne peut pas l'être reste dans les remises.
+- **Envoi refusé, car le dépôt distant a avancé** : Triskell propose de fusionner ou de rebaser, puis d'envoyer.
 - **Conflits** : cliquer sur un fichier en conflit l'ouvre en trois volets, la version actuelle à gauche, le résultat au centre, la version entrante à droite.
   - Pour chaque conflit : garder la gauche, la droite ou les deux, avec les flèches de la marge ou la barre du haut. Le résultat se retouche aussi à la main et Ctrl+Z annule. Alt+F5 va au conflit suivant.
   - « Marquer comme résolu » enregistre et indexe le fichier ; il reste ensuite à continuer ou à abandonner l'opération.

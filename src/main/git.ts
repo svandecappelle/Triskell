@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import type { GitBlameCommit, GitBranch, GitChange, GitCommit, GitFile, GitHunk, GitOperation, GitStash, GitStatus } from '../shared/types';
+import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitFile, GitHunk, GitOperation, GitStash, GitStatus } from '../shared/types';
 import { exec } from './exec';
 import { join, relative, slash } from './paths';
 
@@ -154,14 +154,21 @@ export const merge = (root: string, branch: string) => git(root, ['merge', '--no
 export const remotes = async (root: string) => (await git(root, ['remote'])).split('\n').filter(Boolean);
 export const addRemote = (root: string, url: string) => git(root, ['remote', 'add', 'origin', name(url)]);
 export const fetch = (root: string) => git(root, ['fetch', '--all', '--prune']);
-export const pull = (root: string, mode: 'ff' | 'merge' | 'rebase' = 'ff') =>
-  git(root, ['pull', ...{ ff: ['--ff-only'], merge: ['--no-rebase', '--no-edit'], rebase: ['--rebase'] }[mode]]);
+export async function pull(root: string, mode: 'ff' | 'merge' | 'rebase' = 'ff'): Promise<void> {
+  const { upstream, branch } = await status(root);
+  // Branche jamais envoyée, mais dont le nom existe déjà sur le dépôt distant.
+  const from = upstream ? [] : [await mainRemote(root), name(branch)];
+  await git(root, ['pull', ...{ ff: ['--ff-only'], merge: ['--no-rebase', '--no-edit'], rebase: ['--rebase'] }[mode], ...from]);
+}
+async function mainRemote(root: string): Promise<string> {
+  const known = await remotes(root);
+  if (!known.length) throw new Error('Aucun dépôt distant configuré');
+  return known.includes('origin') ? 'origin' : known[0];
+}
 export async function push(root: string): Promise<void> {
   const { upstream, branch } = await status(root);
   if (upstream) return void (await git(root, ['push']));
-  const known = await remotes(root);
-  if (!known.length) throw new Error('Aucun dépôt distant configuré');
-  await git(root, ['push', '-u', known.includes('origin') ? 'origin' : known[0], name(branch)]);
+  await git(root, ['push', '-u', await mainRemote(root), name(branch)]);
 }
 
 // ---- opération interrompue et conflits ----
@@ -199,6 +206,32 @@ export async function stashDo(root: string, action: 'apply' | 'pop' | 'drop', st
   // Les numéros glissent dès qu'une remise est ajoutée ou retirée ailleurs.
   if ((await stashes(root))[stash.index]?.hash !== stash.hash) throw new Error('La liste des remises a changé : réessayez');
   await git(root, ['stash', action, `stash@{${stash.index}}`]);
+}
+/** Met les modifications de côté, agit, puis les reprend. Si l'action échoue, tout revient comme avant. */
+export async function carry(root: string, message: string, action: () => Promise<unknown>): Promise<GitCarried> {
+  const before = (await stashes(root))[0]?.hash;
+  await stashPush(root, message);
+  const mine = (await stashes(root))[0];
+  // Rien à remiser : la première remise est une ancienne, à ne surtout pas reprendre.
+  if (!mine || mine.hash === before) {
+    await action();
+    return { kept: false };
+  }
+  const resume = async () => {
+    // Avec l'index d'abord ; Git y renonce, sans rien toucher, si l'index ne s'applique plus.
+    if ((await stashes(root))[0]?.hash !== mine.hash) return false;
+    const restored = (args: string[]) => git(root, ['stash', 'pop', ...args]).then(() => true, () => false);
+    return (await restored(['--index'])) || restored([]);
+  };
+  try {
+    await action();
+  } catch (e) {
+    const { operation, files } = await status(root);
+    if (operation || files.some((f) => f.status === 'U')) return { kept: true, error: (e as Error).message };
+    if (!(await resume())) throw new Error(`${(e as Error).message}\nVos modifications sont dans les remises : « ${message} »`);
+    throw e;
+  }
+  return { kept: !(await resume()) };
 }
 export async function stashShow(root: string, hash: string): Promise<GitChange[]> {
   const tracked = parseChanges(await git(root, ['diff', '--name-status', '-z', '-M', `${revision(hash)}^1`, hash]), `${hash}^1`, hash);

@@ -181,6 +181,94 @@ test.concurrent('dépôt distant : suivi, divergence, branche distante, suppress
   expect((await git.log(a.root)).slice(0, 2).map((c) => c.subject)).toEqual(['deux', 'b']);
 });
 
+test.concurrent('modifications mises de côté le temps d’une action : reprises, index compris, sinon gardées', async () => {
+  const { root, run, write, read, commit } = repo();
+  write('a.txt', text());
+  write('b.txt', 'b\n');
+  commit('départ');
+  run('switch', '-qc', 'autre');
+  write('a.txt', text({ 18: 'autre' }));
+  write('neuf.txt', 'suivi là-bas\n');
+  commit('autre');
+  run('switch', '-q', 'master');
+  // Une remise plus ancienne ne doit jamais être reprise à la place.
+  write('b.txt', 'ancienne remise\n');
+  await git.stashPush(root, 'ancienne');
+  const go = (to: string) => git.carry(root, `vers ${to}`, () => git.checkout(root, to));
+  expect(await go('autre')).toEqual({ kept: false });
+  expect([read('b.txt'), (await git.stashes(root)).length]).toEqual(['b\n', 1]);
+  run('switch', '-q', 'master');
+
+  write('b.txt', 'indexé\n');
+  run('add', 'b.txt');
+  write('a.txt', text({ 2: 'à moi' }));
+  write('perso.txt', 'non suivi\n');
+  await expect(git.checkout(root, 'autre')).rejects.toThrow('would be overwritten by');
+  const mine = run('status', '--porcelain');
+  expect(await go('autre')).toEqual({ kept: false });
+  expect([run('branch', '--show-current'), run('status', '--porcelain'), read('a.txt')]).toEqual(['autre', mine, text({ 2: 'à moi', 18: 'autre' })]);
+  expect((await git.stashes(root)).map((s) => s.message)).toEqual(['On master: ancienne']);
+  // L'action échoue : tout revient, index compris.
+  await expect(go('absente')).rejects.toThrow('absente');
+  expect([run('branch', '--show-current'), run('status', '--porcelain')]).toEqual(['autre', mine]);
+  await go('master');
+
+  // Même ligne des deux côtés : conflit, et la remise reste.
+  write('a.txt', text({ 18: 'à moi' }));
+  expect(await go('autre')).toEqual({ kept: true });
+  expect((await git.status(root)).files.filter((f) => f.status === 'U').map((f) => f.path)).toEqual(['a.txt']);
+  expect((await git.stashes(root)).length).toBe(2);
+  run('reset', '-q', '--hard');
+  run('clean', '-qfd');
+  run('stash', 'drop', '-q');
+  run('switch', '-q', 'master');
+
+  // Fichier non suivi qui existe là-bas : le leur est intact, le nôtre reste dans la remise.
+  write('neuf.txt', 'à moi\n');
+  expect(await go('autre')).toEqual({ kept: true });
+  expect(read('neuf.txt')).toBe('suivi là-bas\n');
+  expect(await git.content(root, `${(await git.stashes(root))[0].hash}^3`, 'neuf.txt')).toBe('à moi\n');
+});
+
+test.concurrent('envoi refusé, puis récupération : modifications en cours, conflit, première fois sans suivi', async () => {
+  const bare = tempDir('triskell-bare-');
+  sh(bare, 'git', 'init', '-q', '--bare', '-b', 'master');
+  const [a, b] = [repo(), repo()];
+  a.write('a', text());
+  a.commit('un');
+  await git.addRemote(a.root, bare);
+  await git.push(a.root);
+  // Même nom de branche, mais aucun suivi.
+  await git.addRemote(b.root, bare);
+  b.run('fetch', '-q');
+  b.run('reset', '-q', '--hard', 'origin/master');
+  b.write('b', 'b\n');
+  b.commit('b');
+  a.write('a', text({ 2: 'a' }));
+  a.commit('deux');
+  await git.push(a.root);
+  await expect(git.push(b.root)).rejects.toThrow('! [rejected]');
+  b.write('a', text({ 18: 'en cours' }));
+  await expect(git.pull(b.root, 'rebase')).rejects.toThrow('You have unstaged changes');
+  expect(await git.carry(b.root, 'x', () => git.pull(b.root, 'rebase'))).toEqual({ kept: false });
+  expect(b.read('a')).toBe(text({ 2: 'a', 18: 'en cours' }));
+  await git.push(b.root);
+  expect(await git.status(b.root)).toMatchObject({ upstream: 'origin/master', ahead: 0, behind: 0 });
+
+  // La fusion s'arrête sur un conflit : les modifications attendent.
+  a.write('a', text({ 2: 'autre a' }));
+  a.commit('trois');
+  await git.pull(a.root, 'merge');
+  await git.push(a.root);
+  b.run('stash', '-q');
+  b.write('a', text({ 2: 'b' }));
+  b.commit('quatre');
+  b.run('stash', 'pop', '-q');
+  expect(await git.carry(b.root, 'y', () => git.pull(b.root, 'merge'))).toEqual({ kept: true, error: expect.stringContaining('CONFLICT') });
+  expect(await git.status(b.root)).toMatchObject({ operation: 'merge' });
+  expect((await git.stashes(b.root)).map((s) => s.message)).toEqual(['On master: y']);
+});
+
 test('graphe : fusion, colonnes réutilisées, racines', () => {
   const g = graph([['m', 'a', 'b'], ['a', 'r'], ['b', 'r'], ['r'], ['s']].map(([hash, ...parents]) => ({ hash, parents })));
   expect(g).toEqual([

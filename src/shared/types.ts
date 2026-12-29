@@ -122,6 +122,12 @@ export interface GitBranch {
   ahead: number;
   behind: number;
 }
+/** Suite d'une action Git faite avec des modifications en cours. `kept` : elles n'ont pas pu être toutes reprises et restent dans les remises. */
+export interface GitCarried {
+  kept: boolean;
+  /** L'action elle-même s'est arrêtée, sur un conflit. */
+  error?: string;
+}
 export interface GitStash {
   index: number;
   hash: string;

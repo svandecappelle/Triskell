@@ -1,5 +1,5 @@
 import { graph } from '../shared/git-graph';
-import type { GitBlameCommit, GitBranch, GitChange, GitCommit, GitFile, GitHunk, GitOperation, GitStash, GitStatus, Folder } from '../shared/types';
+import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitFile, GitHunk, GitOperation, GitStash, GitStatus, Folder } from '../shared/types';
 import { api, basename, dirname, folderOf, gitAt, workspace } from './context';
 import type { EditorArea } from './editor';
 import { drawRow } from './git-graph';
@@ -16,6 +16,10 @@ const DELETED: Record<string, string> = { UD: 'supprimé dans la version entrant
 /** Les deux versions existent : il y a quelque chose à comparer. */
 const hasSides = (f: GitFile) => f.conflict?.kind === 'UU' || f.conflict?.kind === 'AA';
 const PAGE = 50;
+/** Git refuse d'écraser des modifications non validées. */
+const BLOCKED = /would be overwritten by|You have unstaged changes|index contains uncommitted changes/;
+/** Le dépôt distant a des commits absents d'ici ; « [remote rejected] » est un refus de ses règles, que récupérer n'arrangerait pas. */
+const REJECTED = /! \[rejected\]/;
 
 const relativeFormat = new Intl.RelativeTimeFormat('fr', { numeric: 'auto' });
 export function ago(time: number): string {
@@ -177,6 +181,25 @@ class Repo {
     else if (error) toast(this.named(error), 'error');
     else if (done) toast(this.named(done));
     return !error;
+  }
+
+  /** Action que des modifications en cours peuvent empêcher : propose alors de les mettre de côté, d'agir, puis de les reprendre. */
+  private async withChanges(label: string, to: string, run: (carry: boolean) => Promise<GitCarried | void>): Promise<boolean> {
+    let blocked = false;
+    const ok = await this.act(label, () => run(false).catch((e) => {
+      if (!(blocked = BLOCKED.test(cleanError(e)))) throw e;
+    }));
+    if (!blocked) return ok;
+    if ((await api.confirm(this.named(`Vos modifications en cours empêchent de ${to}`), `Triskell peut les mettre de côté, ${to}, puis les reprendre, fichiers non suivis compris.`, ['Remiser, puis reprendre', 'Annuler'])) !== 0) return false;
+    const result: GitCarried = { kept: false };
+    const done = await this.act(label, async () => {
+      Object.assign(result, await run(true));
+      if (result.error) throw new Error(result.error);
+    });
+    if (result.kept) toast(this.named(result.error ? 'Vos modifications attendent dans « Remises » : reprenez-les une fois le conflit réglé.'
+      : this.status?.files.some((f) => f.status === 'U') ? 'Vos modifications sont en conflit avec les nouveaux fichiers : réglez-les dans la section « Conflits ». Une copie reste dans « Remises ».'
+        : 'Vos modifications n’ont pas toutes pu être reprises : elles restent dans « Remises ».'), 'error');
+    return done;
   }
 
   // ---- affichage ----
@@ -497,15 +520,19 @@ class Repo {
   // ---- branches et dépôt distant ----
   private branchRow(b: GitBranch): HTMLElement {
     const sync = [b.ahead && `↑${b.ahead}`, b.behind && `↓${b.behind}`].filter(Boolean).join(' ');
-    return this.row({ title: b.upstream ? `${b.name} suit ${b.upstream}` : b.name, class: b.current ? 'selected' : '' }, () => !b.current && void this.checkout(b),
+    const switchTo = () => !b.current && void this.checkout(b);
+    // Un simple clic ne fait rien : changer de branche par mégarde remplace les fichiers ouverts.
+    return h('div', { tabIndex: 0, class: `row ${b.current ? 'selected' : ''}`, title: `${b.upstream ? `${b.name} suit ${b.upstream}` : b.name}${b.current ? '' : '\nDouble-clic ou Entrée : passer sur cette branche'}`,
+      ondblclick: (e: MouseEvent) => !(e.target as Element).closest('.row-actions') && switchTo(), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && e.target === e.currentTarget && switchTo() },
       icon(b.current ? 'check' : b.remote ? 'cloud' : 'git-branch'), h('span', {}, b.name), h('small', {}, sync),
       h('span', { class: 'row-actions' },
+        !b.current && iconButton('arrow-swap', 'Passer sur cette branche', switchTo),
         !b.current && iconButton('git-merge', 'Fusionner dans la branche actuelle', () => void this.merge(b.name)),
         !b.remote && iconButton('edit', 'Renommer', () => void this.renameBranch(b)),
         !b.remote && !b.current && iconButton('trash', 'Supprimer la branche locale', () => void this.deleteBranch(b))));
   }
 
-  private checkout = (b: GitBranch) => this.act('changement de branche', () => this.git.gitCheckout(b.name, b.remote));
+  private checkout = (b: GitBranch) => this.withChanges('changement de branche', 'changer de branche', (carry) => this.git.gitCheckout(b.name, b.remote, carry));
 
   async switchBranch(): Promise<void> {
     if (!this.status?.repo) return;
@@ -543,18 +570,26 @@ class Repo {
 
   async pull(): Promise<void> {
     let diverged = false;
-    const ok = await this.act('récupération', () => this.git.gitPull('ff').catch((e) => {
-      if (!(diverged = /fast-forward|divergent/i.test(cleanError(e)))) throw e;
-    }));
+    const ok = await this.pullAs('ff', (e) => (diverged = /fast-forward|divergent/i.test(cleanError(e))));
     if (!diverged) return void (ok && toast(this.named('Branche à jour')));
     const choice = await api.confirm(this.named('Votre branche et la branche distante ont divergé'), 'Fusionner garde les deux lignes de commits. Rebaser replace vos commits après ceux du dépôt distant.', ['Fusionner', 'Rebaser', 'Annuler']);
-    if (choice < 2) await this.act('récupération', () => this.git.gitPull(choice === 0 ? 'merge' : 'rebase'), 'Branche à jour');
+    if (choice < 2 && (await this.pullAs(choice === 0 ? 'merge' : 'rebase'))) toast(this.named('Branche à jour'));
   }
+  private pullAs = (mode: 'ff' | 'merge' | 'rebase', expected: (e: unknown) => boolean = () => false) =>
+    this.withChanges('récupération', 'récupérer les nouveautés', (carry) => this.git.gitPull(mode, carry).catch((e) => {
+      if (!expected(e)) throw e;
+    }));
 
   async push(): Promise<void> {
     if (!this.status?.repo) return;
     if (!(await attempt(() => this.git.gitRemotes()))?.length && !(await this.addRemote())) return;
-    await this.act('envoi', () => this.git.gitPush(), 'Commits envoyés');
+    let rejected = false;
+    const ok = await this.act('envoi', () => this.git.gitPush().catch((e) => {
+      if (!(rejected = REJECTED.test(cleanError(e)))) throw e;
+    }));
+    if (!rejected) return void (ok && toast(this.named('Commits envoyés')));
+    const choice = await api.confirm(this.named('Le dépôt distant contient des commits que vous n’avez pas'), 'Il faut les récupérer avant d’envoyer les vôtres. Fusionner garde les deux lignes de commits ; rebaser replace les vôtres après ceux du dépôt distant.\n\nSi vous avez corrigé un commit déjà envoyé, son ancienne version reviendra : annulez, et voyez avec vos collègues.', ['Fusionner puis envoyer', 'Rebaser puis envoyer', 'Annuler']);
+    if (choice < 2 && (await this.pullAs(choice === 0 ? 'merge' : 'rebase'))) await this.push();
   }
   private async addRemote(): Promise<boolean> {
     const url = (await ask(this.named('Adresse du dépôt distant (origin)')))?.trim();
