@@ -67,7 +67,8 @@ textarea { resize: vertical; }
 .row.static { cursor: default; }
 .row.nested { padding-left: 30px; }
 .row-actions { margin-left: auto; display: none; }
-.row:hover .row-actions, .row:focus-within .row-actions { display: flex; }
+.row.chosen { background: var(--hover); box-shadow: inset 2px 0 var(--accent); } .row.chosen.selected { background: var(--selection); }
+.row:hover .row-actions, .row:focus-within .row-actions, .row.chosen .row-actions { display: flex; }
 .group { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 3px 12px; font-weight: 600; overflow-wrap: anywhere; }
 .form { display: flex; flex-direction: column; gap: 6px; padding: 4px 12px 8px; }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
@@ -75,6 +76,8 @@ textarea { resize: vertical; }
 .line-no { min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .code, .var-name, .var-value, .path { font-family: 'JetBrains Mono', 'DejaVu Sans Mono', monospace; font-size: 12px; }
 .git-status { width: 14px; font-weight: 700; color: var(--warning); }
+.row > .git-lines { margin-left: auto; flex-shrink: 0; display: flex; gap: 5px; font-size: 11px; font-variant-numeric: tabular-nums; } .git-lines + .row-actions { margin-left: 0; }
+.sync { display: flex; align-items: center; justify-content: center; gap: 6px; }
 button.group { width: 100%; background: none; border: 0; border-radius: 0; justify-content: flex-start; gap: 4px; }
 button.group:hover { background: var(--hover); }
 .group-line { display: flex; align-items: center; padding-right: 8px; }

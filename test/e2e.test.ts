@@ -2025,6 +2025,83 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
+  test('Git : arbre, lignes, ligne choisie, synchronisation en un bouton', async (ctx) => {
+    const root = small({ 'a.txt': 'un\ndeux\n' });
+    for (const d of ['src/main', 'docs/guide']) mkdirSync(join(root, d), { recursive: true });
+    for (const f of ['src/main/x.txt', 'src/main/y.txt', 'docs/guide/lire.txt']) writeFileSync(join(root, f), 'un\n');
+    const [remote, other] = [tempDir('triskell-distant-'), join(tempDir('triskell-collegue-'), 'depot')];
+    const run = (at: string) => (...args: string[]) => sh(at, 'git', ...args).trim();
+    const [git, them] = [run(root), run(other)];
+    sh(remote, 'git', 'init', '-q', '--bare', '-b', 'master');
+    const identity = [['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false']];
+    for (const args of [['init', '-q', '-b', 'master'], ...identity]) git(...args);
+    git('add', '-A');
+    git('commit', '-qm', 'départ');
+    git('remote', 'add', 'origin', remote);
+    for (const f of ['src/main/x.txt', 'src/main/y.txt']) writeFileSync(join(root, f), 'un\ndeux\ntrois\n');
+    writeFileSync(join(root, 'a.txt'), 'un\n');
+
+    const { page, errors, shot } = await launch(ctx, root);
+    await page.click('.activity [title="Git"]');
+    const view = page.locator('.view:not([hidden])');
+    const sync = view.locator('button.sync');
+    await sync.filter({ hasText: 'Publier la branche' }).click();
+    await sync.filter({ hasText: /^Synchroniser$/ }).waitFor();
+    expect(sh(remote, 'git', 'log', '--format=%s', 'master').trim()).toBe('départ');
+
+    // En liste : lignes de chaque fichier, et boutons gardés sur la ligne choisie quand la souris est ailleurs.
+    const changes = view.locator('.git-changes');
+    const x = changes.locator('.row:has-text("x.txt")');
+    await x.locator('.git-lines:has-text("+2")').waitFor();
+    expect(await changes.locator('.row:has-text("a.txt") .git-lines').innerText()).toBe('−1');
+    await x.click();
+    await page.waitForSelector('.tab.active:has-text("x.txt")');
+    await page.hover('.activity [title="Git"]');
+    expect(await changes.locator('.row-actions:visible').count()).toBe(1);
+    await x.locator('[title="Indexer"]').waitFor();
+
+    // En arbre : replier, indexer un dossier. La relecture garde la ligne du clavier.
+    await changes.locator('[title="Afficher en arbre"]').click();
+    const dir = changes.locator('.row[title="src/main"]');
+    expect(await changes.locator('.row').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.key))).toEqual(['changes/src/main', 'changes:src/main/x.txt', 'changes:src/main/y.txt', 'changes:a.txt']);
+    await shot('git-arbre');
+    await dir.focus();
+    await page.keyboard.press('Enter');
+    await x.waitFor({ state: 'detached' });
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.key)).toBe('changes/src/main');
+    await page.keyboard.press('Enter');
+    await x.waitFor();
+    await dir.locator('[title="Indexer ce dossier"]').click();
+    await view.locator('.git-staged .row[title="src/main"]').waitFor();
+    expect(git('diff', '--cached', '--name-only')).toBe('src/main/x.txt\nsrc/main/y.txt');
+    await page.reload();
+    await page.waitForSelector('.workbench:not([hidden]) .tree .row');
+    await page.click('.activity [title="Git"]');
+    await view.locator('.git-staged [title="Afficher en liste"]').click();
+    await view.locator('.git-staged .row:has-text("y.txt"):has-text("src/main")').waitFor();
+
+    // Les deux côtés ont avancé : un clic récupère, puis envoie.
+    sh(root, 'git', 'clone', '-q', remote, other);
+    for (const args of identity) them(...args);
+    writeFileSync(join(other, 'c.txt'), 'c\n');
+    them('add', '-A');
+    them('commit', '-qm', 'collègue');
+    them('push', '-q');
+    git('commit', '-qm', 'à moi');
+    git('fetch', '-q');
+    await view.locator('[title="Actualiser"]').click();
+    await sync.filter({ hasText: 'Synchroniser ↓1 ↑1' }).waitFor();
+    await shot('git-synchroniser');
+    await sync.click();
+    await page.waitForSelector('.toast:has-text("Commits envoyés")');
+    await sync.filter({ hasText: /^Synchroniser$/ }).waitFor();
+    expect(git('rev-parse', 'HEAD')).toBe(sh(remote, 'git', 'rev-parse', 'master').trim());
+    expect(git('log', '--format=%s').split('\n')).toEqual(expect.arrayContaining(['à moi', 'collègue']));
+    await sync.click();
+    await page.waitForSelector('.toast:has-text("Branche à jour")');
+    expect(errors).toEqual([]);
+  });
+
   test('Git : conflit en trois volets', async (ctx) => {
     const root = project();
     const git = (...args: string[]) => sh(root, 'git', ...args).trim();

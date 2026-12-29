@@ -147,6 +147,8 @@ export interface GitHunk {
   line: number;
   count: number;
 }
+/** Chemin, lignes ajoutées, lignes supprimées. */
+export type GitLines = [path: string, added: number, deleted: number];
 export interface GitStatus {
   repo: boolean;
   root: string;

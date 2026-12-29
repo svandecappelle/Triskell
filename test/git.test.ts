@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import * as git from '../src/main/git';
 import { diffLines } from '../src/shared/line-diff';
+import { allFiles, fileTree } from '../src/shared/file-tree';
 import { graph } from '../src/shared/git-graph';
 import { sh, tempDir } from './fixture';
 
@@ -267,6 +268,32 @@ test.concurrent('envoi refusé, puis récupération : modifications en cours, co
   expect(await git.carry(b.root, 'y', () => git.pull(b.root, 'merge'))).toEqual({ kept: true, error: expect.stringContaining('CONFLICT') });
   expect(await git.status(b.root)).toMatchObject({ operation: 'merge' });
   expect((await git.stashes(b.root)).map((s) => s.message)).toEqual(['On master: y']);
+});
+
+test('arbre des fichiers : dossiers seuls réunis, ordre, tous les fichiers', () => {
+  const tree = fileTree(['z.txt', 'src/main/git.ts', 'src/main/api.ts', 'docs/a/b/c.md', 'src/x.ts', 'a.txt'].map((path) => ({ path })));
+  const draw = (d: typeof tree): unknown => ({ ...Object.fromEntries(d.dirs.map((x) => [x.name, draw(x)])), files: d.files.map((f) => f.path) });
+  expect(draw(tree)).toEqual({ 'docs/a/b': { files: ['docs/a/b/c.md'] }, src: { main: { files: ['src/main/api.ts', 'src/main/git.ts'] }, files: ['src/x.ts'] }, files: ['a.txt', 'z.txt'] });
+  expect(tree.dirs[0].path).toBe('docs/a/b');
+  expect(allFiles(tree.dirs[1]).map((f) => f.path)).toEqual(['src/main/api.ts', 'src/main/git.ts', 'src/x.ts']);
+  expect(fileTree([])).toEqual({ name: '', path: '', dirs: [], files: [] });
+});
+
+test.concurrent('lignes ajoutées et supprimées : index, renommage, binaire, dépôt sans commit', async () => {
+  const { root, run, write, commit } = repo();
+  write('neuf é.txt', 'a\nb\n');
+  run('add', '-A');
+  expect(await git.stats(root)).toEqual({ staged: [['neuf é.txt', 2, 0]], changes: [] });
+  write('vieux.txt', text());
+  write('image', 'a\0b');
+  commit('départ');
+  run('mv', 'vieux.txt', 'renommé\tici.txt');
+  write('renommé\tici.txt', text({ 3: 'trois' }));
+  run('add', '-A');
+  write('image', 'c\0d');
+  write('neuf é.txt', 'b\n');
+  write('non suivi', 'x\n');
+  expect(await git.stats(root)).toEqual({ staged: [['renommé\tici.txt', 1, 1]], changes: [['neuf é.txt', 0, 1]] });
 });
 
 test('graphe : fusion, colonnes réutilisées, racines', () => {

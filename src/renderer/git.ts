@@ -1,3 +1,4 @@
+import { allFiles, type FileTree, fileTree } from '../shared/file-tree';
 import { graph } from '../shared/git-graph';
 import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitFile, GitHunk, GitOperation, GitStash, GitStatus, Folder } from '../shared/types';
 import { api, basename, dirname, folderOf, gitAt, workspace } from './context';
@@ -30,6 +31,10 @@ export function ago(time: number): string {
   return 'à l’instant';
 }
 
+/** Partie de la vue où se trouve un fichier, et sa ligne : un même fichier peut être indexé et modifié. */
+const groupOf = (f: GitFile) => (f.status === 'U' ? 'conflicts' : f.staged ? 'staged' : 'changes');
+const keyOf = (f: GitFile) => `${groupOf(f)}:${f.path}`;
+
 /** État d'un dépôt, et de quoi l'interroger. */
 export interface Repository {
   status: GitStatus;
@@ -39,6 +44,9 @@ interface Data {
   commits: GitCommit[];
   branches: GitBranch[];
   stashes: GitStash[];
+  remotes: string[];
+  /** Lignes ajoutées et supprimées, par état puis par fichier : voir `keyOf`. */
+  lines: Map<string, [number, number]>;
 }
 interface OpenDiff {
   key: string;
@@ -58,7 +66,7 @@ class Repo {
   gone = false;
   private readonly message = h('textarea', { placeholder: 'Message de commit (Ctrl+Entrée)', ariaLabel: 'Message de commit', rows: 3 });
   private readonly amend = h('input', { type: 'checkbox', onchange: () => void this.toggleAmend() });
-  private data: Data = { commits: [], branches: [], stashes: [] };
+  private data: Data = { commits: [], branches: [], stashes: [], remotes: [], lines: new Map() };
   /** Lecture en cours ; finie quand ce qui est montré est à jour. */
   private reading?: Promise<boolean>;
   private again = false;
@@ -66,6 +74,10 @@ class Repo {
 
   private readonly collapsed: Set<string>;
   private readonly details = new Map<string, { message?: string; changes: GitChange[] }>();
+  /** Dossiers repliés de l'arbre des fichiers. */
+  private readonly folded = new Set<string>();
+  /** Ligne choisie : ses boutons restent visibles. */
+  private chosen = '';
   private limit = PAGE;
   private all = false;
   private file = '';
@@ -139,10 +151,11 @@ class Repo {
     const status = await read(() => this.git.gitStatus());
     // L'historique et les branches ne sont lus que si la vue est affichée.
     if (status?.repo && !this.gone && this.view.shows(this)) {
-      const [commits, branches, stashes] = await Promise.all([
+      const [commits, branches, stashes, remotes, stats] = await Promise.all([
         read(() => this.git.gitLog({ limit: this.limit, all: this.all, path: this.file || undefined })), read(() => this.git.gitBranches()), read(() => this.git.gitStashes()),
+        read(() => this.git.gitRemotes()), status.files.length ? read(() => this.git.gitStats()) : undefined,
       ]);
-      this.data = { commits: commits ?? [], branches: branches ?? [], stashes: stashes ?? [] };
+      this.data = { commits: commits ?? [], branches: branches ?? [], stashes: stashes ?? [], remotes: remotes ?? [], lines: new Map((['staged', 'changes'] as const).flatMap((g) => (stats?.[g] ?? []).map(([path, ...n]) => [`${g}:${path}`, n]))) };
     }
     if (this.again && !this.gone) {
       this.again = false;
@@ -203,8 +216,9 @@ class Repo {
   }
 
   // ---- affichage ----
-  private render(): void {
-    const s = this.status!;
+  render(): void {
+    const s = this.status;
+    if (!s) return;
     if (!s.repo) {
       this.body.replaceChildren(h('p', { class: 'hint' }, 'Ce dossier n’est pas un dépôt Git.'),
         h('div', { class: 'form' }, h('button', { class: 'primary', onclick: () => void this.act('initialisation', () => this.git.gitInit()) }, 'Initialiser un dépôt')));
@@ -215,6 +229,7 @@ class Repo {
     const changes = s.files.filter((f) => !f.staged && f.status !== 'U');
     const tracked = changes.filter((f) => f.status !== '?');
     const typing = document.activeElement === this.message;
+    const focused = this.body.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
     const scroll = this.view.scroller.scrollTop;
     const { commits, branches, stashes } = this.data;
     const all = !staged.length && !this.amend.checked && changes.length > 0;
@@ -228,7 +243,8 @@ class Repo {
         h('div', { class: 'pair' },
           h('button', { class: 'primary', disabled: !canCommit, title: all ? 'Rien n’est indexé : toutes les modifications seront validées' : '', onclick: () => void this.commit() },
             this.amend.checked ? 'Corriger le commit' : all ? `Tout valider (${count})` : `Valider ${count} fichier(s)`),
-          h('button', { disabled: !canCommit, title: 'Valider puis envoyer au dépôt distant', onclick: () => void this.commit(true) }, 'et envoyer'))),
+          h('button', { disabled: !canCommit, title: 'Valider puis envoyer au dépôt distant', onclick: () => void this.commit(true) }, 'et envoyer')),
+        this.syncButton(s)),
       conflicts.length > 0 && this.files('conflicts', 'Conflits', conflicts),
       this.files('staged', 'Indexé', staged, iconButton('remove', 'Tout désindexer', () => void this.act('désindexation', () => this.git.gitUnstage(paths(staged))))),
       this.files('changes', 'Modifications', changes,
@@ -249,6 +265,25 @@ class Repo {
     ].filter((x): x is HTMLElement => !!x));
     this.view.scroller.scrollTop = scroll;
     if (typing) this.message.focus();
+    // Chaque lecture refait les lignes : sans cela, le clavier perdrait la sienne.
+    if (focused) this.rows.find((r) => r.dataset.key === focused)?.focus({ preventScroll: true });
+  }
+
+  /** Récupérer puis envoyer, en un bouton ; les nombres datent de la dernière vérification du dépôt distant. */
+  private syncButton(s: GitStatus): HTMLElement | false {
+    const { branches, remotes } = this.data;
+    if (s.operation || s.branch === '(detached)') return false;
+    if (!s.upstream) return remotes.length > 0 && branches.some((b) => b.current) && h('button', { class: 'sync', title: `Créer « ${s.branch} » sur le dépôt distant, et l’y suivre`, onclick: () => void this.push() }, icon('cloud-upload'), 'Publier la branche');
+    const title = s.ahead || s.behind ? [s.behind && `${s.behind} commit(s) à récupérer`, s.ahead && `${s.ahead} commit(s) à envoyer`].filter(Boolean).join(', ') : 'Chercher de nouveaux commits';
+    return h('button', { class: 'sync', title: `${title} (${s.upstream})`, onclick: () => void this.sync() }, icon('sync'), ['Synchroniser', s.behind && `↓${s.behind}`, s.ahead && `↑${s.ahead}`].filter(Boolean).join(' '));
+  }
+
+  private get rows(): HTMLElement[] {
+    return [...this.body.querySelectorAll<HTMLElement>('.row[data-key]')];
+  }
+  private choose(key: string): void {
+    this.chosen = key;
+    for (const r of this.rows) r.classList.toggle('chosen', r.dataset.key === key);
   }
 
   private section(id: string, title: string, rows: () => HTMLElement[], ...actions: (HTMLElement | false)[]): HTMLElement {
@@ -265,26 +300,52 @@ class Repo {
       ...(open ? rows() : []));
   }
 
+  /** `data-key` : ligne qu'on peut choisir. */
   private row(props: Record<string, any>, run: () => unknown, ...children: (Node | string | false)[]): HTMLElement {
-    return h('div', { tabIndex: 0, ...props, class: `row ${props.class ?? ''}`, onclick: run, onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && e.target === e.currentTarget && run() }, ...children);
+    const key: string | undefined = props['data-key'];
+    return h('div', { tabIndex: 0, ...props, class: `row ${props.class ?? ''} ${key && key === this.chosen ? 'chosen' : ''}`, onclick: () => (key && this.choose(key), run()), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && e.target === e.currentTarget && run() }, ...children);
   }
 
   private files(id: string, title: string, files: GitFile[], ...actions: (HTMLElement | false)[]): HTMLElement {
-    return this.section(id, `${title} (${files.length})`, () => files.map((f) => {
+    const inTree = this.view.tree;
+    const fileRow = (f: GitFile, depth = 0) => {
       const conflict = f.status === 'U';
-      return this.row({ title: `${LABELS[f.status] ?? f.status} : ${f.from ? `${f.from} → ` : ''}${f.path}`, oncontextmenu: (e: MouseEvent) => contextMenu(e, [
+      const lines = this.data.lines.get(keyOf(f));
+      return this.row({ 'data-key': keyOf(f), style: inTree ? `padding-left:${12 + depth * 14}px` : undefined, title: `${LABELS[f.status] ?? f.status} : ${f.from ? `${f.from} → ` : ''}${f.path}`, oncontextmenu: (e: MouseEvent) => contextMenu(e, [
         { label: 'Ouvrir le fichier', run: () => void attempt(() => this.editors.open(this.full(f.path))) },
         { label: 'Historique du fichier', run: () => void this.showHistory(this.full(f.path)) },
       ]) }, () => void attempt(() => this.diff(f)),
         h('span', { class: `git-status s-${f.status === '?' ? 'new' : f.status}` }, f.status),
-        h('span', {}, basename(f.path)), h('small', {}, [DELETED[f.conflict?.kind ?? ''], f.path.includes('/') ? dirname(f.path) : ''].filter(Boolean).join(' · ')),
+        h('span', {}, basename(f.path)), h('small', {}, [DELETED[f.conflict?.kind ?? ''], !inTree && f.path.includes('/') ? dirname(f.path) : ''].filter(Boolean).join(' · ')),
+        !!lines && h('span', { class: 'git-lines', title: `${lines[0]} ligne(s) ajoutée(s), ${lines[1]} supprimée(s)` }, lines[0] > 0 && h('span', { class: 's-A' }, `+${lines[0]}`), lines[1] > 0 && h('span', { class: 's-D' }, `−${lines[1]}`)),
         h('span', { class: 'row-actions' },
           conflict && iconButton('arrow-left', 'Garder la version actuelle (HEAD)', () => void this.resolve(f, 'current')),
           conflict && iconButton('arrow-right', 'Prendre la version entrante', () => void this.resolve(f, 'incoming')),
           conflict && iconButton('check', 'Marquer comme résolu', () => void this.markResolved(f)),
           !f.staged && !conflict && iconButton('discard', 'Annuler les modifications', () => void this.discard(f)),
           !conflict && (f.staged ? iconButton('remove', 'Désindexer', () => void this.act('désindexation', () => this.git.gitUnstage(paths([f])))) : iconButton('add', 'Indexer', () => void this.act('indexation', () => this.git.gitStage([f.path]))))));
-    }), ...(files.length ? actions : []));
+    };
+    const dirRows = (dir: FileTree<GitFile>, depth: number): HTMLElement[] => {
+      const key = `${id}/${dir.path}`;
+      const open = !this.folded.has(key);
+      const inside = allFiles(dir);
+      const tracked = inside.filter((f) => f.status !== '?');
+      return [
+        this.row({ 'data-key': key, title: dir.path, ariaExpanded: String(open), style: `padding-left:${12 + depth * 14}px` }, () => {
+          if (open) this.folded.add(key);
+          else this.folded.delete(key);
+          this.render();
+        }, icon(open ? 'chevron-down' : 'chevron-right'), h('span', {}, dir.name), h('small', {}, String(inside.length)),
+          id !== 'conflicts' && h('span', { class: 'row-actions' },
+            id === 'changes' && tracked.length > 0 && iconButton('discard', 'Annuler les modifications de ce dossier', () => void this.discardAll(tracked)),
+            id === 'changes' ? iconButton('add', 'Indexer ce dossier', () => void this.act('indexation', () => this.git.gitStage(paths(inside))))
+              : iconButton('remove', 'Désindexer ce dossier', () => void this.act('désindexation', () => this.git.gitUnstage(paths(inside)))))),
+        ...(open ? treeRows(dir, depth + 1) : []),
+      ];
+    };
+    const treeRows = (dir: FileTree<GitFile>, depth: number): HTMLElement[] => [...dir.dirs.flatMap((d) => dirRows(d, depth)), ...dir.files.map((f) => fileRow(f, depth))];
+    const layout = files.length > 0 && iconButton(inTree ? 'list-flat' : 'list-tree', inTree ? 'Afficher en liste' : 'Afficher en arbre', () => this.view.toggleTree());
+    return this.section(id, `${title} (${files.length})`, () => (inTree ? treeRows(fileTree(files), 0) : files.map((f) => fileRow(f))), layout, ...(files.length ? actions : []));
   }
 
   private operation(s: GitStatus, conflicts: number): HTMLElement {
@@ -314,6 +375,7 @@ class Repo {
     ]);
     const key = this.editors.openDiff(full, `${basename(f.path)} (${f.staged ? 'indexé' : 'modifications'})`, original, modified, hunks.length ? this.toolbar : undefined, refresh);
     this.diffOpen = { key, file: f, hunks };
+    if (!refresh) this.choose(keyOf(f));
     this.updateToolbar();
   }
 
@@ -522,7 +584,8 @@ class Repo {
     const sync = [b.ahead && `↑${b.ahead}`, b.behind && `↓${b.behind}`].filter(Boolean).join(' ');
     const switchTo = () => !b.current && void this.checkout(b);
     // Un simple clic ne fait rien : changer de branche par mégarde remplace les fichiers ouverts.
-    return h('div', { tabIndex: 0, class: `row ${b.current ? 'selected' : ''}`, title: `${b.upstream ? `${b.name} suit ${b.upstream}` : b.name}${b.current ? '' : '\nDouble-clic ou Entrée : passer sur cette branche'}`,
+    const key = `branch:${b.name}`;
+    return h('div', { tabIndex: 0, 'data-key': key, class: `row ${b.current ? 'selected' : ''} ${key === this.chosen ? 'chosen' : ''}`, onclick: () => this.choose(key), title: `${b.upstream ? `${b.name} suit ${b.upstream}` : b.name}${b.current ? '' : '\nDouble-clic ou Entrée : passer sur cette branche'}`,
       ondblclick: (e: MouseEvent) => !(e.target as Element).closest('.row-actions') && switchTo(), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && e.target === e.currentTarget && switchTo() },
       icon(b.current ? 'check' : b.remote ? 'cloud' : 'git-branch'), h('span', {}, b.name), h('small', {}, sync),
       h('span', { class: 'row-actions' },
@@ -568,12 +631,24 @@ class Repo {
 
   fetch = () => this.act('vérification du dépôt distant', () => this.git.gitFetch(), 'Dépôt distant vérifié');
 
-  async pull(): Promise<void> {
+  /** Récupère, puis envoie s'il y a de quoi. */
+  private async sync(): Promise<void> {
+    if (!(await this.pull(true))) return;
+    if (this.status!.ahead) await this.push();
+    else toast(this.named('Branche à jour'));
+  }
+
+  /** Vrai si tout est récupéré ; `quiet` : la suite dira si tout s'est bien passé. */
+  async pull(quiet = false): Promise<boolean> {
     let diverged = false;
     const ok = await this.pullAs('ff', (e) => (diverged = /fast-forward|divergent/i.test(cleanError(e))));
-    if (!diverged) return void (ok && toast(this.named('Branche à jour')));
+    const done = (yes: boolean) => {
+      if (yes && !quiet) toast(this.named('Branche à jour'));
+      return yes;
+    };
+    if (!diverged) return done(ok);
     const choice = await api.confirm(this.named('Votre branche et la branche distante ont divergé'), 'Fusionner garde les deux lignes de commits. Rebaser replace vos commits après ceux du dépôt distant.', ['Fusionner', 'Rebaser', 'Annuler']);
-    if (choice < 2 && (await this.pullAs(choice === 0 ? 'merge' : 'rebase'))) toast(this.named('Branche à jour'));
+    return done(choice < 2 && (await this.pullAs(choice === 0 ? 'merge' : 'rebase')));
   }
   private pullAs = (mode: 'ff' | 'merge' | 'rebase', expected: (e: unknown) => boolean = () => false) =>
     this.withChanges('récupération', 'récupérer les nouveautés', (carry) => this.git.gitPull(mode, carry).catch((e) => {
@@ -606,7 +681,7 @@ class Repo {
   private stashRow(x: GitStash): HTMLElement {
     const detail = this.details.get(x.hash);
     const message = x.message.replace(/^(On|WIP on) [^:]+: /, '');
-    const row = this.row({ title: `${x.message}\n${ago(x.time)}`, class: detail ? 'selected' : '' }, () => void this.toggleDetail(x.hash, async () => ({ changes: await this.git.gitStashShow(x.hash) })),
+    const row = this.row({ 'data-key': `stash:${x.hash}`, title: `${x.message}\n${ago(x.time)}`, class: detail ? 'selected' : '' }, () => void this.toggleDetail(x.hash, async () => ({ changes: await this.git.gitStashShow(x.hash) })),
       icon('archive'), h('span', {}, message), h('small', {}, ago(x.time)),
       h('span', { class: 'row-actions' },
         iconButton('check', 'Reprendre et retirer de la liste', () => void this.act('reprise', () => this.git.gitStashDo('pop', x), 'Modifications reprises')),
@@ -624,6 +699,8 @@ export class GitView {
   readonly scroller = h('div', { class: 'scroll' });
   /** L'état d'un dépôt a été relu. */
   onStatus: (repo: Repository) => void = () => {};
+  /** Fichiers rangés par dossier, dans tous les dépôts. */
+  tree = localStorage.getItem('git-tree') === '1';
   private repos: Repo[] = [];
   /** Boutons de l'en-tête qui agissent sur un dépôt ; avec plusieurs, chacun a les siens. */
   private readonly tools: HTMLElement[];
@@ -644,6 +721,12 @@ export class GitView {
       iconButton('archive', 'Remiser les modifications', () => void repo()?.stash()),
       iconButton('ellipsis', 'Autres actions', (e) => repo()?.menu(e)),
     ];
+  }
+
+  toggleTree(): void {
+    this.tree = !this.tree;
+    localStorage.setItem('git-tree', this.tree ? '1' : '');
+    for (const r of this.repos) r.render();
   }
 
   get several(): boolean {

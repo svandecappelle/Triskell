@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitFile, GitHunk, GitOperation, GitStash, GitStatus } from '../shared/types';
+import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitFile, GitHunk, GitLines, GitOperation, GitStash, GitStatus } from '../shared/types';
 import { exec } from './exec';
 import { join, relative, slash } from './paths';
 
@@ -64,6 +64,25 @@ export async function status(cwd: string): Promise<GitStatus> {
   } catch {
     return none;
   }
+}
+
+export function parseStats(raw: string): GitLines[] {
+  const out: GitLines[] = [];
+  const f = raw.split('\0');
+  for (let i = 0; i < f.length; i++) {
+    const m = /^(\d+|-)\t(\d+|-)\t([^]*)$/.exec(f[i]);
+    if (!m) continue;
+    // Renommage : l'ancien et le nouveau nom suivent, chacun dans son enregistrement.
+    const path = m[3] || f[(i += 2)];
+    if (m[1] !== '-') out.push([path, Number(m[1]), Number(m[2])]);
+  }
+  return out;
+}
+/** Lignes ajoutées et supprimées de chaque fichier suivi, sauf les binaires. */
+export async function stats(root: string): Promise<{ staged: GitLines[]; changes: GitLines[] }> {
+  const read = async (...args: string[]) => parseStats(await git(root, ['--no-optional-locks', 'diff', ...args, '--numstat', '-z', '-M', '--no-ext-diff']));
+  const [staged, changes] = await Promise.all([read('--cached'), read()]);
+  return { staged, changes };
 }
 
 export const init = (cwd: string) => git(cwd, ['init']);

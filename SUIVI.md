@@ -42,7 +42,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [ ] **8. Pull requests** : lister, relire et commenter. *Il faut choisir le service (GitHub, GitLab…) et un accès pour tester.*
 - [x] **28. Git : débloquer au lieu d'afficher une erreur** : remiser le temps de changer de branche ou de récupérer, récupérer puis envoyer après un envoi refusé, double-clic pour changer de branche.
 - [ ] **29. Git : préparer un commit plus vite** : sélection de plusieurs fichiers, indexer quelques lignes d'un bloc, modifier dans la comparaison, passer au fichier modifié suivant.
-- [ ] **30. Git : vue plus lisible** : bouton « Synchroniser ↓2 ↑3 », fichiers en arbre ou en liste avec le nombre de lignes, actions toujours visibles sur la ligne choisie.
+- [x] **30. Git : vue plus lisible** : bouton « Synchroniser ↓2 ↑3 », fichiers en arbre ou en liste avec le nombre de lignes, actions toujours visibles sur la ligne choisie.
 - [ ] **31. Git : s'y retrouver dans l'historique** : recherche par message, auteur ou identifiant ; comparer deux commits ou deux branches.
 - [ ] **32. Git : se rattraper** : annuler la dernière action, réorganiser les commits non envoyés. *Délicat : réécrit l'historique.*
 
