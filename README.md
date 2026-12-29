@@ -472,3 +472,7 @@ Dans le code, les chemins s'écrivent toujours avec `/` : passer par `src/main/p
 - Perl : les expressions s'évaluent dans la fonction en haut de la pile ; un point d'arrêt ajouté pendant l'exécution prend effet à l'arrêt suivant ; pas de lecture de l'entrée standard en débogage.
 - Go sans gopls : corrections rapides limitées aux imports ; les paquets d'une dépendance absente du poste ne sont pas proposés ; un paquet ne se renomme pas ; les fichiers réservés à une autre plateforme sont signalés, pas modifiés.
 - Perl, références et renommage : le code est lu, pas exécuté. Un appel sur un objet de classe inconnue ou un nom fabriqué à l'exécution est signalé, à vérifier. Un paquet ou un attribut `has` ne se renomme pas ; un fichier qui n'est pas en UTF-8 non plus.
+
+## Licence
+
+Triskell est distribué sous licence MIT : voir [LICENSE](LICENSE). Les composants qu'il embarque gardent la leur.

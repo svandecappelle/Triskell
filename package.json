@@ -3,6 +3,7 @@
   "productName": "Triskell",
   "version": "0.2.1",
   "description": "IDE pour Go, Python et Perl",
+  "license": "MIT",
   "private": true,
   "main": "dist/main.js",
   "scripts": {
@@ -53,6 +54,7 @@
       "dist/**",
       "!dist/**/*.map",
       "package.json",
+      "LICENSE",
       "!node_modules/node-pty/{deps,src,third_party}/**",
       "!node_modules/node-pty/build/{deps,Release/obj.target,Release/.deps}/**",
       "!node_modules/node-pty/prebuilds/**/*.pdb"
