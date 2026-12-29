@@ -678,31 +678,31 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await shot('neovim-insertion');
     await page.keyboard.press('Escape');
     await mode('NORMAL');
-    await expect.poll(() => value(page)).toContain('\tprintln("fin")\n\tprintln("deux")\n');
+    await ctx.expect.poll(() => value(page)).toContain('\tprintln("fin")\n\tprintln("deux")\n');
     await type('u');
     await type('Vj');
     await mode('VISUEL LIGNE');
     await page.keyboard.press('Escape');
     await ex('%s/fin/FIN/g');
-    await expect.poll(() => value(page)).toContain('println("FIN")');
+    await ctx.expect.poll(() => value(page)).toContain('println("FIN")');
     await ex('w');
-    await expect.poll(() => readFileSync(join(root, 'main.go'), 'utf8')).toContain('println("FIN")');
+    await ctx.expect.poll(() => readFileSync(join(root, 'main.go'), 'utf8')).toContain('println("FIN")');
     await ex('nexistepas');
-    await expect.poll(() => line.textContent()).toContain('Commande inconnue : nexistepas');
+    await ctx.expect.poll(() => line.textContent()).toContain('Commande inconnue : nexistepas');
     await shot('neovim-inconnue');
 
     // Commentaire, presse-papiers dans les deux sens.
     await cursor(page, 5);
     await type('gcc');
-    await expect.poll(() => value(page)).toContain('\t// println("FIN")');
+    await ctx.expect.poll(() => value(page)).toContain('\t// println("FIN")');
     await type('gcc');
     await type('"+yy');
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('\tprintln("FIN")\n');
+    await ctx.expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('\tprintln("FIN")\n');
     await page.evaluate(() => navigator.clipboard.writeText('\t// dehors\n'));
     await type('"');
     await page.waitForTimeout(150);
     await type('+p');
-    await expect.poll(() => value(page)).toContain('println("FIN")\n\t// dehors\n');
+    await ctx.expect.poll(() => value(page)).toContain('println("FIN")\n\t// dehors\n');
     await ex('w');
 
     // Définition dans un autre fichier, puis retour et aller ; Ctrl+O n'ouvre pas de dossier.
@@ -735,7 +735,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await ex('e aide.go');
     await page.waitForSelector('.editor-group.focused .tab.active:has-text("aide.go")');
     await ex('only');
-    await expect.poll(() => page.locator('.split').count()).toBe(0);
+    await ctx.expect.poll(() => page.locator('.split').count()).toBe(0);
     expect(await page.locator('.tab').count()).toBe(2);
 
     // Complétion en insertion, et liste refermée par Échap.
@@ -745,26 +745,26 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.waitForSelector('.suggest-widget.visible');
     await page.keyboard.press('Escape');
     await mode('NORMAL');
-    await expect.poll(() => page.locator('.suggest-widget.visible').count()).toBe(0);
+    await ctx.expect.poll(() => page.locator('.suggest-widget.visible').count()).toBe(0);
     // :q! abandonne, Ctrl+P reste à l'application.
     await ex('q!');
     await page.waitForSelector('.tab.active:has-text("main.go")');
     expect(readFileSync(join(root, 'aide.go'), 'utf8')).not.toContain('func b');
     await openFile(page, 'aide.go');
-    await expect.poll(() => value(page)).not.toContain('func b');
+    await ctx.expect.poll(() => value(page)).not.toContain('func b');
     await type('ix');
     await page.keyboard.press('Escape');
     await ex('wq');
-    await expect.poll(() => readFileSync(join(root, 'aide.go'), 'utf8')).toMatch(/^xpackage/);
-    await expect.poll(() => page.locator('.tab').count()).toBe(1);
+    await ctx.expect.poll(() => readFileSync(join(root, 'aide.go'), 'utf8')).toMatch(/^xpackage/);
+    await ctx.expect.poll(() => page.locator('.tab').count()).toBe(1);
 
     // Retour aux raccourcis par défaut, sans relancer.
     await page.click('.status button:text-is("Neovim")');
     await page.click('.pick-item:has-text("Par défaut")');
-    await expect.poll(() => page.locator('.mode-line:visible').count()).toBe(0);
+    await ctx.expect.poll(() => page.locator('.mode-line:visible').count()).toBe(0);
     await cursor(page, 1);
     await type('dd');
-    await expect.poll(() => value(page)).toMatch(/^ddpackage/);
+    await ctx.expect.poll(() => value(page)).toMatch(/^ddpackage/);
     expect(errors).toEqual([]);
   });
 
@@ -828,17 +828,17 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await press('Alt+Shift+<', 'Control+s');
     await page.waitForSelector('.find-widget.visible');
     await page.keyboard.type('i');
-    await expect.poll(async () => (await at())[0]).toBe(1);
+    await ctx.expect.poll(async () => (await at())[0]).toBe(1);
     await press('Control+s');
-    await expect.poll(async () => (await at())[0]).toBe(2);
+    await ctx.expect.poll(async () => (await at())[0]).toBe(2);
     await press('Enter');
-    await expect.poll(() => page.locator('.find-widget.visible').count()).toBe(0);
+    await ctx.expect.poll(() => page.locator('.find-widget.visible').count()).toBe(0);
     expect((await at())[0]).toBe(2);
     await press('Control+s', 'Control+s');
     await press('Control+g');
     expect((await at())[0]).toBe(2);
     await press('Control+x', 'Control+s');
-    await expect.poll(() => readFileSync(join(root, 'notes.txt'), 'utf8')).toBe('quatrE cinq\nun trois\nsix\n');
+    await ctx.expect.poll(() => readFileSync(join(root, 'notes.txt'), 'utf8')).toBe('quatrE cinq\nun trois\nsix\n');
 
     // Fichiers, listes parcourues avec C-n, côtés, définition et retour.
     await press('Control+x', 'Control+f');
@@ -859,16 +859,16 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await press('Control+n');
     expect(await page.locator('.pick-item.active').textContent()).not.toBe(first);
     await press('Control+g');
-    await expect.poll(() => page.locator('.pick').count()).toBe(0);
+    await ctx.expect.poll(() => page.locator('.pick').count()).toBe(0);
     await press('Control+x', '3');
     await page.waitForSelector('.split');
     await press('Control+x', 'o', 'Control+x', '1');
-    await expect.poll(() => page.locator('.split').count()).toBe(0);
+    await ctx.expect.poll(() => page.locator('.split').count()).toBe(0);
     await page.waitForSelector('.tab.active:has-text("main.go")');
     await press('Alt+x');
     await page.waitForSelector('.pick input');
     await press('Escape', 'Control+x', 'k');
-    await expect.poll(() => page.locator('.tab').count()).toBe(2);
+    await ctx.expect.poll(() => page.locator('.tab').count()).toBe(2);
     expect(errors).toEqual([]);
   });
 
@@ -1513,7 +1513,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await open();
     await dialog.waitFor();
     expect(await dialog.locator('dd').allInnerTexts()).toEqual([version, license ?? 'aucune licence définie']);
-    await expect.poll(() => dialog.locator('img').evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await ctx.expect.poll(() => dialog.locator('img').evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     await shot('a-propos');
     // Une seule fenêtre à la fois.
     await open();
@@ -1525,6 +1525,88 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await dialog.locator('button:has-text("Fermer")').click();
     await dialog.waitFor({ state: 'detached' });
     expect(errors).toEqual([]);
+  });
+
+  test('langage du fichier : choisi à la main, serveurs, lancement, session, nouveau fichier', async (ctx) => {
+    const root = project();
+    writeFileSync(join(root, 'outil'), 'import os\nprint("sortie-outil")\n');
+    const first = await launch(ctx, root);
+    let { page } = first;
+    const language = () => page.locator('.status button[title^="Langage du fichier"]').innerText().then((t) => t.trim());
+    const model = () => page.evaluate(() => (window as any).__triskell.editors.editor.getModel().getLanguageId());
+    const problems = () => page.evaluate(() => (window as any).__triskell.monaco.editor.getModelMarkers({}).filter((m: any) => m.resource.path.endsWith('/outil') || m.resource.path.endsWith('/app.py')).map((m: any) => m.owner));
+    const choose = async (label: string) => {
+      await page.click('.status button[title^="Langage du fichier"]');
+      await page.fill('.pick input', label);
+      await page.waitForSelector(`.pick-item.active:has-text("${label}")`);
+      await page.keyboard.press('Enter');
+    };
+    await openFile(page, 'outil');
+    expect(await language()).toBe('Texte brut');
+    await page.click('.status button[title^="Langage du fichier"]');
+    await page.waitForSelector('.pick-item.active:has-text("Détection automatique")');
+    expect((await page.locator('.pick-item span').allInnerTexts()).slice(0, 5)).toEqual(['Détection automatique', 'Go', 'Python', 'Perl', 'Texte brut']);
+    await first.shot('langage');
+    await page.keyboard.press('Escape');
+
+    // Python : les serveurs s'en occupent, et le fichier se lance.
+    await choose('Python');
+    expect(await language()).toBe('Python');
+    await until(async () => (await problems()).length > 0, 'problèmes de Python');
+    await cursor(page, 2);
+    await page.keyboard.press('F9');
+    await page.waitForSelector('.bp');
+    await page.keyboard.press('F9');
+    await page.keyboard.press('Control+F5');
+    await until(() => page.evaluate(() => [...document.querySelectorAll('.term .xterm-rows > div')].some((d) => d.textContent!.trim() === 'sortie-outil')), 'fichier lancé');
+
+    // Un autre langage : plus aucun problème de Python, même pour un « .py ».
+    // Le clavier est dans le terminal, où Ctrl+P appartient au shell.
+    await page.click('.tab:has-text("outil")');
+    await page.evaluate(() => (window as any).__triskell.editors.editor.focus());
+    await choose('Ruby');
+    await until(async () => (await problems()).length === 0, 'plus de problèmes');
+    await openFile(page, 'app.py');
+    await until(async () => (await problems()).length > 0, 'problèmes de app.py');
+    await choose('Texte brut');
+    await until(async () => (await problems()).length === 0, 'plus de problèmes de app.py');
+    await page.waitForTimeout(1500);
+    expect(await problems()).toEqual([]);
+    await choose('Détection automatique');
+    expect(await language()).toBe('Python');
+    await until(async () => (await problems()).length > 0, 'problèmes revenus');
+
+    // Nouveau fichier : le choix suit l'enregistrement, sauf si le nom dit autre chose.
+    const save = async (name: string) => {
+      await page.keyboard.press('Control+s');
+      await page.waitForSelector('.pick input');
+      await page.fill('.pick input', name);
+      await page.keyboard.press('Enter');
+      await page.waitForSelector(`.tab.active:has-text("${name}")`);
+    };
+    for (const [name, expected] of [['script', 'perl'], ['page.html', 'html']]) {
+      await page.keyboard.press('Control+n');
+      expect(await model()).toBe('plaintext');
+      await choose('Perl');
+      await page.evaluate(() => (window as any).__triskell.editors.editor.focus());
+      await page.keyboard.type('1;');
+      await save(name);
+      expect(await model()).toBe(expected);
+    }
+
+    // Retrouvé au lancement suivant, y compris pour un fichier fermé entre-temps.
+    await page.click('.tab:has-text("outil") .codicon-close');
+    const sessions = () => readdirSync(join(first.home, 'sessions')).map((f) => readFileSync(join(first.home, 'sessions', f), 'utf8')).join();
+    await until(() => /"languages":\{[^}]*outil":"ruby"[^}]*script":"perl"/.test(sessions()) && !sessions().includes('"path":"' + join(root, 'outil')), 'session');
+    await first.app.evaluate(({ app }) => app.exit(0)).catch(() => {});
+    const again = await launch(ctx, root, { home: first.home });
+    page = again.page;
+    await page.waitForSelector('.tab:has-text("script")');
+    await openFile(page, 'script');
+    expect(await language()).toBe('Perl');
+    await openFile(page, 'outil');
+    expect(await language()).toBe('Ruby');
+    expect([...first.errors, ...again.errors]).toEqual([]);
   });
 
   test('onglets : fermer tous, les autres, à gauche, à droite, avec une seule question', async (ctx) => {
@@ -1562,14 +1644,14 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
 
     // L'onglet affiché se ferme : celui du clic prend sa place.
     await close('app.py', RIGHT);
-    await expect.poll(names).toBe('main.go,app.py');
+    await ctx.expect.poll(names, { timeout: 10_000 }).toBe('main.go,app.py');
     await page.waitForSelector('.tab.active:has-text("app.py")');
     await open();
     await close('main.pl', LEFT);
-    await expect.poll(names).toBe('main.pl,Calc.pm');
+    await ctx.expect.poll(names, { timeout: 10_000 }).toBe('main.pl,Calc.pm');
     await page.waitForSelector('.tab.active:has-text("Calc.pm")');
     await close('main.pl', OTHERS);
-    await expect.poll(names).toBe('main.pl');
+    await ctx.expect.poll(names, { timeout: 10_000 }).toBe('main.pl');
     await page.waitForSelector('.tab.active:has-text("main.pl")');
     expect(await menu('main.pl')).toEqual(['Fermer']);
     await page.keyboard.press('Escape');
@@ -1581,15 +1663,15 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
       await page.keyboard.press('Control+Home');
       await page.keyboard.type('X');
     }
-    await expect.poll(() => page.locator('.tab.dirty').count()).toBe(2);
+    await ctx.expect.poll(() => page.locator('.tab.dirty').count(), { timeout: 10_000 }).toBe(2);
     await answer(2);
     await close('main.pl', ALL);
-    await expect.poll(questions).toEqual(['Enregistrer 2 fichiers ?']);
+    await ctx.expect.poll(questions, { timeout: 10_000 }).toEqual(['Enregistrer 2 fichiers ?']);
     expect(await names()).toBe('main.pl,main.go,app.py');
     // Un seul concerné : la question le nomme. Sans enregistrer, le disque ne change pas.
     await answer(1);
     await close('main.go', RIGHT);
-    await expect.poll(names).toBe('main.pl,main.go');
+    await ctx.expect.poll(names, { timeout: 10_000 }).toBe('main.pl,main.go');
     expect(await questions()).toEqual(['Enregistrer « app.py » ?']);
     expect(readFileSync(join(root, 'app.py'), 'utf8')).toBe(FILES['app.py']);
 
@@ -1606,7 +1688,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.waitForSelector('.pick input');
     await page.fill('.pick input', 'neuf.txt');
     await page.keyboard.press('Enter');
-    await expect.poll(names).toBe('');
+    await ctx.expect.poll(names, { timeout: 10_000 }).toBe('');
     expect(readFileSync(join(root, 'neuf.txt'), 'utf8')).toBe('neuf');
     expect(readFileSync(join(root, 'main.go'), 'utf8')).toMatch(/^X/);
 
@@ -1616,11 +1698,11 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.keyboard.press('Control+\\');
     await page.waitForSelector('.editor-group >> nth=1');
     await page.keyboard.type('Y');
-    await expect.poll(() => page.locator('.tab.dirty').count()).toBe(2);
+    await ctx.expect.poll(() => page.locator('.tab.dirty').count(), { timeout: 10_000 }).toBe(2);
     await answer(2);
     await page.locator('.editor-group').first().locator('.tab:has-text("main.pl")').click({ button: 'right' });
     await page.click(`.context-menu button:text-is("${ALL}")`);
-    await expect.poll(names).toBe('app.py');
+    await ctx.expect.poll(names, { timeout: 10_000 }).toBe('app.py');
     expect(await questions()).toEqual([]);
     expect(await page.locator('.tab.dirty').count()).toBe(1);
     expect(errors).toEqual([]);

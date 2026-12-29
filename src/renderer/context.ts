@@ -1,7 +1,15 @@
 import type { Api } from '../main/api';
-import type { Folder, MainEvents, Settings } from '../shared/types';
+import { languageOf as languageFromName } from '../shared/language';
+import type { Folder, Language, MainEvents, Settings } from '../shared/types';
 
-export { languageOf } from '../shared/language';
+/** Langages choisis par l'utilisateur, par fichier : identifiants de Monaco. Gardés avec la session du dossier. */
+export const chosenLanguages = new Map<string, string>();
+/** Langage que Triskell sait lancer, déboguer et tester : celui choisi pour ce fichier, sinon d'après son nom. */
+export function languageOf(path: string): Language | null {
+  const chosen = chosenLanguages.get(path);
+  if (chosen === undefined) return languageFromName(path);
+  return chosen === 'go' || chosen === 'python' || chosen === 'perl' ? chosen : null;
+}
 
 type Remote<T> = {
   [K in keyof T]: T[K] extends (...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : never;

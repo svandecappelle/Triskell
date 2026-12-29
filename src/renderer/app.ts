@@ -80,7 +80,7 @@ const status = {
   zoom: h('span', { class: 'zooms' }),
   keymap: h('button', { title: 'Raccourcis de l’éditeur', onclick: () => runCommand('keymap.pick') }),
   cursor: h('span', {}),
-  language: h('span', {}),
+  language: h('button', { title: 'Langage du fichier : cliquer pour en choisir un autre', onclick: () => runCommand('editor.language') }),
   servers: h('button', { title: 'Journal des serveurs de langage', onclick: () => (panel.setOutput(lsp.log || 'Journal vide.'), panel.show('output')) }),
 };
 const welcome = h('div', { class: 'welcome' });
@@ -263,7 +263,23 @@ function updateCursor(): void {
   const shown = !!editors.focused.active?.doc;
   const p = shown && editors.editor.getPosition();
   status.cursor.textContent = p ? `Ligne ${p.lineNumber}, colonne ${p.column}` : '';
-  status.language.textContent = shown ? (editors.editor.getModel()?.getLanguageId() ?? '') : '';
+  const language = shown && editors.editor.getModel()?.getLanguageId();
+  status.language.textContent = language ? languageName(language) : '';
+}
+monaco.editor.onDidChangeModelLanguage(updateCursor);
+function languageName(id: string): string {
+  return id === 'plaintext' ? 'Texte brut' : (monaco.languages.getLanguages().find((l) => l.id === id && l.aliases?.length)?.aliases![0] ?? id);
+}
+/** Langage du fichier affiché : ceux que Triskell sait lancer d'abord, puis les autres. */
+async function pickLanguage(): Promise<void> {
+  const { language } = editors;
+  if (!language) return toast('Ouvrez d’abord un fichier');
+  const first = ['go', 'python', 'perl', 'plaintext'];
+  // Les variantes d'un même langage, au nom composé, n'aideraient personne.
+  const others = [...new Set(monaco.languages.getLanguages().map((l) => l.id))].filter((id) => !first.includes(id) && !id.includes('.'));
+  const items = [...first, ...others.sort((a, b) => languageName(a).localeCompare(languageName(b)))].map((value) => ({ value, label: languageName(value), search: value }));
+  const id = await pick('Langage du fichier', [{ value: 'auto', label: 'Détection automatique', detail: languageName(language.detected), search: 'auto' }, ...items], { selected: language.chosen ?? 'auto' });
+  if (id) editors.setLanguage(id === 'auto' ? undefined : id);
 }
 editors.onCursor = updateCursor;
 
@@ -432,6 +448,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'lsp.restart': { label: 'Redémarrer les serveurs de langage', run: () => lsp.restart() },
   'settings.user': { label: 'Réglages globaux (tous les projets)', keys: 'ctrl+,', run: async () => editors.open(await api.settingsFile('user')) },
   'settings.workspace': { label: 'Réglages du projet', run: async () => editors.open(await api.settingsFile('workspace', activeFolder().root)) },
+  'editor.language': { label: 'Choisir le langage du fichier…', run: pickLanguage },
   'theme.pick': { label: 'Choisir un thème de couleurs…', run: pickTheme },
   'keymap.pick': { label: 'Raccourcis clavier : par défaut, Neovim ou Emacs…', run: pickKeymap },
   'theme.create': { label: 'Personnaliser le thème de couleurs…', run: createTheme },

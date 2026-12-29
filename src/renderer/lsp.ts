@@ -3,7 +3,7 @@ import * as monaco from 'monaco-editor';
 import type * as lsp from 'vscode-languageserver-protocol';
 import { RpcClient } from '../shared/rpc';
 import type { LspServer } from '../shared/types';
-import { activeFolder, api, basename, folderOf, named, on, pathOf, trustedFolders, workspace } from './context';
+import { activeFolder, api, basename, chosenLanguages, folderOf, named, on, pathOf, trustedFolders, workspace } from './context';
 import type { EditorArea } from './editor';
 import { cleanError, toast } from './ui';
 
@@ -126,7 +126,13 @@ export class LanguageClients {
     });
     on('proc-exit', ({ id }) => void this.exited(id));
     monaco.editor.onDidCreateModel((m) => this.modelOpened(m));
-    monaco.editor.onDidChangeModelLanguage(({ model }) => this.modelOpened(model));
+    monaco.editor.onDidChangeModelLanguage(({ model }) => {
+      const before = this.clients.filter((c) => c.server.language !== model.getLanguageId() && c.versions.has(uriOf(model)));
+      this.closeIn(before, model);
+      for (const c of before) c.diagnostics.delete(uriOf(model));
+      this.modelOpened(model);
+      this.onMarkers();
+    });
     monaco.editor.onWillDisposeModel((m) => this.modelClosed(m));
     monaco.editor.registerCommand('triskell.codeAction', (_a, clientId: string, action: lsp.CodeAction | lsp.Command) => {
       void this.runCodeAction(clientId, action).catch((e) => toast(cleanError(e), 'error'));
@@ -316,7 +322,9 @@ export class LanguageClients {
   }
 
   private setMarkers(client: Client, model: monaco.editor.ITextModel): void {
-    const list = this.distinct(client, uriOf(model));
+    // L'utilisateur a dit que ce fichier est dans un autre langage : ce serveur n'a plus rien à en dire.
+    const foreign = chosenLanguages.has(pathOf(model.uri)) && model.getLanguageId() !== client.server.language;
+    const list = foreign ? [] : this.distinct(client, uriOf(model));
     monaco.editor.setModelMarkers(model, client.server.id, list.map((d) => marker(client, d)));
     this.onMarkers();
   }
@@ -474,7 +482,8 @@ export class LanguageClients {
             ...at(model, position),
             context: byChar ? { triggerKind: 2, triggerCharacter: context.triggerCharacter } : { triggerKind: 1 },
           }, token);
-          if (!result) return { suggestions: [] };
+          // L'onglet a pu être fermé pendant l'attente.
+          if (!result || model.isDisposed()) return { suggestions: [] };
           const word = model.getWordUntilPosition(position);
           const fallback = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, position.column);
           const items = Array.isArray(result) ? result : result.items;

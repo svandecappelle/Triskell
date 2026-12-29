@@ -158,6 +158,13 @@ Menu **Fichier**, « Dossiers récents » et « Fichiers récents », y compris 
 **Ctrl+T** cherche une fonction, un type, une classe, une constante ou un paquet par son nom (`readall`), quelques lettres (`sh` pour `ServeurHttp`) ou avec son conteneur (`Calc.add`, `Calc::add`).
 La liste vient du texte des fichiers, y compris non enregistré : aucun serveur de langage n'est nécessaire. Les dépendances (`vendor`, `site-packages`, `local/lib/perl5`) et les fichiers ignorés par Git sont écartés.
 
+## Langage d'un fichier
+
+Triskell devine le langage d'après le nom du fichier, ou sa première ligne (`#!/usr/bin/perl`). Pour en choisir un autre, cliquez sur son nom dans la barre d'état, ou **Édition > Langage du fichier…**.
+
+- Les couleurs, la complétion et les erreurs changent aussitôt. En Go, Python et Perl, exécuter, déboguer et poser des points d'arrêt suivent aussi ce choix.
+- Le choix vaut pour ce fichier seul et revient avec la session du dossier. **Détection automatique** l'annule.
+
 ## Éditeur partagé
 
 - **Ctrl+`\`** (ou Ctrl+`*`) montre le fichier des deux côtés ; Ctrl+1 et Ctrl+2 passent d'un côté à l'autre.

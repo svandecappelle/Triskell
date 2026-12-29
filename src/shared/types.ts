@@ -219,6 +219,8 @@ export interface Session {
   active?: string;
   split?: { active?: string; focused: boolean; ratio: number };
   breakpoints: { path: string; line: number; condition?: string }[];
+  /** Langages choisis à la main, par fichier, même fermé. */
+  languages?: Record<string, string>;
 }
 /** Dossier de l'espace de travail. Le premier est le principal : son apparence s'applique à la fenêtre, et le rouvrir rouvre les autres. */
 export interface Folder {

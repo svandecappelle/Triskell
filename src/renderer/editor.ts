@@ -5,7 +5,7 @@ import { BUILTIN, COLOR_KEYS, SECRET_THEME, SYNTAX_KEYS } from '../shared/themes
 import { parseConflicts } from '../shared/conflicts';
 import type { Edit } from '../shared/search';
 import type { Session } from '../shared/types';
-import { api, basename, folderOf, isAbsolute, isUntitled, languageOf, onWindows, pathOf, settingsOf, titleOf, untitled, withSlashes, workspace } from './context';
+import { api, basename, chosenLanguages, folderOf, isAbsolute, isUntitled, languageOf, onWindows, pathOf, settingsOf, titleOf, untitled, withSlashes, workspace } from './context';
 import { type Doc, Group, isReadOnly, type Tab } from './editor-group';
 import { disposeMerge, type Merge } from './merge';
 import { ask, attempt, cleanError, h, resizable, toast } from './ui';
@@ -288,16 +288,65 @@ export class EditorArea {
     return monaco.editor.getModel(uri) ?? this.createModel(uri, text);
   }
 
-  private createModel(uri: monaco.Uri, text: string): monaco.editor.ITextModel {
-    const model = monaco.editor.createModel(text, undefined, uri);
-    if (model.getLanguageId() === 'plaintext' && /^#!.*\b(python|perl)/.test(text)) {
+  private createModel(uri: monaco.Uri, text: string, path = pathOf(uri)): monaco.editor.ITextModel {
+    const chosen = chosenLanguages.get(path);
+    const model = monaco.editor.createModel(text, chosen, uri);
+    if (!chosen && model.getLanguageId() === 'plaintext' && /^#!.*\b(python|perl)/.test(text)) {
       monaco.editor.setModelLanguage(model, /^#!.*perl/.test(text) ? 'perl' : 'python');
     }
-    const go = languageOf(pathOf(uri)) === 'go';
-    const { tabSize } = settingsOf(pathOf(uri));
+    this.indent(model, path);
+    return model;
+  }
+
+  private indent(model: monaco.editor.ITextModel, path: string): void {
+    const go = languageOf(path) === 'go';
+    const { tabSize } = settingsOf(path);
     model.updateOptions({ tabSize, insertSpaces: !go });
     if (!go) model.detectIndentation(true, tabSize);
-    return model;
+  }
+
+  // ---- langage ----
+  /** Langage que Triskell donnerait de lui-même, d'après le nom et la première ligne. */
+  private detected(path: string, text: string): string {
+    // Un modèle d'essai : Monaco ne dit pas autrement ce qu'il déduit d'un nom.
+    const model = monaco.editor.createModel(text, undefined, monaco.Uri.from({ scheme: 'langage', path: `/${titleOf(path)}` }));
+    const id = model.getLanguageId();
+    model.dispose();
+    return id !== 'plaintext' ? id : /^#!.*perl/.test(text) ? 'perl' : /^#!.*python/.test(text) ? 'python' : id;
+  }
+
+  /** Langage du fichier affiché : `chosen` s'il a été choisi, et celui qui serait deviné. */
+  get language(): { chosen?: string; detected: string } | undefined {
+    const doc = this.current.active?.doc;
+    return doc && { chosen: chosenLanguages.get(doc.path), detected: this.detected(doc.path, doc.model.getLineContent(1)) };
+  }
+
+  /** Impose un langage au fichier affiché ; sans `id`, revient à la détection. */
+  setLanguage(id?: string): void {
+    const doc = this.current.active?.doc;
+    if (!doc) return;
+    if (id) chosenLanguages.set(doc.path, id);
+    else chosenLanguages.delete(doc.path);
+    this.applyLanguage(doc, id ?? this.detected(doc.path, doc.model.getLineContent(1)));
+    this.onSession();
+  }
+
+  private applyLanguage(doc: Doc, id: string): void {
+    monaco.editor.setModelLanguage(doc.model, id);
+    this.indent(doc.model, doc.path);
+    for (const g of this.groups) {
+      const tab = g.tabs.find((t) => t.doc === doc);
+      for (const side of tab?.merge?.sides ?? []) monaco.editor.setModelLanguage(side.model, id);
+    }
+  }
+
+  /** Un choix suit le fichier renommé ou enregistré sous un nom, sauf si ce nom désigne un autre langage. */
+  private moveLanguage(from: string, to: string): void {
+    const chosen = chosenLanguages.get(from);
+    if (!chosen) return;
+    chosenLanguages.delete(from);
+    const extension = (path: string) => /.\.[^.]+$/.exec(basename(path))?.[0].slice(1);
+    if (extension(from) === extension(to) || this.detected(to, '') === 'plaintext') chosenLanguages.set(to, chosen);
   }
 
   /** Ouvre un fichier du côté utilisé en dernier. */
@@ -324,7 +373,7 @@ export class EditorArea {
   }
 
   private createUntitled(path: string, text: string, folder?: string): Doc {
-    const model = this.createModel(monaco.Uri.from({ scheme: 'untitled', path: titleOf(path) }), text);
+    const model = this.createModel(monaco.Uri.from({ scheme: 'untitled', path: titleOf(path) }), text, path);
     const doc: Doc = { path, model, saved: model.getAlternativeVersionId(), mtime: 0, readOnly: false, folder };
     model.onDidChangeContent(() => this.changed());
     this.docs.set(path, doc);
@@ -381,6 +430,8 @@ export class EditorArea {
   private release(doc: Doc): void {
     if (this.groups.some((g) => g.tabs.some((t) => t.doc === doc))) return;
     this.docs.delete(doc.path);
+    // Ce nom resservira pour un autre nouveau fichier.
+    if (isUntitled(doc.path)) chosenLanguages.delete(doc.path);
     doc.model.dispose();
   }
 
@@ -404,12 +455,14 @@ export class EditorArea {
       active: shown(this.groups[0]),
       split: this.isSplit ? { active: shown(this.groups[1]), focused: this.current === this.groups[1], ratio: this.ratio } : undefined,
       breakpoints: [...this.breakpoints].flatMap(([path, list]) => list.map(({ line, condition }) => ({ path, line, condition }))),
+      languages: Object.fromEntries(chosenLanguages),
     };
   }
 
   /** Rouvre les onglets ; rend les chemins dont le texte n'était pas enregistré. */
   async restore(session: Session): Promise<string[]> {
     const recovered: string[] = [];
+    for (const [path, id] of Object.entries(session.languages ?? {})) chosenLanguages.set(path, id);
     for (const { path, line, condition } of session.breakpoints) this.breakpoints.set(path, [...(this.breakpoints.get(path) ?? []), { line, condition }]);
     const [left] = this.groups;
     if (session.split) this.ratio = session.split.ratio;
@@ -457,7 +510,7 @@ export class EditorArea {
     const key = `diff:${path}:${title}`;
     const holder = this.groups.find((g) => g.tabs.some((t) => t.key === key));
     if (refresh && !holder) return key; // fermée entre-temps
-    const language = monaco.languages.getLanguages().find((l) => l.extensions?.some((e) => path.endsWith(e)))?.id;
+    const language = chosenLanguages.get(path) ?? monaco.languages.getLanguages().find((l) => l.extensions?.some((e) => path.endsWith(e)))?.id;
     const tab: Tab = { key, path, diff: { title, toolbar, original: monaco.editor.createModel(original, language), modified: monaco.editor.createModel(modified, language) } };
     // Les outils n'agissent que sur la dernière comparaison ouverte.
     if (toolbar) {
@@ -674,6 +727,7 @@ export class EditorArea {
     this.docs.clear();
     for (const m of monaco.editor.getModels()) m.dispose();
     this.breakpoints.clear();
+    chosenLanguages.clear();
     this.changed();
   }
 
@@ -682,11 +736,14 @@ export class EditorArea {
     for (const doc of [...this.docs.values()].filter((d) => d.path === from || d.path.startsWith(`${from}/`))) {
       await this.replace(doc, to + doc.path.slice(from.length));
     }
+    // Les fichiers fermés aussi gardent leur choix.
+    for (const path of [...chosenLanguages.keys()].filter((p) => p === from || p.startsWith(`${from}/`))) this.moveLanguage(path, to + path.slice(from.length));
     this.changed();
   }
 
   /** Met un autre fichier à la place d'un document dans tous ses onglets, avec son texte non enregistré. */
   private async replace(doc: Doc, path: string): Promise<Doc> {
+    this.moveLanguage(doc.path, path);
     const next = await this.document(path);
     if (this.isDirty(doc)) next.model.setValue(doc.model.getValue());
     for (const g of this.groups) {

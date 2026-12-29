@@ -69,6 +69,8 @@ function menu(window: BrowserWindow, recents?: Recents, appImage = false): Menu 
         item('Mettre en forme', 'editor.format', 'Ctrl+Shift+I'),
         item('Organiser les imports', 'editor.imports', 'Shift+Alt+O'),
         item('Renommer le symbole', 'editor.rename', 'F2'),
+        sep,
+        item('Langage du fichier…', 'editor.language'),
       ],
     },
     {
