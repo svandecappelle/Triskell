@@ -1,7 +1,12 @@
-import type { Entry } from '../shared/types';
+import type { Entry, GitStatus } from '../shared/types';
 import { api, basename, dirname, folderOf, isAbsolute, relative, shownPath, workspace } from './context';
 import { fileIconElement } from './file-icon';
+import { LABELS } from './git';
 import { ask, attempt, contextMenu, h, icon, iconButton } from './ui';
+
+/** Du plus au moins pressant : un dossier montre l'état le plus fort de ce qu'il contient. */
+const STRENGTH = ['U', 'D', 'M', 'T', 'R', 'C', 'A', '?'];
+const stronger = (a: string | undefined, b: string) => (a === undefined || STRENGTH.indexOf(b) < STRENGTH.indexOf(a) ? b : a);
 
 export class Explorer {
   readonly element: HTMLElement;
@@ -13,11 +18,14 @@ export class Explorer {
   onRemoveFolder: (root: string) => void = () => {};
   onTerminal: (root: string) => void = () => {};
   onHistory: (path: string) => void = () => {};
+  onCompare: (path: string) => void = () => {};
   onRenamed: (from: string, to: string) => void = () => {};
   private readonly tree = h('div', { class: 'tree', role: 'tree' });
   private expanded = new Set<string>();
   private children = new Map<string, Entry[]>();
   private selected = '';
+  /** Fichiers modifiés selon Git, puis dossiers qui en contiennent, par chemin complet. */
+  private changes = { files: new Map<string, { status: string; compare: boolean }>(), dirs: new Map<string, string>() };
   private rabbit?: () => void;
 
   constructor() {
@@ -81,6 +89,44 @@ export class Explorer {
     this.tree.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
   }
 
+  /** État Git de tous les dépôts ouverts. */
+  setGit(repositories: GitStatus[]): void {
+    const [files, dirs] = [new Map<string, { status: string; compare: boolean }>(), new Map<string, string>()];
+    for (const { root, files: list } of repositories) {
+      for (const f of list) {
+        const path = `${root}/${f.path}`;
+        const before = files.get(path);
+        // Indexé puis retouché : c'est la retouche qui reste à traiter.
+        files.set(path, { status: before && f.staged ? before.status : f.status, compare: before?.compare || (!f.staged && (f.status === 'M' || f.status === 'T')) });
+        for (let d = path; d !== root; ) {
+          d = dirname(d);
+          dirs.set(d, stronger(dirs.get(d), f.status));
+        }
+      }
+    }
+    this.changes = { files, dirs };
+    this.decorate();
+  }
+
+  /** Change les lignes en place : les refaire déplacerait le clavier et la souris. */
+  private decorate(): void {
+    for (const row of this.tree.querySelectorAll<HTMLElement>('.row[data-path]')) {
+      const path = row.dataset.path!;
+      const file = this.changes.files.get(path)?.status;
+      const status = file ?? this.changes.dirs.get(path);
+      const title = row.dataset.title!;
+      if (!status) {
+        delete row.dataset.git;
+        delete row.dataset.mark;
+        row.title = title;
+        continue;
+      }
+      row.dataset.git = status === '?' ? 'new' : status;
+      row.dataset.mark = file ?? '●';
+      row.title = `${title}\n${file ? LABELS[file] ?? file : status === 'U' ? 'Contient des conflits' : 'Contient des modifications'}`;
+    }
+  }
+
   private render(): void {
     const rows: HTMLElement[] = [];
     const visit = (dir: string, depth: number) => {
@@ -90,6 +136,8 @@ export class Explorer {
           class: `row ${e.path === this.selected ? 'selected' : ''}`,
           role: 'treeitem',
           tabIndex: 0,
+          'data-path': e.path,
+          'data-title': shownPath(e.path),
           title: shownPath(e.path),
           ariaExpanded: e.dir ? String(open) : undefined,
           style: `padding-left:${8 + depth * 14}px`,
@@ -105,11 +153,14 @@ export class Explorer {
       const open = this.expanded.has(f.root);
       const entry = { name: f.name, path: f.root, dir: true };
       const note = f.missing ? 'introuvable' : i === 0 ? 'principal' : f.trusted ? '' : 'non approuvé';
+      const title = `${f.root}${i === 0 ? '\nDossier principal : le rouvrir rouvre aussi les autres' : ''}`;
       rows.push(h('div', {
         class: `row root ${f.missing ? 'missing' : ''} ${f.root === this.selected ? 'selected' : ''}`,
         role: 'treeitem',
         tabIndex: 0,
-        title: `${f.root}${i === 0 ? '\nDossier principal : le rouvrir rouvre aussi les autres' : ''}`,
+        'data-path': f.root,
+        'data-title': title,
+        title,
         ariaExpanded: String(open),
         style: 'padding-left:8px',
         onclick: () => void this.activate(entry),
@@ -119,9 +170,11 @@ export class Explorer {
       if (open) visit(f.root, 1);
     }
     if (this.rabbit) rows.push(this.rabbitRow(this.rabbit));
-    const focused = this.tree.contains(document.activeElement);
+    const active = this.tree.contains(document.activeElement) ? (document.activeElement as HTMLElement) : undefined;
     this.tree.replaceChildren(...rows);
-    if (focused) this.tree.querySelector<HTMLElement>('.selected')?.focus();
+    this.decorate();
+    // La même ligne, ou la ligne choisie si elle a disparu.
+    if (active) (rows.find((r) => r.dataset.path && r.dataset.path === active.dataset.path) ?? this.tree.querySelector<HTMLElement>('.selected'))?.focus({ preventScroll: true });
   }
 
   /** Faux fichier, jamais écrit sur le disque. */
@@ -197,6 +250,7 @@ export class Explorer {
       { label: 'Nouveau dossier…', run: () => void this.createFolder() },
       { label: 'Renommer…', run: () => void this.rename(e) },
       { label: 'Copier le chemin relatif', run: () => void navigator.clipboard.writeText(e.path.slice(folderOf(e.path)!.root.length + 1)) },
+      ...(this.changes.files.get(e.path)?.compare ? [{ label: 'Voir les modifications', run: () => this.onCompare(e.path) }] : []),
       ...(e.dir ? [] : [{ label: 'Historique Git', run: () => this.onHistory(e.path) }]),
       { label: 'Mettre à la corbeille', run: () => void this.trash(e) },
     ]);

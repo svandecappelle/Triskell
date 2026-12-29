@@ -155,6 +155,7 @@ editors.suggestFolder = () => explorer.folder;
 explorer.onRenamed = (from, to) => void attempt(() => editors.renamed(from, to));
 explorer.onAddFolder = () => runCommand('folder.add');
 explorer.onRemoveFolder = (root) => void attempt(() => removeFolder(root));
+explorer.onCompare = (path) => void git.openChange(path, 1);
 explorer.onHistory = (path) => (showView('git'), void git.showHistory(path));
 search.onOpen = (path, hit) => void attempt(() => editors.open(path, { line: hit.line, column: hit.column }));
 editors.onActive = (path) => {
@@ -209,6 +210,7 @@ annotations.onOpenChange = (path, line) => void git.openChange(path, line);
 annotations.onCommit = (commit, path) => (showView('git'), void git.showCommit(commit, path));
 git.onStatus = (changed) => {
   annotations.update(git.repositories, changed);
+  explorer.setGit(git.repositories.map((r) => r.status));
   showBranch();
 };
 /** Branche du fichier affiché. */

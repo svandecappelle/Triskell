@@ -2102,6 +2102,53 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
+  test('explorateur : état Git des fichiers et des dossiers', async (ctx) => {
+    const root = small({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'parti.txt': 'x\n' });
+    for (const d of ['src/main', 'propre']) mkdirSync(join(root, d), { recursive: true });
+    for (const f of ['src/main/x.txt', 'propre/y.txt']) writeFileSync(join(root, f), 'un\n');
+    const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    for (const args of [['init', '-q', '-b', 'master'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false']]) git(...args);
+    git('add', '-A');
+    git('commit', '-qm', 'départ');
+    writeFileSync(join(root, 'src/main/x.txt'), 'deux\n');
+    writeFileSync(join(root, 'neuf.txt'), 'n\n');
+    writeFileSync(join(root, 'b.txt'), 'indexé\n');
+    git('add', 'b.txt');
+
+    const { page, errors, shot } = await launch(ctx, root);
+    const marks = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>('.tree .row')].map((r) => [r.dataset.title, r.dataset.mark ?? ''])));
+    const shows = (expected: Record<string, string>, what: string) => until(async () => JSON.stringify(await marks()) === JSON.stringify(expected), what).catch(async (e) => {
+      throw new Error(`${e.message} : ${JSON.stringify(await marks())}`);
+    });
+    await shows({ propre: '', src: '●', 'a.txt': '', 'b.txt': 'M', 'neuf.txt': '?', 'parti.txt': '' }, 'premier état');
+    // Sans clic, ni déplacement du clavier.
+    await page.locator('.tree .row[data-title="a.txt"]').focus();
+    writeFileSync(join(root, 'a.txt'), 'changé\n');
+    await shows({ propre: '', src: '●', 'a.txt': 'M', 'b.txt': 'M', 'neuf.txt': '?', 'parti.txt': '' }, 'fichier modifié');
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.title)).toBe('a.txt');
+    await page.click('.tree .row[data-title="src"]');
+    await page.click('.tree .row[data-title="src/main"]');
+    await shows({ propre: '', src: '●', 'src/main': '●', 'src/main/x.txt': 'M', 'a.txt': 'M', 'b.txt': 'M', 'neuf.txt': '?', 'parti.txt': '' }, 'dossiers ouverts');
+    expect(await page.getAttribute('.tree .row[data-title="neuf.txt"]', 'title')).toBe('neuf.txt\nNon suivi');
+    await shot('explorateur-git');
+
+    // Seul un fichier retouché depuis l'index a une comparaison.
+    await page.click('.tree .row[data-title="b.txt"]', { button: 'right' });
+    await page.waitForSelector('.context-menu:has-text("Historique Git")');
+    expect(await page.locator('.context-menu >> text=Voir les modifications').count()).toBe(0);
+    await page.keyboard.press('Escape');
+    await page.click('.tree .row[data-title="src/main/x.txt"]', { button: 'right' });
+    await page.click('.context-menu >> text=Voir les modifications');
+    await page.waitForSelector('.tab.active:has-text("x.txt (modifications)")');
+
+    git('add', '-A');
+    git('commit', '-qm', 'tout');
+    await shows({ propre: '', src: '', 'src/main': '', 'src/main/x.txt': '', 'a.txt': '', 'b.txt': '', 'neuf.txt': '', 'parti.txt': '' }, 'tout validé');
+    rmSync(join(root, 'src/main/x.txt'));
+    await until(async () => (await marks())['src/main'] === '●', 'suppression visible sur le dossier');
+    expect(errors).toEqual([]);
+  });
+
   test('Git : conflit en trois volets', async (ctx) => {
     const root = project();
     const git = (...args: string[]) => sh(root, 'git', ...args).trim();

@@ -64,6 +64,11 @@ textarea { resize: vertical; }
 .row:hover { background: var(--hover); }
 .row.selected { background: var(--selection); }
 .row.root { font-weight: 600; } .row.root small { font-weight: 400; margin-left: auto; } .row.root.missing { opacity: .6; }
+/* État Git dans l'explorateur : une lettre pour un fichier, un point pour un dossier. */
+.tree .row[data-git] { --git: var(--warning); } .tree .row[data-git='new'], .tree .row[data-git='A'] { --git: var(--ok); } .tree .row[data-git='U'], .tree .row[data-git='D'] { --git: var(--error); }
+.tree .row[data-git] > span:nth-child(2) { color: var(--git); }
+.tree .row[data-git]::after { content: attr(data-mark); margin-left: auto; padding-left: 6px; flex-shrink: 0; color: var(--git); font-weight: 700; font-size: 12px; }
+.tree .row[data-git][data-mark='●']::after { font-size: 9px; opacity: .8; } .tree .row.root[data-git]::after { margin-left: 0; }
 .row.static { cursor: default; }
 .row.nested { padding-left: 30px; }
 .row-actions { margin-left: auto; display: none; }

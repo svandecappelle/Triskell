@@ -6,7 +6,7 @@ import type { EditorArea } from './editor';
 import { drawRow } from './git-graph';
 import { ask, attempt, cleanError, contextMenu, h, icon, iconButton, pick, toast } from './ui';
 
-const LABELS: Record<string, string> = { M: 'Modifié', A: 'Ajouté', D: 'Supprimé', R: 'Renommé', C: 'Copié', T: 'Type modifié', U: 'Conflit', '?': 'Non suivi' };
+export const LABELS: Record<string, string> = { M: 'Modifié', A: 'Ajouté', D: 'Supprimé', R: 'Renommé', C: 'Copié', T: 'Type modifié', U: 'Conflit', '?': 'Non suivi' };
 const OPERATIONS = { merge: 'Fusion', rebase: 'Rebasage', 'cherry-pick': 'Report de commit', revert: 'Annulation de commit' };
 /** Titres des deux volets d'un conflit : lors d'un rebasage, « actuelle » désigne la branche d'arrivée. */
 const SIDES: Record<GitOperation | 'stash', [string, string]> = {
