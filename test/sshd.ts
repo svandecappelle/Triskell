@@ -43,7 +43,8 @@ export async function startServer(): Promise<Server> {
   mkdirSync(join(home, '.config', 'triskell'), { recursive: true });
   writeFileSync(join(home, '.config', 'triskell', 'settings.json'), JSON.stringify({ theme: 'nord', tools: { python: DEBUG_PYTHON } }));
   // Le fichier de démarrage affiche du texte : l'agent doit le supporter.
-  writeFileSync(join(home, '.zshenv'), 'echo bienvenue\n');
+  // Sur les machines de GitHub, /usr/share est ouvert à tous : sans ce réglage d'Ubuntu, zsh s'en inquiète et attend une réponse.
+  writeFileSync(join(home, '.zshenv'), 'skip_global_compinit=1\necho bienvenue\n');
   writeFileSync(join(home, '.bashrc'), 'echo bienvenue\n');
   // Go n'est connu que du shell où .bash_profile envoie l'utilisateur, comme sur un serveur où l'on ne peut pas changer de shell.
   const goDir = dirname(resolveTool('go', DEFAULTS, null) ?? '/absent/go');

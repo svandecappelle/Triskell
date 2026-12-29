@@ -1,16 +1,25 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { expect, test as base, type TestContext } from 'vitest';
+import { beforeAll, expect, test as base, type TestContext } from 'vitest';
 import { debugPlan, type DebugRequest, preflight } from '../src/main/debug';
 import { Processes } from '../src/main/processes';
 import { type Breakpoints, DapClient, type DebugState } from '../src/shared/dap';
-import { DEBUG_PYTHON, has, project, PYTEST_PATH, settings, sleep, until } from './fixture';
+import { DEBUG_PYTHON, has, project, PYTEST_PATH, settings, sh, sleep, until } from './fixture';
 
 // Sessions indépendantes : lancées ensemble, chacune arrête ses propres processus.
 const test = base.concurrent;
 const testIf = (ok: unknown) => (ok ? base.concurrent : base.skip);
 const track = (ctx: TestContext, p: Processes) => ctx.onTestFinished(() => p.stopAll());
+
+// Delve compile sans optimisation, bibliothèque standard comprise : plus de 30 s sur une machine neuve. Fait une fois, hors des délais des tests.
+beforeAll(() => {
+  if (!has('dlv')) return;
+  const root = project();
+  const out = join(root, 'essai');
+  sh(root, 'go', 'build', '-gcflags=all=-N -l', '-o', out, '.');
+  sh(root, 'go', 'test', '-c', '-gcflags=all=-N -l', '-o', out, '.');
+}, 180_000);
 
 async function session(ctx: TestContext, root: string, req: Omit<DebugRequest, 'name'>, breakpoints: Breakpoints) {
   const plan = debugPlan(root, { ...settings(), tools: { python: DEBUG_PYTHON ?? '' } }, { name: 'test', ...req });
@@ -42,13 +51,11 @@ async function session(ctx: TestContext, root: string, req: Omit<DebugRequest, '
   const started = c.start(plan.adapter, plan.launch);
   let failure: Error | undefined;
   started.catch((e) => (failure = e));
-  // Le premier arrêt en Go attend la compilation, bibliothèque standard comprise sur une machine neuve.
-  let first = true;
   const stop = (n: number) =>
     until(() => {
       if (failure) throw failure;
       return log.stops >= n;
-    }, `arrêt n° ${n}`, first && req.language === 'go' ? 45_000 : undefined).finally(() => (first = false));
+    }, `arrêt n° ${n}`);
   const vars = async (frame = log.top.id, scope = 0) => {
     const list = await c.variables((await c.scopes(frame))[scope].variablesReference);
     return Object.fromEntries(list.map((v) => [v.name, v]));
