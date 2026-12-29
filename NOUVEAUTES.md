@@ -1,3 +1,2 @@
-- Triskell se met à jour depuis la barre d'état, y compris depuis un dépôt GitHub privé avec la connexion de `gh`.
-- Plusieurs dossiers ouverts ensemble, chacun avec son dépôt Git, ses langages, ses tests, ses tâches et ses réglages.
-- « Nouveau fichier » ouvre un onglet aussitôt ; le nom n'est demandé qu'à l'enregistrement.
+- Nouveau logo : trois spirales, une par langage, dans la fenêtre et les paquets 
+- Git : un conflit est toujours annoncé clairement, même si la vue s’actualisait déjà
