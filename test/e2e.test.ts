@@ -42,7 +42,10 @@ async function launch(ctx: TestContext, root: string, options: { trusted?: boole
   ctx.onTestFinished(async () => {
     if (ctx.task.result?.state === 'fail') {
       await shot(`echec-${ctx.task.name.slice(0, 12).replace(/\W/g, '')}`).catch(() => {});
-      if (errors.length) console.log(errors.join('\n'));
+      const journal = await page.evaluate(() => JSON.parse(localStorage.getItem('journal') ?? '[]').map((e: { message: string }) => e.message) as string[]).catch(() => []);
+      // Le journal de sshd dit pourquoi une connexion est refusée ; ssh, lui, reste vague.
+      const sshd = join(options.env?.HOME ?? '/absent', '..', 'journal');
+      console.log([ctx.task.name, ...errors, ...journal, ...(existsSync(sshd) ? readFileSync(sshd, 'utf8').trim().split('\n').slice(-25) : [])].join('\n'));
     }
     await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
   });

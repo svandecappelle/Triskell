@@ -51,14 +51,14 @@ export async function startServer(): Promise<Server> {
     writeFileSync(join(home, '.bash_profile'), 'exec /bin/zsh -l\n');
     writeFileSync(join(home, '.zshrc'), `export PATH='${goDir}':$PATH\n`);
   } else writeFileSync(join(home, '.bash_profile'), `export PATH='${goDir}':$PATH\n`);
-  // Sans le Node.js du développeur : Triskell envoie le sien.
-  const path = (process.env.PATH ?? '').split(delimiter).filter((d) => d.startsWith('/') && !d.includes('/.nvm/') && !d.includes('node_modules') && !existsSync(join(d, 'go')) && !/\s/.test(d)).join(delimiter);
+  // Sans le Node.js du développeur, ou de la machine de CI : Triskell envoie le sien.
+  const path = (process.env.PATH ?? '').split(delimiter).filter((d) => d.startsWith('/') && !d.includes('/.nvm/') && !d.includes('node_modules') && !existsSync(join(d, 'go')) && (/^\/(usr\/)?bin$/.test(d) || !existsSync(join(d, 'node'))) && !/\s/.test(d)).join(delimiter);
   const variables = {
     HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local/share'), XDG_CACHE_HOME: cache, SHELL: '/bin/bash', PATH: path,
     TMPDIR: dir, TRISKELL_TOOLS: toolsDir(), PYTHONPATH: PYTEST_PATH, GOFLAGS: '-mod=mod', GOCACHE: process.env.GOCACHE ?? execFileSync('go', ['env', 'GOCACHE'], { encoding: 'utf8' }).trim(),
   };
   writeFileSync(join(dir, 'sshd_config'), [
-    `Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${dir}/hote`, `AuthorizedKeysFile ${dir}/autorisees`, `PidFile ${dir}/pid`,
+    `Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${dir}/hote`, `AuthorizedKeysFile ${dir}/autorisees`, `PidFile ${dir}/pid`, 'LogLevel VERBOSE',
     'StrictModes no', 'UsePAM no', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no',
     `SetEnv ${Object.entries(variables).map(([k, v]) => `${k}=${v}`).join(' ')}`, '',
   ].join('\n'));

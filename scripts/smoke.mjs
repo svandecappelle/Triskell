@@ -57,5 +57,10 @@ try {
   process.exitCode = 1;
 } finally {
   await app?.evaluate(({ app }) => app.exit(0)).catch(() => {});
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  } catch (e) {
+    // Windows garde un moment les fichiers des programmes qui s'arrêtent : le paquet n'y est pour rien.
+    console.warn(`Dossier d’essai laissé : ${e.message}`);
+  }
 }
