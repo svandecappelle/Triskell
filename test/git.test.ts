@@ -452,3 +452,34 @@ test.concurrent('comparer deux branches : fichiers, commits de chaque côté, an
   expect(names(await git.compare(root, here, alone, true))).toContain('D commun');
   await expect(git.compare(root, '--output=/tmp/x', here)).rejects.toThrow('invalide');
 });
+
+test.concurrent('versions d’un fichier : renommage suivi, ancien nom, suppression, fusion', async () => {
+  const { root, run, write, commit } = repo();
+  expect(await git.versionsOf(root, 'neuf é.txt', 10)).toEqual([]);
+  write('vieux.txt', text());
+  const first = commit('départ');
+  write('vieux.txt', text({ 2: 'deux' }));
+  commit('retouche');
+  run('mv', 'vieux.txt', 'neuf é.txt');
+  const renamed = commit('renomme');
+  write('autre', 'x\n');
+  commit('sans rapport');
+  run('switch', '-qc', 'cote');
+  write('neuf é.txt', text({ 2: 'deux', 18: 'dix-huit' }));
+  commit('à côté');
+  run('switch', '-q', 'master');
+  write('autre', 'y\n');
+  commit('encore');
+  run('merge', '-q', '--no-edit', 'cote');
+  const list = await git.versionsOf(root, 'neuf é.txt', 10);
+  expect(list.map((v) => [v.subject, v.change.status, v.change.from, v.change.path])).toEqual([
+    ['à côté', 'M', 'neuf é.txt', 'neuf é.txt'], ['renomme', 'R', 'vieux.txt', 'neuf é.txt'], ['retouche', 'M', 'vieux.txt', 'vieux.txt'], ['départ', 'A', 'vieux.txt', 'vieux.txt'],
+  ]);
+  expect(list[1]).toMatchObject({ hash: renamed, author: 'T', change: { before: `${renamed}^1`, after: renamed } });
+  // Les deux textes se lisent avec les noms donnés.
+  const { change } = list[2];
+  expect(diffLines((await git.content(root, change.before, change.from)).split('\n'), (await git.content(root, change.after, change.path)).split('\n'))).toEqual([{ oldStart: 1, oldCount: 1, start: 1, count: 1 }]);
+  expect(await git.versionsOf(root, 'neuf é.txt', 2)).toHaveLength(2);
+  expect((await git.versionsOf(root, 'vieux.txt', 10)).at(-1)!.hash).toBe(first);
+  expect(await git.versionsOf(root, 'absent', 10)).toEqual([]);
+});

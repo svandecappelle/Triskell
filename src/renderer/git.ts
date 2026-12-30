@@ -437,7 +437,7 @@ class Repo {
 
   private readonly toolbar = h('div', { class: 'diff-tools' });
   private get hunkAt(): number {
-    const line = this.editors.diffLine;
+    const line = this.editors.diffLine(this.diffOpen!.key);
     const distance = ({ line: from, count }: GitHunk) => (line < from ? from - line : Math.max(0, line - (from + Math.max(count, 1) - 1)));
     const list = this.diffOpen!.hunks;
     return list.reduce((best, x, i) => (distance(x) < distance(list[best]) ? i : best), 0);
@@ -447,7 +447,7 @@ class Repo {
     if (!d?.hunks.length || !this.editors.isActive(d.key)) return;
     const at = this.hunkAt;
     const go = (step: number) => {
-      this.editors.revealDiffLine(d.hunks[(at + step + d.hunks.length) % d.hunks.length].line);
+      this.editors.revealDiffLine(d.key, d.hunks[(at + step + d.hunks.length) % d.hunks.length].line);
       this.updateToolbar();
     };
     const apply = (label: string, action: 'stage' | 'unstage' | 'discard') => void this.act(label, () => this.git.gitApplyHunk(d.file.path, d.file.staged, d.hunks[at].id, action));
@@ -473,9 +473,9 @@ class Repo {
     }
     const hunks = file.from ? [] : ((await attempt(() => this.git.gitHunks(file.path, file.staged))) ?? []);
     if (hunks.map((x) => x.id).join() === d.hunks.map((x) => x.id).join()) return;
-    const line = this.editors.diffLine;
+    const line = this.editors.diffLine(d.key);
     await attempt(() => this.diff(file, true));
-    if (this.editors.isActive(d.key)) this.editors.revealDiffLine(line);
+    if (this.editors.isActive(d.key)) this.editors.revealDiffLine(d.key, line);
   }
 
   private async discard(f: GitFile): Promise<void> {
@@ -680,7 +680,7 @@ class Repo {
     const file = this.status?.files.find((f) => !f.staged && this.full(f.path) === path);
     if (!file) return toast('Enregistrez le fichier pour voir la comparaison');
     await attempt(() => this.diff(file));
-    this.editors.revealDiffLine(line);
+    if (this.diffOpen) this.editors.revealDiffLine(this.diffOpen.key, line);
   }
 
   private async toggleDetail(hash: string, load: () => Promise<{ message?: string; changes: GitChange[] }>): Promise<void> {

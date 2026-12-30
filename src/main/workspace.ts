@@ -267,6 +267,7 @@ export function createWorkspace(host: WorkspaceHost) {
     gitLog: async (at: string, options: { limit?: number; all?: boolean; path?: string; search?: string }) => git.log(await gitRoot(at), options),
     gitCompare: async (at: string, from: string, to: string, fromBase: boolean) => git.compare(await gitRoot(at), from, to, fromBase),
     gitShow: async (at: string, hash: string) => git.show(await gitRoot(at), hash),
+    gitVersionsOf: async (at: string, path: string, limit: number) => git.versionsOf(await gitRoot(at), path, limit),
     gitCherryPick: async (at: string, hash: string) => git.cherryPick(await gitRoot(at), hash),
     gitRevert: async (at: string, hash: string) => git.revert(await gitRoot(at), hash),
     gitBranches: async (at: string) => git.branches(await gitRoot(at)),

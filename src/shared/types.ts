@@ -154,6 +154,10 @@ export interface GitBlameCommit {
   time: number;
   subject: string;
 }
+/** Commit qui a touché un fichier, et ce qu'il y a changé. */
+export interface GitVersion extends GitBlameCommit {
+  change: GitChange;
+}
 export interface GitHunk {
   id: string;
   /** Première ligne et nombre de lignes du côté modifié. */

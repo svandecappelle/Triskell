@@ -209,6 +209,7 @@ debug.onState = (state) => {
   }
 };
 annotations.onOpenChange = (path, line) => void git.openChange(path, line);
+annotations.onHistory = (path) => (showView('git'), void git.showHistory(path));
 annotations.onCommit = (commit, path) => (showView('git'), void git.showCommit(commit, path));
 git.onStatus = (changed) => {
   annotations.update(git.repositories, changed);
@@ -400,6 +401,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
     showView('git');
     return git.showHistory(editors.path);
   } },
+  'git.versions': { label: 'Git : comparer le fichier avec sa version précédente', run: () => annotations.compareVersions() },
   'git.search': { label: 'Git : chercher dans l’historique', run: () => (showView('git'), git.search()) },
   'git.compare': { label: 'Git : comparer deux branches ou commits…', run: () => (showView('git'), git.compare()) },
   'git.nextChange': { label: 'Git : modification ou conflit suivant', keys: 'alt+f5', run: () => editors.goToConflict(1) || annotations.goToChange(1) },

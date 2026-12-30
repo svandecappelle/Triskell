@@ -3839,6 +3839,120 @@ else csv([['requete'], [sql]]);
     expect(errors).toEqual([]);
   });
 
+  test('versions d’un fichier depuis l’éditeur, historique au clic droit, auteurs gardés et cliquables', async (ctx) => {
+    const lines = Array.from({ length: 12 }, (_, i) => `ligne ${i + 1}`);
+    const body = (change: Record<number, string> = {}) => `${lines.map((l, i) => change[i + 1] ?? l).join('\n')}\n`;
+    const root = small({ 'vieux.txt': body() });
+    const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    git('init', '-q', '-b', 'master');
+    for (const [k, v] of [['user.email', 't@example.com'], ['user.name', 'Alice'], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']]) git('config', k, v);
+    const commit = (message: string) => (git('add', '-A'), git('commit', '-qm', message));
+    commit('départ');
+    writeFileSync(join(root, 'vieux.txt'), body({ 2: 'deux' }));
+    commit('retouche');
+    git('mv', 'vieux.txt', 'neuf.txt');
+    writeFileSync(join(root, 'neuf.txt'), body({ 2: 'deux', 9: 'neuf' }));
+    commit('renomme');
+    writeFileSync(join(root, 'long.txt'), Array.from({ length: 3000 }, (_, i) => `l${i + 1}\n`).join(''));
+    commit('long');
+
+    const { page, errors, shot, app, home } = await launch(ctx, root);
+    const soon = <T>(read: () => Promise<T>) => ctx.expect.poll(read, { timeout: 10_000 });
+    const menu = async (label: string) => {
+      await page.locator('.editor-group.focused .view-line').first().click({ button: 'right' });
+      await page.waitForTimeout(400);
+      await page.click(`.monaco-menu .action-label:has-text("${label}")`);
+    };
+    const bar = page.locator('.diff-tools:has(.version)');
+    const label = () => bar.locator('.version').innerText();
+    // Les deux textes de la comparaison affichée.
+    const sides = () => page.evaluate(() => {
+      const model = (window as any).__triskell.editors.groups.find((g: any) => g.active?.key.endsWith('(versions)')).diffEditor.getModel();
+      return [model.original, model.modified].map((m) => m.getValue() as string);
+    });
+    const older = bar.locator('[title="Version plus ancienne"]');
+    const newer = bar.locator('[title="Version plus récente"]');
+
+    // Rien en cours : le dernier commit, renommage compris, puis les précédents.
+    await page.waitForSelector('.status button:has-text("master")');
+    await openFile(page, 'neuf.txt');
+    await menu('Git : comparer avec la version précédente');
+    await soon(label).toContain('renomme · renommé depuis vieux.txt');
+    expect(await sides()).toEqual([body({ 2: 'deux' }), body({ 2: 'deux', 9: 'neuf' })]);
+    expect(await newer.isDisabled()).toBe(true);
+    await older.click();
+    await soon(label).toContain('retouche');
+    expect(await sides()).toEqual([body(), body({ 2: 'deux' })]);
+    await shot('versions');
+    await older.click();
+    await soon(label).toContain('départ');
+    expect(await sides()).toEqual(['', body()]);
+    expect(await older.isDisabled()).toBe(true);
+    expect(await page.locator('.tab').count()).toBe(2);
+    await newer.click();
+    await soon(label).toContain('retouche');
+    await bar.locator('text=Voir le commit').click();
+    await page.waitForSelector('.git-pinned .commit-detail:has-text("retouche")');
+
+    // Texte modifié, même pas enregistré : comparé au dernier commit.
+    await page.click('.tab:has-text("neuf.txt") >> nth=0');
+    await cursor(page, 5);
+    await page.keyboard.press('End');
+    await page.keyboard.type(' bis');
+    await menu('Git : comparer avec la version précédente');
+    await soon(label).toContain('Vos modifications');
+    expect(await sides()).toEqual([body({ 2: 'deux', 9: 'neuf' }), body({ 2: 'deux', 5: 'ligne 5 bis', 9: 'neuf' })]);
+    await older.click();
+    await soon(label).toContain('renomme');
+
+    // Historique du fichier, puis colonne des auteurs, cliquable.
+    await page.click('.tab:has-text("neuf.txt") >> nth=0');
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+s');
+    await menu('Git : historique du fichier');
+    await page.waitForSelector('.git-history button.group:has-text("Historique : neuf.txt")');
+    await page.waitForSelector('.git-history .commit:has-text("départ")');
+    await menu('Git : afficher ou masquer l’auteur de chaque ligne');
+    await page.waitForSelector('.blame-column:has-text("Alice")');
+    await shot('auteurs');
+    await page.locator('.view-line:has-text("deux") .blame-column').click();
+    await page.waitForSelector('.git-pinned .commit-detail:has-text("retouche")');
+
+    // Deux comparaisons côte à côte : chaque barre agit sur la sienne.
+    writeFileSync(join(root, 'neuf.txt'), body({ 1: 'un', 2: 'deux', 9: 'neuf', 12: 'douze' }));
+    await page.locator('.tab:has-text("(versions)")').click();
+    await page.click('.tab:has-text("neuf.txt") >> nth=0');
+    await page.keyboard.press('Control+\\');
+    await page.waitForSelector('.editor-group >> nth=1');
+    await page.locator('.editor-group').first().locator('.tab:has-text("(versions)")').click();
+    await page.locator('.editor-group').nth(1).locator('.view-line').first().click();
+    await page.locator('.git-changes .row:has-text("neuf.txt")').click();
+    const blocks = page.locator('.diff-tools:has-text("Indexer ce bloc")');
+    await blocks.locator('text=sur 2').waitFor();
+    await blocks.locator('[title="Bloc suivant"]').click();
+    await blocks.locator('text=Bloc 2 sur 2').waitFor();
+    await bar.waitFor();
+    await blocks.locator('text=Indexer ce bloc').click();
+    await until(() => git('diff', '--cached').includes('+douze'), 'bloc indexé');
+    expect(git('diff', '--cached')).not.toContain('+un');
+    expect(errors).toEqual([]);
+
+    // La colonne revient au lancement suivant.
+    await app.evaluate(({ app }) => app.quit()).catch(() => {});
+    const again = await launch(ctx, root, { home });
+    await openFile(again.page, 'neuf.txt');
+    await again.page.waitForSelector('.blame-column:has-text("Alice")');
+    // Seules les lignes proches de l'écran la portent, mais elle suit le défilement.
+    await openFile(again.page, 'long.txt');
+    await again.page.waitForSelector('.view-line:has-text("l5") .blame-column');
+    const bare = (line: number) => again.page.evaluate(async (l) => {
+      (window as any).__triskell.editors.editor.revealLineInCenter(l, 1);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return [...document.querySelectorAll('.editor-group .view-line')].filter((v) => /l\d/.test(v.textContent!) && !v.querySelector('.blame-column')).length;
+    }, line);
+    for (const line of [1500, 3000, 1]) expect(await bare(line)).toBe(0);
+  });
+
   test('clic droit dans le code : afficher le fichier dans l’explorateur', async (ctx) => {
     const root = small({ 'a.txt': 'a\n' });
     mkdirSync(join(root, 'un', 'deux'), { recursive: true });

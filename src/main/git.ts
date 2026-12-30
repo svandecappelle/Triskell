@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitComparison, GitFile, GitHunk, GitLines, GitOperation, GitStash, GitStatus } from '../shared/types';
+import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitComparison, GitFile, GitHunk, GitLines, GitOperation, GitStash, GitStatus, GitVersion } from '../shared/types';
 import { exec } from './exec';
 import { join, relative, slash } from './paths';
 
@@ -175,6 +175,17 @@ export async function show(root: string, hash: string): Promise<{ message: strin
       git(root, r.code === 0 ? ['diff', '--name-status', '-z', '-M', `${hash}^1`, hash] : ['diff-tree', '--root', '--no-commit-id', '-r', '--name-status', '-z', hash])),
   ]);
   return { message: message.trim(), changes: parseChanges(raw, `${hash}^1`, hash) };
+}
+
+/** Commits qui ont touché un fichier, renommages suivis, avec le nom qu'il portait alors. */
+export async function versionsOf(root: string, path: string, limit: number): Promise<GitVersion[]> {
+  if ((await exec('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root })).code !== 0) return [];
+  const raw = await git(root, ['log', '-z', '--follow', '--no-merges', '--name-status', `-${limit}`, '--format=%x1e%H%x1f%an%x1f%at%x1f%s%x1f', 'HEAD', '--', path]);
+  return raw.split('\x1e').slice(1).flatMap((r) => {
+    const [hash, author, time, subject, files] = r.split('\x1f');
+    const [change] = parseChanges(files.replace(/^\0\n?/, ''), `${hash}^1`, hash);
+    return change ? [{ hash, author, time: Number(time), subject, change }] : [];
+  });
 }
 
 export const cherryPick = (root: string, hash: string) => git(root, ['cherry-pick', revision(hash)]);
