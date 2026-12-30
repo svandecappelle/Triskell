@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { type AddressInfo, createServer } from 'node:net';
 import type { CoverageReport, Settings, Task, TestEvent, TestItem, TestPurpose, TestState } from '../shared/types';
-import { fillCommand, testCommand } from '../shared/test-command';
+import { fillCommand, functionName, testCommand, wholeFile } from '../shared/test-command';
 import { testLines } from '../shared/test-lines';
 import { Coverage } from './coverage';
 import { perlIncludes } from './debug';
@@ -312,8 +312,9 @@ export async function testTask(root: string, settings: Settings, items: TestItem
   const profile = purpose === 'coverage' ? join(await mkdtemp(join(tmpdir(), 'triskell-cover-')), 'profil') : undefined;
   if (profile) profiles.set(profile, Date.now());
   // Un paquet Go entier : une expression qui accepte tous les noms, quelle que soit la façon dont la commande l'écrit.
-  const filled = fillCommand(name || language !== 'python' ? command : command.replaceAll('::{TestName}', ''), {
-    ...(all ? {} : { File: relative(cwd, file), Dir: relative(cwd, dirname(file)) || '.', TestName: name || (language === 'go' ? '.*' : '') }),
+  const testName = name || (language === 'go' ? '.*' : '');
+  const filled = fillCommand(name || language !== 'python' ? command : wholeFile(command), {
+    ...(all ? {} : { File: relative(cwd, file), Dir: relative(cwd, dirname(file)) || '.', TestName: testName, FunctionName: language === 'python' ? functionName(name) : testName }),
     ...(port && { Port: String(port) }),
     ...(profile && { Profile: profile }),
   }, taskStyle());

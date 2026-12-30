@@ -47,6 +47,9 @@ export function currentCommands(settings: Settings, language: Language, remote: 
   return { command: run?.command ?? '', all: run?.all ?? '', debug: debug?.command ?? '', coverage: coverage?.command ?? '', coverageAll: coverage?.all ?? '' };
 }
 
+/** Paramètres qui désignent un test ou un fichier précis. */
+const PRECISE = /\{(File|Dir|TestName|FunctionName)\}/;
+
 /** Raison de refuser ces commandes, par champ. */
 export function checkCommands(c: TestCommands): Partial<Record<keyof TestCommands, string>> {
   const errors: Partial<Record<keyof TestCommands, string>> = {};
@@ -55,12 +58,12 @@ export function checkCommands(c: TestCommands): Partial<Record<keyof TestCommand
     if (missing.length) errors[key] = `Il manque ${missing.join(' et ')}.`;
   };
   if (!c.command && Object.values(c).some(Boolean)) errors.command = 'Nécessaire dès qu’une autre commande est donnée.';
-  if (c.command && !/\{(File|Dir|TestName)\}/.test(c.command)) errors.command = 'Il manque {File}, {Dir} ou {TestName} : tous les tests seraient lancés à chaque fois.';
+  if (c.command && !PRECISE.test(c.command)) errors.command = 'Il manque {File}, {Dir}, {TestName} ou {FunctionName} : tous les tests seraient lancés à chaque fois.';
   need('debug', '{Port}');
   need('coverage', '{Profile}');
   need('coverageAll', '{Profile}');
   if (c.coverageAll && !c.coverage) errors.coverage = 'Nécessaire avec la couverture de tous les tests.';
-  for (const key of ['all', 'coverageAll'] as const) if (/\{(File|Dir|TestName)\}/.test(c[key])) errors[key] = 'Lance tout : {File}, {Dir} et {TestName} n’ont pas de sens ici.';
+  for (const key of ['all', 'coverageAll'] as const) if (PRECISE.test(c[key])) errors[key] = 'Lance tout : {File}, {Dir}, {TestName} et {FunctionName} n’ont pas de sens ici.';
   return errors;
 }
 

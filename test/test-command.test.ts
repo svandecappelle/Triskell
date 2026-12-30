@@ -103,6 +103,23 @@ test('commande de test : tâche d’un test, d’un paquet, de tout le projet, e
   expect(await testTask(root, { ...config, testCommands: { go: 'outil {Dir} {File}' } }, [inner], false)).toMatchObject({ task: { command: 'outil in in/x_test.go', cwd: join(root, 'svc') }, targets: { 'svc/in': join(root, 'svc', 'in') } });
 });
 
+test('commande de test : {FunctionName}, la fonction seule', async () => {
+  const root = project();
+  const run = async (language: 'go' | 'python', command: string, name: string) => {
+    const file = join(root, language === 'go' ? 'main_test.go' : 'test_app.py');
+    return (await testTask(root, { ...settings(), testCommands: { [language]: command } }, [{ id: 'x', language, target: language === 'go' ? root : file, name, file }], false)).task.command;
+  };
+  // Ni classe, ni paramètres, même si ceux-ci contiennent « :: ».
+  expect(await run('python', 'pytest {File} -k {FunctionName}', 'TestCas::test_a[x::y]')).toBe('pytest test_app.py -k test_a');
+  expect(await run('python', 'pytest {File}::TestCas::{FunctionName}', 'TestCas::test_a')).toBe('pytest test_app.py::TestCas::test_a');
+  expect(await run('python', 'pytest {File} -k {FunctionName}', 'TestCas::TestInterne')).toBe('pytest test_app.py -k TestInterne');
+  // Fichier entier : plus rien ne choisit un test.
+  for (const k of ['::{FunctionName}', ' -k {FunctionName}', ' -k "{FunctionName}"', " -k='{FunctionName}'"]) expect(await run('python', `pytest {File}${k} -v`, '')).toBe('pytest test_app.py -v');
+  // Ailleurs, comme {TestName}.
+  expect(await run('go', "t '^{FunctionName}$'", 'TestX')).toBe("t '^TestX$'");
+  expect(await run('go', "t '^{FunctionName}$'", '')).toBe("t '^.*$'");
+});
+
 test('commande de test : débogage et couverture, choix et paramètres exigés', async () => {
   const root = project();
   const on = (go: any, purpose: 'run' | 'debug' | 'coverage', remote = false) => testCommand({ ...settings(), testCommands: { go, python: go } }, 'go', remote, purpose);

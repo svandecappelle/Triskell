@@ -45,6 +45,8 @@ test('commandes refusées avec leur raison', () => {
   expect(checkCommands(EMPTY)).toEqual({});
   expect(Object.keys(checkCommands(c({ all: 'x' })))).toEqual(['command']);
   expect(checkCommands(c({ command: 'make test' })).command).toContain('{File}');
+  expect(checkCommands(c({ command: 't {FunctionName}' }))).toEqual({});
+  expect(Object.keys(checkCommands(c({ command: 't', all: 'x {FunctionName}' })))).toEqual(['command', 'all']);
   expect(Object.keys(checkCommands(c({ command: 't {Dir}', all: 'x {Dir}', debug: 'd', coverageAll: 'v' })))).toEqual(['debug', 'coverageAll', 'coverage', 'all']);
 });
 

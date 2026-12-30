@@ -429,6 +429,7 @@ La vue Tests indique, pour chaque langage, si c'est votre commande ou le lanceur
 
 - `{File}` : fichier du test. `{Dir}` : son dossier, pour les outils qui refusent un fichier. Les deux partent du dossier du projet, ou du module Go s'il est dans un sous-dossier ; la commande y est lancée.
 - `{TestName}` : nom du test. Pour un paquet Go entier, il vaut `.*` ; pour un fichier Python entier, `::{TestName}` est retiré.
+- `{FunctionName}` : en Python, la fonction seule, sans ses classes ni les paramètres du cas : `test_a` pour `TestCas::test_a[1]`, qui lance donc tous ses cas. Pour une classe, son nom. Pour un fichier entier, `::{FunctionName}` et `-k {FunctionName}` sont retirés. Ailleurs, comme `{TestName}`. Exemple : `pytest -v {File} -k {FunctionName}` ; attention, `-k` cherche ce texte partout dans le nom du test, de sa classe et de son fichier : `test_a` lance aussi `test_ab`, et tout `test_app.py`. Pour un seul test à coup sûr, gardez `{File}::{TestName}`.
 - `all` (facultatif) : lance tous les tests en une fois, sans paramètre. Sinon, la commande est lancée paquet par paquet ou fichier par fichier.
 - Dossier ouvert en SSH : la commande tourne sur le serveur, avec l'environnement du serveur. `remote` (facultatif) règle ce cas : `true` (par défaut) pour la même commande, `false` pour le lanceur intégré, une autre commande, ou un objet avec `command` et `all`.
 - La commande tourne dans un terminal, qui indique la machine et où l'on peut répondre à ses questions. « Arrêter » lui envoie Ctrl+C.

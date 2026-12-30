@@ -81,7 +81,7 @@ export async function openTestSetup(at: string, languages: Language[], onSaved: 
       about ? h('p', { class: 'hint scope-note' }, about, ' ', scope === 'project' && overrides && h('button', { type: 'button', onclick: () => void finish('Ce projet suit les commandes de test globales', () => api.inheritTestCommands(language, at)) }, 'Reprendre les commandes globales')) : '',
       h('div', { class: 'setup-script' }, h('label', {}, 'Modèle ', model), fill),
       ...fields,
-      h('p', { class: 'hint' }, `Paramètres : {File} fichier, {Dir} son dossier, {TestName} nom du test${language === 'go' ? ', {Port} port de Delve, {Profile} fichier de couverture à écrire' : ''}. Tout vider rend la main au lanceur intégré.`),
+      h('p', { class: 'hint' }, `Paramètres : {File} fichier, {Dir} son dossier, {TestName} nom du test${language === 'python' ? ' avec ses classes, {FunctionName} fonction seule' : ''}${language === 'go' ? ', {Port} port de Delve, {Profile} fichier de couverture à écrire' : ''}. Tout vider rend la main au lanceur intégré.`),
     );
     check();
   };

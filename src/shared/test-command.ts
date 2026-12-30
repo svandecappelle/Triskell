@@ -19,11 +19,20 @@ export interface TestValues {
   File: string;
   Dir: string;
   TestName: string;
+  /** Fonction seule, sans ses classes ni les paramètres du cas. */
+  FunctionName: string;
   /** Port libre où Delve doit écouter. */
   Port: string;
   /** Fichier où écrire le profil de couverture. */
   Profile: string;
 }
+
+/** Dernier élément d'un nom pytest : « test_a » pour « TestCas::test_a[1] », « TestCas » pour une classe. */
+export const functionName = (name: string): string => name.replace(/\[[^]*$/, '').split('::').at(-1)!;
+
+/** Commande pytest pour un fichier entier : sans ce qui y choisit un test. */
+export const wholeFile = (command: string): string =>
+  command.replace(/::\{(?:TestName|FunctionName)\}/g, '').replace(/\s+-k(?:\s+|=)?(["']?)\{FunctionName\}\1(?=\s|$)/g, '');
 
 /** Remplace les paramètres, comme {File}, protégés selon les guillemets qui les entourent. */
 export function fillCommand(command: string, values: Partial<TestValues>, style: ShellStyle = 'sh'): string {
@@ -33,7 +42,7 @@ export function fillCommand(command: string, values: Partial<TestValues>, style:
   let out = '';
   for (let i = 0; i < command.length; i++) {
     const c = command[i];
-    const name = /^\{(File|Dir|TestName|Port|Profile)\}/.exec(command.slice(i))?.[1] as keyof TestValues | undefined;
+    const name = /^\{(File|Dir|TestName|FunctionName|Port|Profile)\}/.exec(command.slice(i))?.[1] as keyof TestValues | undefined;
     if (name) {
       const value = values[name];
       if (value === undefined) throw new Error(`Réglages : {${name}} n’a pas de sens dans cette commande de test : ${command}`);

@@ -59,7 +59,7 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
         containers: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], examples: ['podman', 'docker', 'sudo -n docker'], description: 'Programme des conteneurs, avec ses options. Vide : Docker, ou Podman s’il est seul installé.' },
         databases: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], examples: ['psql -h localhost -U moi'] }, description: 'Bases de l’onglet SQL, par nom : la commande psql qui s’y connecte, sans la base ni le mot de passe (~/.pgpass)' },
         tools: { type: 'object' }, lsp: { type: 'object' }, perlInclude: { type: 'array', items: { type: 'string' } }, launch: { type: 'array' }, tasks: { type: 'array' },
-        testCommands: { ...testCommands(true), description: 'Commande qui remplace le lanceur de tests. Paramètres : {File}, {Dir}, {TestName}, et selon le cas {Port} ou {Profile}' },
+        testCommands: { ...testCommands(true), description: 'Commande qui remplace le lanceur de tests. Paramètres : {File}, {Dir}, {TestName}, {FunctionName}, et selon le cas {Port} ou {Profile}' },
         testTemplates: { type: 'object', additionalProperties: testCommands(false), description: 'Modèles proposés par l’assistant des commandes de test, par nom' },
       },
     },
