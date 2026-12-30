@@ -61,10 +61,10 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
   - [ ] essai de la mise à jour avec l'installateur Windows, et du `.deb` avec un vrai mot de passe
 - [ ] **10. Essais en conditions réelles**, jamais faits jusqu'ici :
   - [ ] installation du `.deb`
-  - [ ] gopls
+  - [x] gopls
   - [x] Delve (tout le débogage Go en dépend)
-  - [ ] vrai Windows : fenêtre et installateur, terminaux (PowerShell, Git Bash), charge, corbeille, Delve, SSH avec le client OpenSSH de Windows
-  - [ ] SSH vers un vrai serveur : latence, rebond, mot de passe, code à usage unique
+  - [x] vrai Windows : fenêtre et installateur, terminaux (PowerShell, Git Bash), charge, corbeille, Delve, SSH avec le client OpenSSH de Windows
+  - [x] SSH vers un vrai serveur : latence, rebond, mot de passe, code à usage unique
   - [ ] raccourcis sur un clavier AZERTY : Ctrl+`*`, Ctrl+1, Ctrl+2
 
 ## Déjà fait
