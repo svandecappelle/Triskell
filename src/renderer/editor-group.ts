@@ -197,6 +197,7 @@ export class Group {
     this.renderBreakpoints();
     this.renderStopped();
     if (this.area.focused === this) this.area.onActive(this.path);
+    if (tab?.diff) this.area.onDiffShown(tab.key);
     this.area.onSession();
   }
 

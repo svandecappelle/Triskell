@@ -349,25 +349,28 @@ export async function base(root: string, path: string): Promise<string | null> {
   return r.code === 0 && !r.stdout.includes('\0') ? r.stdout : null;
 }
 
-/** Commit d'origine de chaque ligne du texte donné, enregistré ou non : `lines` renvoie à `commits`. */
-export async function blame(root: string, path: string, text: string): Promise<{ commits: GitBlameCommit[]; lines: number[] }> {
-  const raw = await git(root, ['blame', '--porcelain', '--contents', '-', '--', path], text);
+/** Commit d'origine de chaque ligne du texte donné, enregistré ou non : `lines` renvoie à `commits`, `origins` donne son numéro dans ce commit. */
+export async function blame(root: string, path: string, text: string): Promise<{ commits: GitBlameCommit[]; lines: number[]; origins: number[] }> {
+  const raw = await git(root, ['-c', 'core.quotePath=false', 'blame', '--porcelain', '--contents', '-', '--', path], text);
   const commits: GitBlameCommit[] = [];
   const known = new Map<string, number>();
   const lines: number[] = [];
+  const origins: number[] = [];
   let current = 0;
   for (const l of raw.split('\n')) {
-    const header = /^([0-9a-f]{40,64}) \d+ (\d+)/.exec(l);
+    const header = /^([0-9a-f]{40,64}) (\d+) (\d+)/.exec(l);
     if (header) {
       const hash = /^0+$/.test(header[1]) ? '' : header[1];
-      if (!known.has(hash)) known.set(hash, commits.push({ hash, author: '', time: 0, subject: '' }) - 1);
+      if (!known.has(hash)) known.set(hash, commits.push({ hash, author: '', time: 0, subject: '', path: '' }) - 1);
       current = known.get(hash)!;
-      lines[Number(header[2]) - 1] = current;
+      lines[Number(header[3]) - 1] = current;
+      origins[Number(header[3]) - 1] = Number(header[2]);
     } else if (l.startsWith('author ')) commits[current].author = l.slice(7);
     else if (l.startsWith('author-time ')) commits[current].time = Number(l.slice(12));
     else if (l.startsWith('summary ')) commits[current].subject = l.slice(8);
+    else if (l.startsWith('filename ')) commits[current].path ||= l.slice(9);
   }
-  return { commits, lines };
+  return { commits, lines, origins };
 }
 
 /** Fichiers et dossiers (terminés par « / ») ignorés, relatifs au dossier donné ; vide hors d'un dépôt. */

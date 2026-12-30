@@ -153,6 +153,8 @@ export interface GitBlameCommit {
   author: string;
   time: number;
   subject: string;
+  /** Nom que portait le fichier dans ce commit. */
+  path?: string;
 }
 /** Commit qui a touché un fichier, et ce qu'il y a changé. */
 export interface GitVersion extends GitBlameCommit {

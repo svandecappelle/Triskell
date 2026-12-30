@@ -2059,6 +2059,42 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
+  test('comparaison Git : à jour quand son onglet revient', async (ctx) => {
+    const root = tempDir('triskell-comparaison-');
+    const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    for (const args of [['init', '-q'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'Camille'], ['config', 'commit.gpgsign', 'false']]) git(...args);
+    const write = (text: string) => ['a.txt', 'b.txt'].forEach((name) => writeFileSync(join(root, name), text));
+    write('départ\n');
+    git('add', '-A');
+    git('commit', '-qm', 'départ');
+    write('un\n');
+    const { page, errors } = await launch(ctx, root);
+    const tab = (name: string) => page.locator(`.tab:has-text("${name} (modifications)")`);
+    await page.click('.activity [title="Git"]');
+    for (const name of ['a.txt', 'b.txt']) {
+      await page.locator(`.git-changes .row:has-text("${name}")`).click();
+      await until(async () => (await tab(name).getAttribute('class'))?.includes('active') && (await compared(page)) === 'un\n', `comparaison de ${name}`);
+    }
+    // Les deux comparaisons sont masquées quand leurs fichiers changent, et Git a fini de relire son état.
+    await openFile(page, 'a.txt');
+    write('deux\nlignes\n');
+    await page.locator('.git-changes .row:has-text("b.txt"):has-text("+2")').waitFor();
+    await page.waitForTimeout(1000);
+    for (const name of ['a.txt', 'b.txt']) {
+      await tab(name).click();
+      await until(async () => (await compared(page)) === 'deux\nlignes\n', `${name} à jour`);
+    }
+    // Seule la dernière ouverte garde ses outils, qui agissent sur elle.
+    await page.click('text=Indexer ce bloc');
+    await until(() => git('diff', '--cached', '--name-only') === 'b.txt', 'bloc indexé');
+    // Le fichier n'a plus de modification : la comparaison masquée se ferme à son retour.
+    writeFileSync(join(root, 'a.txt'), 'départ\n');
+    await page.locator('.git-changes .row:has-text("a.txt")').waitFor({ state: 'detached' });
+    await tab('a.txt').click();
+    await tab('a.txt').waitFor({ state: 'detached' });
+    expect(errors).toEqual([]);
+  });
+
   test('Go : définition, références, renommage, survol, symboles et mise en forme', async (ctx) => {
     const root = project();
     mkdirSync(join(root, 'calc'));
@@ -2711,6 +2747,19 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.evaluate(() => (window as any).__triskell.runCommand('git.blameColumn'));
     await page.waitForSelector('.blame-column:has-text("Camille")');
     await shot('git-marge');
+    // L'identifiant ouvre le commit et ce qu'il a changé dans ce fichier, à la ligne d'origine ; la ligne modifiée n'en a pas.
+    const first = git('rev-list', '--max-parents=0', 'HEAD').slice(0, 7);
+    await until(async () => [...new Set(await page.locator('.blame-commit').allTextContents())].join() === first, 'identifiants');
+    await page.locator('.blame-commit').first().click();
+    await page.waitForSelector(`.tab.active:has-text("app.py (${first})")`);
+    await page.locator('.git-pinned .commit-detail:has-text("départ")').waitFor();
+    expect(await compared(page)).toBe(FILES['app.py']);
+    expect(await page.evaluate(() => {
+      const { editors } = (window as any).__triskell;
+      return editors.diffLine(editors.focused.active.key);
+    })).toBe(2);
+    await shot('git-commit-ligne');
+    await page.locator('.tab', { hasText: /^\s*app\.py\s*$/ }).click();
     await page.evaluate(() => (window as any).__triskell.runCommand('git.blameColumn'));
     await until(async () => (await page.locator('.blame-column').count()) === 0, 'colonne masquée');
 

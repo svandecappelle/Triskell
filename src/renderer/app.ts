@@ -210,7 +210,7 @@ debug.onState = (state) => {
 };
 annotations.onOpenChange = (path, line) => void git.openChange(path, line);
 annotations.onHistory = (path) => (showView('git'), void git.showHistory(path));
-annotations.onCommit = (commit, path) => (showView('git'), void git.showCommit(commit, path));
+annotations.onCommit = (commit, path, line) => (showView('git'), void git.showCommit(commit, path, line));
 git.onStatus = (changed) => {
   annotations.update(git.repositories, changed);
   explorer.setGit(git.repositories.map((r) => r.status));

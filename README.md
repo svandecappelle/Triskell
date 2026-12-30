@@ -496,7 +496,7 @@ Vue **Tests**, bouton « avec la couverture » : pour tout le projet, un fichier
 - **Dans l'éditeur** : lignes ajoutées, modifiées et supprimées dans la marge (cliquer pour comparer, Alt+F5 pour la suivante), auteur de la ligne courante. Au clic droit dans le code, ou dans la palette :
   - **Comparer avec la version précédente** : vos modifications en cours, enregistrées ou non, face au dernier commit ; sans modification, ce que le dernier commit du fichier a changé. Les flèches au-dessus passent d'une version à l'autre, renommages compris.
   - **Historique du fichier** : ses commits, dans la vue Git.
-  - **Afficher ou masquer l'auteur de chaque ligne** : colonne à gauche du code, gardée d'un lancement à l'autre. Cliquer sur un nom ouvre son commit.
+  - **Afficher ou masquer l'auteur de chaque ligne** : colonne à gauche du code, gardée d'un lancement à l'autre. Cliquer sur un nom montre son commit ; cliquer sur l'identifiant ouvre aussi ce qu'il a changé dans le fichier.
 
 Triskell ne force jamais un envoi (`push --force`).
 

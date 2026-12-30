@@ -80,6 +80,8 @@ export class EditorArea {
   onActive: (path: string | null) => void = () => {};
   onCursor: () => void = () => {};
   onDiffCursor: () => void = () => {};
+  /** Une comparaison vient à l'écran, par son onglet ou par la fermeture d'un autre. */
+  onDiffShown: (key: string) => void = () => {};
   onBreakpoints: (path: string) => void = () => {};
   onSaved: (path: string) => void = () => {};
   /** Adresse web cliquée dans un aperçu. */
@@ -540,7 +542,6 @@ export class EditorArea {
   }
 
   // ---- comparaisons ----
-  /** Côté qui montre la comparaison dotée d'outils, sinon une comparaison quelconque. */
   /** Côté droit de la comparaison affichée sous cette clé : il peut y en avoir une de chaque côté. */
   private diffEditorOf(key: string): monaco.editor.IStandaloneCodeEditor {
     const group = this.groups.find((g) => g.active?.key === key) ?? this.current;
@@ -556,6 +557,7 @@ export class EditorArea {
     editor.revealLineInCenter(Math.max(1, line));
   }
   isActive = (key: string) => this.groups.some((g) => g.active?.key === key);
+  hasTab = (key: string) => this.groups.some((g) => g.tabs.some((t) => t.key === key));
   closeDiff(key: string): void {
     for (const g of [...this.groups]) for (const t of g.tabs.filter((x) => x.key === key)) this.close(t, g);
   }
