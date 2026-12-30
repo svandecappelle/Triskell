@@ -13,7 +13,7 @@ beforeAll(async () => {
   process.env.XDG_CACHE_HOME = tempDir('triskell-cache-');
   analyzer = new Analyzer(go, join(__dirname, '..', 'resources', 'go'));
   await analyzer.helper(tempDir('triskell-go-'));
-}, 60_000);
+}, 240_000);
 
 const PORTS = 'package ports\n\nimport (\n\t"context"\n\t"time"\n)\n\ntype Tache struct{ ID int }\n\ntype Depot interface {\n\tLire(ctx context.Context, id int) (*Tache, error)\n\tEcrire(context.Context, *Tache, ...time.Duration) error\n}\n\ntype scelle interface{ f() }\n\ntype Scelle interface{ f() }\n\ntype Nombre interface{ ~int | ~string }\n';
 function setup(files: Record<string, string>) {

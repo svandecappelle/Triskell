@@ -1,13 +1,17 @@
 /** Règles propres à Windows, vérifiables sur tous les systèmes. */
-import { expect, test } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { parseWindows } from '../src/main/load';
-import { pathsOf } from '../src/main/paths';
+import { delimiter, join, pathsOf, WINDOWS } from '../src/main/paths';
+import { gitShell, terminalProgram } from '../src/main/shells';
 import { batch } from '../src/main/spawn';
 import { fileLinks } from '../src/shared/file-links';
 import { chain, commandLine, enter, quoteFor, withEnv } from '../src/shared/shell';
 import { fillCommand } from '../src/shared/test-command';
 import { templates } from '../src/shared/test-setup';
 import { DEFAULTS } from '../src/main/settings';
+import { tempDir } from './fixture';
 
 test('chemins : une seule écriture, avec « / » et une lettre de lecteur majuscule', () => {
   const p = pathsOf(true);
@@ -65,10 +69,25 @@ test('PowerShell : commandes de test', () => {
   expect(fill('t "C:\\" {TestName}', 'a b')).toBe("t \"C:\\\" 'a b'");
 });
 
-test('commandes habituelles : « python » sous Windows', () => {
-  const commands = (windows: boolean) => templates(DEFAULTS, 'python', windows).at(-1)!.commands.all;
+test('commandes habituelles : « python » et « prove.bat » sous Windows', () => {
+  const commands = (windows: boolean, language: 'python' | 'perl' = 'python') => templates(DEFAULTS, language, windows).at(-1)!.commands.all;
+  expect([commands(true, 'perl'), commands(false, 'perl')]).toEqual(['prove.bat -lvr t', 'prove -lvr t']);
   expect(commands(true)).toBe('python -m pytest -v');
   expect(commands(false)).toBe('python3 -m pytest -v');
+});
+
+test.runIf(WINDOWS && gitShell())('tâches : le Perl de l’utilisateur passe avant celui de Git', () => {
+  const dir = join(tempDir('triskell-perl-'), "l'été perl");
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'perl.cmd'), '@echo le mien %*\r\n');
+  const run = () => {
+    const { file, args } = terminalProgram(DEFAULTS, { name: '', source: 'test', command: 'prove.bat a.t', cwd: dir });
+    return execFileSync(file, args, { encoding: 'utf8', cwd: tempDir('triskell-perl-') }).trim();
+  };
+  vi.stubEnv('PATH', `${process.env.PATH}${delimiter}${dir}`);
+  onTestFinished(() => void vi.unstubAllEnvs());
+  writeFileSync(join(dir, 'prove.bat'), '@perl prove %*\r\n');
+  expect(run()).toBe('le mien prove a.t');
 });
 
 test('emplacements cliquables avec une lettre de lecteur', () => {

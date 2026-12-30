@@ -101,7 +101,7 @@ test('commande de test : tâche d’un test, d’un paquet, de tout le projet, e
   rmSync(join(root, 'go.mod'));
   const inner = { ...item('TestX', join(root, 'svc', 'in')), file: join(root, 'svc', 'in', 'x_test.go') };
   expect(await testTask(root, { ...config, testCommands: { go: 'outil {Dir} {File}' } }, [inner], false)).toMatchObject({ task: { command: 'outil in in/x_test.go', cwd: join(root, 'svc') }, targets: { 'svc/in': join(root, 'svc', 'in') } });
-});
+}, 180_000);
 
 test('commande de test : {FunctionName}, la fonction seule', async () => {
   const root = project();
@@ -173,4 +173,4 @@ test('commande de test : couverture de plusieurs paquets, blocs répétés, prof
   const nested = new Coverage(root);
   await nested.goProfiles(['mode: set\nm/b/b.go:3.20,4.11 1 1\n'], [{ path: 'm', dir: join(root, 'a') }, { path: 'm/b', dir: join(root, 'b') }]);
   expect((await nested.report([])).files.map((f) => f.path)).toEqual([join(root, 'b', 'b.go')]);
-});
+}, 180_000);

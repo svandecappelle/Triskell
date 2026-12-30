@@ -8,11 +8,12 @@ import { tempDir } from './fixture';
 
 const go = join(execFileSync('go', ['env', 'GOROOT'], { encoding: 'utf8' }).trim(), 'bin', exe('go'));
 let analyzer: Analyzer;
-beforeAll(() => {
+beforeAll(async () => {
   process.env.GOCACHE = execFileSync(go, ['env', 'GOCACHE'], { encoding: 'utf8' }).trim();
   process.env.XDG_CACHE_HOME = tempDir('triskell-cache-');
   analyzer = new Analyzer(go, join(__dirname, '..', 'resources', 'go'));
-});
+  await analyzer.helper(tempDir('triskell-go-'));
+}, 240_000);
 
 const FILES: Record<string, string> = {
   'go.mod': 'module ex\n\ngo 1.24\n',

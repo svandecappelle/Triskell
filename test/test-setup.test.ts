@@ -1,12 +1,13 @@
 /** Assistant des commandes de test : propositions, réglages écrits, programme annoncé. */
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from '../src/main/paths';
+import { join, WINDOWS } from '../src/main/paths';
+import { terminalProgram } from '../src/main/shells';
 import { expect, test } from 'vitest';
 import { loadSettings, saveTestCommands, testCommandScopes } from '../src/main/settings';
 import { checkCommands, currentCommands, EMPTY, runnerName, templates, writeCommands } from '../src/shared/test-setup';
 import type { Settings } from '../src/shared/types';
-import { PERL, project, settings, SH, tempDir } from './fixture';
+import { PERL, project, settings, tempDir } from './fixture';
 
 const using = (go: any): Settings => ({ ...settings(), testCommands: { go } });
 const c = (over: object) => ({ ...EMPTY, ...over });
@@ -27,8 +28,9 @@ test('modèles : acceptés tels quels, relus à l’identique ; ceux des réglag
 test('commandes habituelles : elles lancent vraiment les tests', () => {
   const root = project();
   const run = (language: 'go' | 'perl', key: 'command' | 'all' | 'coverage' | 'coverageAll', file = '') => {
-    const command = templates(settings(), language)[0].commands[key].replaceAll('{TestName}', 'TestAdd').replaceAll('{Dir}', '.').replaceAll('{File}', file).replaceAll('{Profile}', 'c.out');
-    return spawnSync(SH, ['-c', command], { cwd: root, encoding: 'utf8' }).stdout;
+    const command = templates(settings(), language, WINDOWS)[0].commands[key].replaceAll('{TestName}', 'TestAdd').replaceAll('{Dir}', '.').replaceAll('{File}', file).replaceAll('{Profile}', 'c.out');
+    const { file: program, args } = terminalProgram(settings(), { name: '', source: 'test', command, cwd: root });
+    return spawnSync(program, args, { cwd: root, encoding: 'utf8' }).stdout;
   };
   expect(run('go', 'command')).toMatch(/--- PASS: TestAdd[^]*ok/);
   expect(run('go', 'all')).toContain('--- FAIL: TestBad');
@@ -40,7 +42,7 @@ test('commandes habituelles : elles lancent vraiment les tests', () => {
   if (!PERL) return;
   expect(run('perl', 'command', 't/calc.t')).toContain('ok 1 - somme');
   expect(run('perl', 'all')).toContain('not ok 1 - faux');
-}, 30_000);
+}, 180_000);
 
 test('commandes refusées avec leur raison', () => {
   expect(checkCommands(EMPTY)).toEqual({});

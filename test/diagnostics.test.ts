@@ -57,7 +57,7 @@ test('Perl : fonctions introuvables, sans fausse alerte sur le code dynamique', 
     writeFileSync(join(root, name), code);
     const r = spawnSync('perl', ['-I', join(__dirname, '..', 'resources', 'perl'), '-MTriskellLib', '-c', name], { cwd: root, encoding: 'utf8' });
     expect(r.stdout).toBe('');
-    return r.stderr.split('\n').filter((l) => l.includes('introuvable')).map((l) => l.replace(/.*introuvable : /, ''));
+    return r.stderr.split(/\r?\n/).filter((l) => l.includes('introuvable')).map((l) => l.replace(/.*introuvable : /, ''));
   };
   expect(check('ko.pl', [
     'use strict; use lib "lib"; use Calc; use List::Util qw(sum);',

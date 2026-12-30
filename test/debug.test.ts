@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readlinkSync } from 'node:fs';
-import { dirname, join } from '../src/main/paths';
+import { dirname, join, WINDOWS } from '../src/main/paths';
 import { beforeAll, expect, test as base, type TestContext } from 'vitest';
 import { debugPlan, type DebugRequest, preflight } from '../src/main/debug';
 import { Processes } from '../src/main/processes';
@@ -124,10 +124,13 @@ testIf(PERL)('Perl : arrêt sur la première ligne, erreur de syntaxe, pause d�
   expect(a.log.top.line).toBe(1);
   await a.c.resume('continue');
   await sleep(200);
-  await a.c.pause();
-  await a.stop(2);
-  expect(a.log.reason).toBe('pause');
-  expect(Number((await a.vars()).$n.value)).toBeGreaterThan(0);
+  if (WINDOWS) await expect(a.c.pause()).rejects.toThrow('Pause impossible en Perl sous Windows');
+  else {
+    await a.c.pause();
+    await a.stop(2);
+    expect(a.log.reason).toBe('pause');
+    expect(Number((await a.vars()).$n.value)).toBeGreaterThan(0);
+  }
   await a.c.stop();
   const b = await session(ctx, root, { language: 'perl', program: 'faux.pl' }, new Map());
   await expect(b.started).rejects.toThrow('syntax error');

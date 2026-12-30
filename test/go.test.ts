@@ -3,17 +3,22 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, exe, join, realpath, WINDOWS } from '../src/main/paths';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { Analyzer, byteOffset, format, type NavigateAction } from '../src/go-lsp/analyze';
+import { exec } from '../src/main/exec';
 import { checkPackage, gofmt } from '../src/go-lsp/check';
 import { script, tempDir } from './fixture';
 
+/** Fichier réservé à une autre plateforme que celle des tests. */
+const ELSEWHERE = WINDOWS ? 'm_linux.go' : 'm_windows.go';
 const go = join(execFileSync('go', ['env', 'GOROOT'], { encoding: 'utf8' }).trim(), 'bin', exe('go'));
 let analyzer: Analyzer;
-beforeAll(() => {
+beforeAll(async () => {
   // Garde le cache de compilation de Go, que XDG_CACHE_HOME déplacerait.
   process.env.GOCACHE = execFileSync(go, ['env', 'GOCACHE'], { encoding: 'utf8' }).trim();
   process.env.XDG_CACHE_HOME = tempDir('triskell-cache-');
   analyzer = new Analyzer(go, join(__dirname, '..', 'resources', 'go'));
-});
+  // Sur une machine neuve, compiler l'aide et la bibliothèque standard dépasse le délai d'un test.
+  await Promise.all([analyzer.helper(tempDir('triskell-go-')), exec(go, ['list', '-deps', '-test', '-export', 'net/http', 'testing'])]);
+}, 240_000);
 
 const TYPES = `package main
 
@@ -184,7 +189,7 @@ func (p *Pile[T]) Empiler(v T) { p.hauts = append(p.hauts, v) }
 `,
   'm/interne_test.go': 'package m\n\nimport "testing"\n\nfunc TestAide(t *testing.T) { _ = aide(); var p Pile[int]; p.Empiler(1) }\n',
   'm/externe_test.go': 'package m_test\n\nimport ("fmt"; "testing"; "ex/m")\n\nfunc TestTotal(t *testing.T) { _ = m.Total; m.Rond{}.Aire(); _ = fmt.Sprint(m.Rond{}) }\n',
-  'm/m_windows.go': 'package m\n\nvar _ = aide()\n',
+  [`m/${ELSEWHERE}`]: 'package m\n\nvar _ = aide()\n',
 };
 
 /** `where` : « fichier texte|avec curseur ». Rend « fichier:ligne:colonne ». */
@@ -299,7 +304,7 @@ describe.concurrent('navigation Go sans gopls', () => {
   });
 
   test('avertissements : fichiers d’une autre plateforme, interface perdue en silence', async () => {
-    expect((await nav('rename', 'm/m.go func ai|de', { newName: 'secours' })).warnings).toEqual([expect.stringContaining('m_windows.go')]);
+    expect((await nav('rename', 'm/m.go func ai|de', { newName: 'secours' })).warnings).toEqual([expect.stringContaining(ELSEWHERE)]);
     const files = { 'a.go': 'package main\n\nimport "fmt"\n\ntype A int\n\nfunc (A) String() string { return "" }\n\nfunc a() { fmt.Println(A(1)) }\n' };
     expect((await nav('rename', 'a.go Str|ing()', { files, newName: 'Texte' })).warnings).toEqual([expect.stringContaining('fmt.Stringer')]);
     const broken = { 'b.go': 'package main\n\nfunc b() { rien() }\n' };
@@ -317,8 +322,8 @@ describe.concurrent('navigation Go sans gopls', () => {
     writeFileSync(join(root, 'a.go'), alone['seul/a.go']);
     const at = alone['seul/a.go'].indexOf('v :=');
     expect((await analyzer.navigate('references', join(root, 'a.go'), at, new Map([[join(root, 'a.go'), alone['seul/a.go']]]), root)).locations).toHaveLength(2);
-    const windows = await nav('definition', 'm/m_windows.go var |_ = aide', {});
-    expect(windows.at).toEqual(['m/m_windows.go:3:5']);
+    const elsewhere = await nav('definition', `m/${ELSEWHERE} var |_ = aide`, {});
+    expect(elsewhere.at).toEqual([`m/${ELSEWHERE}:3:5`]);
   });
 
   test('survol et plan du fichier', async () => {

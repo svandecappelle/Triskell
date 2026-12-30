@@ -30,8 +30,8 @@ const USUAL: Record<Language, TestCommands> = {
 export function templates(settings: Settings, language: Language, windows = false): { name: string; commands: TestCommands }[] {
   const own = Object.entries(settings.testTemplates ?? {}).filter(([, t]) => t?.[language])
     .map(([name, t]) => ({ name, commands: currentCommands({ ...settings, testCommands: { [language]: t[language] } }, language, false) }));
-  // Sous Windows, Python s'appelle « python ».
-  const usual = !windows ? USUAL[language] : (Object.fromEntries(Object.entries(USUAL[language]).map(([k, v]) => [k, v.replace(/^python3 /, 'python ')])) as unknown as TestCommands);
+  // Sous Windows, Python s'appelle « python », et sh ne trouve « prove » qu'avec son extension.
+  const usual = !windows ? USUAL[language] : (Object.fromEntries(Object.entries(USUAL[language]).map(([k, v]) => [k, v.replace(/^python3 /, 'python ').replace(/^prove /, 'prove.bat ')])) as unknown as TestCommands);
   return [...own, { name: 'Commandes habituelles', commands: usual }];
 }
 

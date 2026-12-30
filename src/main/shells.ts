@@ -1,8 +1,9 @@
 /** Shells du poste : celui des terminaux, et celui qui lit les tâches et les commandes de test. */
 import { existsSync } from 'node:fs';
 import type { ShellStyle } from '../shared/shell';
+import { quote } from '../shared/text';
 import type { Settings, Task } from '../shared/types';
-import { basename, dirname, join, native, slash, WINDOWS } from './paths';
+import { basename, delimiter, dirname, join, native, slash, WINDOWS } from './paths';
 import { type Program, program } from './spawn';
 import { which } from './which';
 
@@ -36,6 +37,17 @@ export const taskStyle = (): ShellStyle => (!WINDOWS || gitShell() ? 'sh' : 'pow
 /** PowerShell reçoit la commande encodée : rien n'y est à protéger. Le code de sortie est celui du dernier programme. */
 export const encoded = (command: string) => Buffer.from(`$ProgressPreference = 'SilentlyContinue'; ${command}\n$ok = $?; if ($LASTEXITCODE) { exit $LASTEXITCODE }; if (-not $ok) { exit 1 }`, 'utf16le').toString('base64');
 
+/**
+ * Le sh de Git fait passer ses programmes avant ceux du poste, dont un Perl qui ne sait pas lancer prove.bat.
+ * Rend de quoi remettre devant le Perl de l'utilisateur, s'il en a installé un complet, comme Strawberry Perl.
+ */
+function ownPerl(): string {
+  for (const dir of (process.env.PATH ?? '').split(delimiter).map((d) => slash(d.replace(/^"|"$/g, '')))) {
+    if (/^[A-Z]:\//.test(dir) && which(join(dir, 'perl')) && existsSync(join(dir, 'prove.bat'))) return `PATH=${quote(`/${dir[0].toLowerCase()}${dir.slice(2)}`)}:"$PATH"; `;
+  }
+  return '';
+}
+
 /** Ce qu'un terminal du poste doit lancer. */
 export function terminalProgram(settings: Settings, task?: Task): Program {
   if (!task) {
@@ -49,5 +61,5 @@ export function terminalProgram(settings: Settings, task?: Task): Program {
     return program(command, args);
   }
   const sh = gitShell();
-  return sh ? { file: native(sh), args: ['-c', task.command] } : { file: native(powershell()), args: ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded(task.command)] };
+  return sh ? { file: native(sh), args: ['-c', `${ownPerl()}${task.command}`] } : { file: native(powershell()), args: ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded(task.command)] };
 }
