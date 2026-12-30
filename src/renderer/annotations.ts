@@ -9,6 +9,7 @@ import { toast } from './ui';
 
 const NBSP = '\u00a0';
 const AUTHOR_WIDTH = 16;
+const HASH_WIDTH = 7;
 type Model = monaco.editor.ITextModel;
 
 /** Choix communs aux deux côtés. */
@@ -17,7 +18,8 @@ const shown = { inline: localStorage.getItem('blame-inline') !== 'off', column: 
 /** Un même réglage et un même état Git pour chaque côté de l'éditeur. */
 export class Annotations {
   onOpenChange: (path: string, line: number) => void = () => {};
-  onCommit: (commit: GitBlameCommit, path: string) => void = () => {};
+  /** `line` : montrer aussi ce que le commit a changé dans ce fichier, à cette ligne. */
+  onCommit: (commit: GitBlameCommit, path: string, line?: number) => void = () => {};
   private repositories: Repository[] = [];
   private readonly sides: Side[] = [];
 
@@ -54,7 +56,7 @@ class Side {
   /** Lignes du fichier dans l'index ; absent s'il n'est pas suivi. */
   private base?: { model: Model; lines: string[] };
   private changes: LineChange[] = [];
-  private blame?: { model: Model; version: number; commits: GitBlameCommit[]; lines: number[] };
+  private blame?: { model: Model; version: number; commits: GitBlameCommit[]; lines: number[]; origins: number[] };
   private readonly marks: monaco.editor.IEditorDecorationsCollection;
   private readonly inline: monaco.editor.IEditorDecorationsCollection;
   private readonly column: monaco.editor.IEditorDecorationsCollection;
@@ -75,8 +77,10 @@ class Side {
     });
     editor.onDidChangeCursorPosition(() => this.drawInline());
     editor.onMouseDown((e) => {
-      if (!e.event.leftButton || !e.target.element?.classList.contains('git-mark') || !e.target.position || !group.path) return;
-      owner.onOpenChange(group.path, e.target.position.lineNumber);
+      const { element, position } = e.target;
+      if (!e.event.leftButton || !element || !position || !group.path) return;
+      if (element.classList.contains('git-mark')) owner.onOpenChange(group.path, position.lineNumber);
+      else if (element.classList.contains('blame-commit')) this.openChanges(position.lineNumber);
     });
     const action = (id: string, label: string, order: number, run: () => unknown) => editor.addAction({ id, label, contextMenuGroupId: '9_git', contextMenuOrder: order, run: () => void run() });
     action('triskell.lineCommit', 'Git : voir le commit de cette ligne', 1, () => this.openCommit());
@@ -180,15 +184,21 @@ class Side {
       const name = hash ? author : 'Non validé';
       return `${(name.length > AUTHOR_WIDTH ? `${name.slice(0, AUTHOR_WIDTH - 1)}…` : name).padEnd(AUTHOR_WIDTH)} ${hash ? new Date(time * 1000).toLocaleDateString('fr', { day: '2-digit', month: '2-digit', year: '2-digit' }) : ''.padEnd(8)} `;
     };
-    const blank = NBSP.repeat(AUTHOR_WIDTH + 10);
-    this.column.set(b.lines.map((c, i) => ({
-      range: new monaco.Range(i + 1, 1, i + 1, 1),
-      options: {
-        showIfCollapsed: true,
-        // Seule la première ligne d'un même commit porte son nom.
-        before: { content: c === b.lines[i - 1] ? blank : label(b.commits[c]).replaceAll(' ', NBSP), inlineClassName: 'blame-column', cursorStops: monaco.editor.InjectedTextCursorStops.None },
-      },
-    })));
+    const cursorStops = monaco.editor.InjectedTextCursorStops.None;
+    this.column.set(b.lines.map((c, i) => {
+      const commit = b.commits[c];
+      // Seule la première ligne d'un même commit porte son identifiant et son nom.
+      const first = c !== b.lines[i - 1];
+      const named = first && !!commit.hash;
+      return {
+        range: new monaco.Range(i + 1, 1, i + 1, 1),
+        options: {
+          showIfCollapsed: true,
+          before: { content: named ? commit.hash.slice(0, HASH_WIDTH) : NBSP.repeat(HASH_WIDTH), inlineClassName: named ? 'blame-column blame-commit' : 'blame-column', cursorStops },
+          after: { content: NBSP + (first ? label(commit).replaceAll(' ', NBSP) : NBSP.repeat(AUTHOR_WIDTH + 10)), inlineClassName: 'blame-column', cursorStops },
+        },
+      };
+    }));
   }
 
   private drawInline(): void {
@@ -207,6 +217,12 @@ class Side {
   redraw(): void {
     this.drawBlame();
     this.scheduleBlame(0);
+  }
+
+  /** Montre le commit de cette ligne et ce qu'il a changé dans le fichier. */
+  private openChanges(line: number): void {
+    const commit = this.commitAt(line);
+    if (commit?.hash) this.owner.onCommit(commit, this.group.path!, this.blame!.origins[line - 1]);
   }
 
   async openCommit(): Promise<void> {

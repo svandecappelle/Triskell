@@ -110,6 +110,7 @@ button.group:hover { background: var(--hover); }
 .git-deleted.git-top::after { bottom: auto; top: -4px; }
 .monaco-editor .blame-inline { color: var(--muted) !important; opacity: 0.85; font-style: italic; }
 .monaco-editor .blame-column { color: var(--muted) !important; }
+.monaco-editor .blame-commit { color: var(--accent) !important; cursor: pointer; } .monaco-editor .blame-commit:hover { text-decoration: underline; }
 .diff-bar { padding: 4px 10px; border-bottom: 1px solid var(--line); background: var(--side); }
 .diff-tools { white-space: nowrap; overflow-x: auto; scrollbar-width: none; display: flex; align-items: center; gap: 6px; } .diff-tools button:not(.icon-button) { padding: 1px 8px; }
 .s-A, .s-new { color: var(--ok); } .s-D, .s-U { color: var(--error); }

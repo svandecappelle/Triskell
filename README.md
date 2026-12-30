@@ -491,7 +491,7 @@ Vue **Tests**, bouton « avec la couverture » : pour tout le projet, un fichier
   - Pendant un rebasage, la gauche est la branche d'arrivée et la droite votre commit : les titres le rappellent.
   - Fichier binaire, ou supprimé d'un côté : garder une version entière avec les flèches de la liste.
 
-- **Dans l'éditeur** : lignes ajoutées, modifiées et supprimées dans la marge (cliquer pour comparer, Alt+F5 pour la suivante), auteur de la ligne courante. Clic droit pour voir son commit ou l'auteur de chaque ligne.
+- **Dans l'éditeur** : lignes ajoutées, modifiées et supprimées dans la marge (cliquer pour comparer, Alt+F5 pour la suivante), auteur de la ligne courante. Clic droit pour voir son commit ou l'auteur de chaque ligne. À côté des auteurs, cliquer sur l'identifiant d'un commit montre ce qu'il a changé.
 
 Triskell ne force jamais un envoi (`push --force`).
 

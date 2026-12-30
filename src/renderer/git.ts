@@ -577,14 +577,23 @@ class Repo {
     ];
   }
 
-  async showCommit(commit: GitBlameCommit): Promise<void> {
+  /** `line` : ouvre aussi la comparaison du fichier d'où vient ce commit, à cette ligne. */
+  async showCommit(commit: GitBlameCommit, line?: number): Promise<void> {
     const detail = await attempt(() => this.git.gitShow(commit.hash));
     if (!detail) return;
     this.details.set(commit.hash, detail);
     this.pinned = commit;
     this.collapsed.delete('pinned');
+    const change = line && detail.changes.find((c) => c.path === commit.path);
+    if (change) await attempt(async () => this.editors.revealDiffLine(line, await this.openCommitted(change, commit.hash.slice(0, 7))));
     await this.refresh();
     this.body.querySelector('.git-pinned')?.scrollIntoView({ block: 'start' });
+  }
+
+  /** Compare un fichier avant et après un commit ou une remise ; rend la clé de l'onglet. */
+  private async openCommitted(c: GitChange, label: string): Promise<string> {
+    const [before, after] = await Promise.all([c.status === 'A' ? '' : this.git.gitContent(c.before, c.from), c.status === 'D' ? '' : this.git.gitContent(c.after, c.path)]);
+    return this.editors.openDiff(this.full(c.path), `${basename(c.path)} (${label})`, before, after);
   }
 
   /** Compare un fichier à l'index, à partir d'une ligne. */
@@ -608,10 +617,7 @@ class Repo {
   private detail({ message, changes }: { message?: string; changes: GitChange[] }, by: string, label: string): HTMLElement {
     return h('div', { class: 'commit-detail' },
       message !== undefined && h('p', {}, message), h('small', { class: 'hint-inline' }, by),
-      ...changes.map((c) => this.row({ title: `${LABELS[c.status] ?? c.status} : ${c.from === c.path ? '' : `${c.from} → `}${c.path}` }, () => void attempt(async () => {
-        const [before, after] = await Promise.all([c.status === 'A' ? '' : this.git.gitContent(c.before, c.from), c.status === 'D' ? '' : this.git.gitContent(c.after, c.path)]);
-        this.editors.openDiff(this.full(c.path), `${basename(c.path)} (${label})`, before, after);
-      }), h('span', { class: `git-status s-${c.status}` }, c.status), h('span', {}, basename(c.path)), h('small', {}, c.path.includes('/') ? dirname(c.path) : ''))));
+      ...changes.map((c) => this.row({ title: `${LABELS[c.status] ?? c.status} : ${c.from === c.path ? '' : `${c.from} → `}${c.path}` }, () => void attempt(() => this.openCommitted(c, label)), h('span', { class: `git-status s-${c.status}` }, c.status), h('span', {}, basename(c.path)), h('small', {}, c.path.includes('/') ? dirname(c.path) : ''))));
   }
 
   private commitMenu(e: MouseEvent, c: GitCommit): void {
@@ -862,7 +868,7 @@ export class GitView {
     return run(repo);
   }
   showHistory = (path: string) => this.with(path, (r) => r.showHistory(path));
-  showCommit = (commit: GitBlameCommit, path: string) => this.with(path, (r) => r.showCommit(commit));
+  showCommit = (commit: GitBlameCommit, path: string, line?: number) => this.with(path, (r) => r.showCommit(commit, line));
   openChange = (path: string, line: number) => this.with(path, (r) => r.openChange(path, line));
   switchBranch = () => this.current?.switchBranch();
   fetch = () => this.current?.fetch();

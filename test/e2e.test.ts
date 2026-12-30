@@ -2747,6 +2747,16 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.evaluate(() => (window as any).__triskell.runCommand('git.blameColumn'));
     await page.waitForSelector('.blame-column:has-text("Camille")');
     await shot('git-marge');
+    // L'identifiant ouvre le commit et ce qu'il a changé dans ce fichier, à la ligne d'origine ; la ligne modifiée n'en a pas.
+    const first = git('rev-list', '--max-parents=0', 'HEAD').slice(0, 7);
+    await until(async () => [...new Set(await page.locator('.blame-commit').allTextContents())].join() === first, 'identifiants');
+    await page.locator('.blame-commit').first().click();
+    await page.waitForSelector(`.tab.active:has-text("app.py (${first})")`);
+    await page.locator('.git-pinned .commit-detail:has-text("départ")').waitFor();
+    expect(await compared(page)).toBe(FILES['app.py']);
+    expect(await page.evaluate(() => (window as any).__triskell.editors.diffLine())).toBe(2);
+    await shot('git-commit-ligne');
+    await page.locator('.tab', { hasText: /^\s*app\.py\s*$/ }).click();
     await page.evaluate(() => (window as any).__triskell.runCommand('git.blameColumn'));
     await until(async () => (await page.locator('.blame-column').count()) === 0, 'colonne masquée');
 

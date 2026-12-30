@@ -144,6 +144,8 @@ export interface GitBlameCommit {
   author: string;
   time: number;
   subject: string;
+  /** Nom que portait le fichier dans ce commit. */
+  path: string;
 }
 export interface GitHunk {
   id: string;

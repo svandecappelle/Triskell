@@ -368,16 +368,22 @@ test('différences de lignes : reconstruction exacte et minimale sur des textes 
 });
 
 test.concurrent('blame du texte non enregistré, et référence absente hors de l’index', async () => {
-  const { root, write, commit } = repo();
+  const { root, run, write, commit } = repo();
   write('é[1].txt', 'un\ndeux\n');
   const first = commit('premier : sujet');
   write('é[1].txt', 'un\ndeux bis\n');
   const second = commit('second');
-  const { commits, lines } = await git.blame(root, 'é[1].txt', 'un\nnouveau\ndeux bis\n');
+  const { commits, lines, origins } = await git.blame(root, 'é[1].txt', 'un\nnouveau\ndeux bis\n');
   expect(lines.map((i) => commits[i].hash)).toEqual([first, '', second]);
-  expect(commits[lines[0]]).toMatchObject({ author: 'T', subject: 'premier : sujet' });
+  expect([origins[0], origins[2]]).toEqual([1, 2]);
+  expect(commits[lines[0]]).toMatchObject({ author: 'T', subject: 'premier : sujet', path: 'é[1].txt' });
   expect(await git.base(root, 'é[1].txt')).toBe('un\ndeux bis\n');
   write('neuf', 'x');
   expect(await git.base(root, 'neuf')).toBeNull();
   await expect(git.blame(root, 'neuf', 'x')).rejects.toThrow();
+  // Renommé depuis : chaque commit garde le nom d'alors.
+  run('mv', 'é[1].txt', 'été.txt');
+  commit('renommage');
+  const renamed = await git.blame(root, 'été.txt', 'un\ndeux bis\n');
+  expect(renamed.lines.map((i) => [renamed.commits[i].hash, renamed.commits[i].path])).toEqual([[first, 'é[1].txt'], [second, 'é[1].txt']]);
 });
