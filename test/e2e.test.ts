@@ -3749,6 +3749,52 @@ else csv([['requete'], [sql]]);
     }
   });
 
+  test('clic droit dans le code : afficher le fichier dans l’explorateur', async (ctx) => {
+    const root = small({ 'a.txt': 'a\n' });
+    mkdirSync(join(root, 'un', 'deux'), { recursive: true });
+    writeFileSync(join(root, 'un', 'deux', 'cible.txt'), 'cible\n');
+    // De quoi faire sortir la cible de l'écran.
+    for (let i = 0; i < 80; i++) writeFileSync(join(root, 'un', 'deux', `b${i}.txt`), '');
+    const { page, errors, shot } = await launch(ctx, root);
+    const reveal = async () => {
+      await page.click('.editor-group .view-line >> nth=0', { button: 'right' });
+      // Monaco ignore les clics qui suivent aussitôt l'ouverture du menu.
+      await page.waitForTimeout(400);
+      await page.click('.monaco-menu .action-label:has-text("Afficher dans l’explorateur")');
+    };
+    const row = page.locator('.tree .row.selected[data-title="un/deux/cible.txt"]');
+    const focused = () => page.evaluate(() => (document.activeElement as HTMLElement).dataset.title);
+    await openFile(page, 'cible.txt');
+    await row.waitFor();
+    // Dossier replié, puis autre vue, puis barre latérale masquée.
+    await page.click('.tree .row[data-title="un"]');
+    await row.waitFor({ state: 'detached' });
+    await reveal();
+    await row.waitFor();
+    await ctx.expect.poll(focused).toBe('un/deux/cible.txt');
+    await page.click('.activity button[title="Git"]');
+    await row.waitFor({ state: 'hidden' });
+    await reveal();
+    await row.waitFor();
+    await page.click('.activity button[title="Explorateur"]');
+    await row.waitFor({ state: 'hidden' });
+    await reveal();
+    await row.waitFor();
+    // Arbre défilé loin du fichier.
+    const inSight = () => row.evaluate((r) => { const [a, b] = [r.getBoundingClientRect(), r.closest('.tree')!.getBoundingClientRect()]; return a.top >= b.top && a.bottom <= b.bottom; });
+    await page.evaluate(() => document.querySelector('.tree .row')!.scrollIntoView());
+    expect(await inSight()).toBe(false);
+    await reveal();
+    await ctx.expect.poll(inSight).toBe(true);
+    await shot('afficher-explorateur');
+    // Un nouveau fichier n'est encore nulle part.
+    await page.keyboard.press('Control+n');
+    await page.waitForSelector('.tab.active:has-text("Nouveau fichier")');
+    await reveal();
+    await page.waitForSelector('.toast:has-text("Aucun fichier enregistré")');
+    expect(errors).toEqual([]);
+  });
+
   test('dossier non approuvé : édition possible, exécution refusée', async (ctx) => {
     const root = project();
     const { page, errors } = await launch(ctx, root, { trusted: false });

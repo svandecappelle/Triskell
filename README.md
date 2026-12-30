@@ -183,6 +183,7 @@ Triskell devine le langage d'après le nom du fichier, ou sa première ligne (`#
 ## Éditeur partagé
 
 - **Ctrl+`\`** (ou Ctrl+`*`) montre le fichier des deux côtés ; Ctrl+1 et Ctrl+2 passent d'un côté à l'autre.
+- Clic droit dans le code > **Afficher dans l'explorateur** : retrouve le fichier dans l'arbre, même si la barre latérale est masquée ou ses dossiers repliés. Aussi dans la palette.
 - Un onglet se glisse d'un côté à l'autre, ou sur la moitié droite de l'éditeur pour le partager. Le clic droit sur un onglet ou un fichier propose aussi « de l'autre côté ».
 - Un fichier ouvert des deux côtés reste le même : texte, annulation et enregistrement sont communs. Un côté sans onglet se referme.
 - Le clic droit sur un onglet propose aussi de fermer tous les onglets, tous sauf celui-ci, ceux de gauche ou ceux de droite, du même côté de l'éditeur. S'il reste du texte non enregistré, une seule question est posée pour tous ; **Annuler** n'en ferme aucun.

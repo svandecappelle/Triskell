@@ -98,6 +98,15 @@ export class Explorer {
     if ([workspace.root, ...this.expanded].some((d) => dirs.has(d))) await this.refresh();
   }
 
+  /** Montre le fichier à la demande et lui donne le clavier ; faux s'il n'est pas dans l'arbre. */
+  async show(path: string): Promise<boolean> {
+    await this.reveal(path);
+    const row = [...this.tree.querySelectorAll<HTMLElement>('.row')].find((r) => r.dataset.path === path);
+    row?.scrollIntoView({ block: 'center' });
+    row?.focus({ preventScroll: true });
+    return !!row;
+  }
+
   async reveal(path: string | null): Promise<void> {
     const root = path && folderOf(path)?.root;
     if (!path || !root || path === root) return;

@@ -171,6 +171,7 @@ editors.onSaved = (path) => {
   void git.refresh([path]);
   if (path.endsWith('/settings.json') && /\.?triskell\/settings\.json$/.test(path)) void loadSettings().then(() => attempt(() => lsp.restart()));
 };
+editors.onReveal = () => runCommand('view.reveal');
 editors.formatter = async (model) => {
   await editors.showing(model)?.getAction('editor.action.formatDocument')?.run();
 };
@@ -392,6 +393,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'go.symbol': { label: 'Aller au symbole du fichier…', keys: 'ctrl+shift+o', run: () => editors.action('editor.action.quickOutline') },
   'view.search': { label: 'Rechercher dans le projet', keys: 'ctrl+shift+f', run: () => openSearch(false) },
   'view.replace': { label: 'Remplacer dans le projet', keys: 'ctrl+shift+h', run: () => openSearch(true) },
+  'view.reveal': { label: 'Afficher le fichier actif dans l’explorateur', run: revealFile },
   'view.git': { label: 'Afficher Git', run: () => showView('git') },
   'git.history': { label: 'Historique Git du fichier actif', run: () => {
     if (!editors.path) return;
@@ -473,6 +475,14 @@ const NEEDS_NO_FOLDER = new Set(['folder.open', 'folder.openRemote', 'view.panel
 function runCommand(id: string): void {
   if (!workspace.root && !NEEDS_NO_FOLDER.has(id)) return;
   void attempt(async () => void (await commands[id]?.run()));
+}
+
+async function revealFile(): Promise<void> {
+  const { path } = editors;
+  if (!path) return toast('Aucun fichier enregistré à montrer dans l’explorateur.');
+  // La barre latérale d'abord : une ligne masquée ne se fait pas défiler.
+  showView('explorer');
+  if (!(await explorer.show(path))) toast(`${basename(path)} n’est pas dans les dossiers ouverts.`);
 }
 
 function openSearch(replace: boolean): void {

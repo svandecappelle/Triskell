@@ -86,6 +86,8 @@ export class EditorArea {
   onOpenUrl: (url: string) => void = () => {};
   /** Dossier proposé pour un nouveau fichier : relatif au projet, terminé par « / », ou vide. */
   suggestFolder: () => string = () => '';
+  /** Fichier à montrer dans l'explorateur, demandé au clic droit. */
+  onReveal: () => void = () => {};
   /** Génération de Go demandée au clic droit. */
   onGenerate: (what: 'test' | 'implement') => void = () => {};
   /** Onglets, curseur, défilement, texte ou points d'arrêt : la session a changé. */
