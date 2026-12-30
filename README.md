@@ -199,6 +199,79 @@ Triskell devine le langage d'après le nom du fichier, ou sa première ligne (`#
 - **Réglages** : ceux du poste s'appliquent, sauf `tools`, lu dans `~/.config/triskell/settings.json` du serveur. Les réglages du projet comptent comme d'habitude.
 - **Git** : les envois utilisent les clés du serveur, ou celles du poste avec `ForwardAgent yes`.
 
+### Configurer la connexion
+
+Côté serveur : Linux, un accès SSH, et rien d'autre à installer dans la plupart des cas (voir [Limites connues](#limites-connues)). Côté poste, un mot de passe suffit : saisissez `utilisateur@machine`, ou `utilisateur@machine:2222` si le port n'est pas 22. Une clé et un nom dans `~/.ssh/config` évitent de tout retaper.
+
+Dans les exemples, remplacez `moi`, `dev.example.com` et `2222` par les vôtres.
+
+#### Depuis Linux
+
+1. Installez le client s'il manque : `sudo apt install openssh-client`.
+2. Créez une clé, si vous n'en avez pas déjà une, et envoyez-la au serveur :
+
+   ```sh
+   ssh-keygen -t ed25519
+   ssh-copy-id -p 2222 moi@dev.example.com
+   ```
+
+3. Donnez un nom au serveur dans `~/.ssh/config` (voir [le fichier](#le-fichier-sshconfig)), puis limitez ses droits : `chmod 600 ~/.ssh/config`.
+4. Facultatif, pour ne pas ressaisir la phrase secrète à chaque connexion : `ssh-add ~/.ssh/id_ed25519`.
+
+Dans WSL, suivez ces mêmes étapes : Triskell y lit le `~/.ssh` de WSL, pas celui de Windows.
+
+#### Depuis Windows
+
+Dans PowerShell. *Pas encore essayé avec le client OpenSSH d'un vrai Windows.*
+
+1. Vérifiez la version avec `ssh -V` : il faut 8.4 ou plus récent. Si `ssh` est introuvable, ajoutez « Client OpenSSH » dans **Paramètres > Système > Fonctionnalités facultatives**.
+2. Créez une clé, si vous n'en avez pas déjà une, et envoyez-la au serveur (`ssh-copy-id` n'existe pas sous Windows) :
+
+   ```powershell
+   ssh-keygen -t ed25519
+   Get-Content $HOME\.ssh\id_ed25519.pub | ssh -p 2222 moi@dev.example.com "umask 077; mkdir -p ~/.ssh; tr -d '\r' >> ~/.ssh/authorized_keys"
+   ```
+
+3. Donnez un nom au serveur dans `C:\Users\<vous>\.ssh\config`, sans extension `.txt` (voir [le fichier](#le-fichier-sshconfig)). La première commande crée le fichier ; s'il existe déjà, elle affiche une erreur sans y toucher :
+
+   ```powershell
+   New-Item $HOME\.ssh\config
+   notepad $HOME\.ssh\config
+   ```
+
+4. Facultatif, pour ne pas ressaisir la phrase secrète à chaque connexion : activez l'agent de clés, une seule fois, dans un PowerShell **administrateur** :
+
+   ```powershell
+   Set-Service ssh-agent -StartupType Automatic
+   Start-Service ssh-agent
+   ```
+
+   Puis, dans un PowerShell ordinaire : `ssh-add $HOME\.ssh\id_ed25519`.
+
+Sous Windows, Triskell ignore les `LocalForward` de ce fichier : employez le bouton **Ports**.
+
+#### Le fichier `~/.ssh/config`
+
+Le même sous Linux et Windows ; `~` y désigne votre dossier personnel dans les deux cas.
+
+```
+Host serveur-dev
+    HostName dev.example.com
+    User moi
+    Port 2222
+    IdentityFile ~/.ssh/id_ed25519
+
+# Machine joignable seulement en passant par la première
+Host interne
+    HostName 10.0.0.12
+    User moi
+    ProxyJump serveur-dev
+```
+
+Essayez d'abord dans un terminal : `ssh serveur-dev`. Si la connexion s'ouvre, le nom marche aussi dans Triskell : **Ctrl+Maj+R** le propose dans la liste, et `triskell ssh://serveur-dev/home/moi/projet` ouvre le dossier directement.
+
+À la première connexion, l'empreinte du serveur est affichée : comparez-la à celle que donne son administrateur avant d'accepter.
+
 ## Générer du Go
 
 Au clic droit, avec **Ctrl+.** sur la ligne de la déclaration, dans le menu Exécution ou dans la palette. Avec ou sans gopls.
@@ -504,7 +577,7 @@ Dans le code, les chemins s'écrivent toujours avec `/` : passer par `src/main/p
 
 - Tâches : les fichiers inclus par un `Makefile` (`include`) ne sont pas lus ; un chemin avec des espaces n'est cliquable que dans une trace Python.
 - Fichiers UTF-8 uniquement.
-- SSH : serveurs Linux seulement. Sans Node.js 22 sur place, il faut un x86-64 avec glibc 2.28 ou plus récent (Debian 10, RHEL 8, Ubuntu 20.04). Pas de redirection de port automatique : utiliser `LocalForward` dans `~/.ssh/config`.
+- SSH : serveurs Linux seulement. Sans Node.js 22 sur place, il faut un x86-64 avec glibc 2.28 ou plus récent (Debian 10, RHEL 8, Ubuntu 20.04). Pas de redirection de port automatique : utiliser le bouton **Ports** ou, sous Linux, `LocalForward` dans `~/.ssh/config`.
 - Perl : les expressions s'évaluent dans la fonction en haut de la pile ; un point d'arrêt ajouté pendant l'exécution prend effet à l'arrêt suivant ; pas de lecture de l'entrée standard en débogage.
 - Go sans gopls : corrections rapides limitées aux imports ; les paquets d'une dépendance absente du poste ne sont pas proposés ; un paquet ne se renomme pas ; les fichiers réservés à une autre plateforme sont signalés, pas modifiés.
 - Perl, références et renommage : le code est lu, pas exécuté. Un appel sur un objet de classe inconnue ou un nom fabriqué à l'exécution est signalé, à vérifier. Un paquet ou un attribut `has` ne se renomme pas ; un fichier qui n'est pas en UTF-8 non plus.
