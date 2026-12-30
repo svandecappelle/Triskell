@@ -80,6 +80,8 @@ export class EditorArea {
   onActive: (path: string | null) => void = () => {};
   onCursor: () => void = () => {};
   onDiffCursor: () => void = () => {};
+  /** Une comparaison vient à l'écran, par son onglet ou par la fermeture d'un autre. */
+  onDiffShown: (key: string) => void = () => {};
   onBreakpoints: (path: string) => void = () => {};
   onSaved: (path: string) => void = () => {};
   /** Adresse web cliquée dans un aperçu. */
@@ -540,21 +542,22 @@ export class EditorArea {
   }
 
   // ---- comparaisons ----
-  /** Côté qui montre la comparaison dotée d'outils, sinon une comparaison quelconque. */
-  private get diffEditor(): monaco.editor.IStandaloneCodeEditor {
-    const group = this.groups.find((g) => g.active?.diff?.toolbar) ?? this.groups.find((g) => g.active?.diff) ?? this.current;
+  /** Côté qui montre cette comparaison ; à défaut celle dotée d'outils, sinon une comparaison quelconque. */
+  private diffEditor(key?: string): monaco.editor.IStandaloneCodeEditor {
+    const group = this.groups.find((g) => key && g.active?.key === key) ?? this.groups.find((g) => g.active?.diff?.toolbar) ?? this.groups.find((g) => g.active?.diff) ?? this.current;
     return group.diffEditor.getModifiedEditor();
   }
   /** Ligne du curseur dans la version modifiée de la comparaison affichée. */
-  get diffLine(): number {
-    return this.diffEditor.getPosition()?.lineNumber ?? 1;
+  diffLine(key?: string): number {
+    return this.diffEditor(key).getPosition()?.lineNumber ?? 1;
   }
-  revealDiffLine(line: number): void {
-    const editor = this.diffEditor;
+  revealDiffLine(line: number, key?: string): void {
+    const editor = this.diffEditor(key);
     editor.setPosition({ lineNumber: Math.max(1, line), column: 1 });
     editor.revealLineInCenter(Math.max(1, line));
   }
   isActive = (key: string) => this.groups.some((g) => g.active?.key === key);
+  hasTab = (key: string) => this.groups.some((g) => g.tabs.some((t) => t.key === key));
   closeDiff(key: string): void {
     for (const g of [...this.groups]) for (const t of g.tabs.filter((x) => x.key === key)) this.close(t, g);
   }

@@ -57,6 +57,8 @@ interface DiffContent {
 interface OpenDiff extends DiffContent {
   key: string;
   file: GitFile;
+  /** Numéro de la lecture qui a donné ce contenu. */
+  asked: number;
 }
 const sameDiff = (a: DiffContent, b: DiffContent) => a.original === b.original && a.modified === b.modified && a.hunks.map((x) => x.id).join() === b.hunks.map((x) => x.id).join();
 
@@ -87,10 +89,13 @@ class Repo {
   private limit = PAGE;
   private all = false;
   private file = '';
-  private diffOpen?: OpenDiff;
-  /** Numéros de la dernière lecture de comparaison demandée, et de celle qui a donné ce qui est affiché. */
+  /** Comparaisons ouvertes, par clé d'onglet, et la dernière, seule dotée d'outils. */
+  private readonly diffs = new Map<string, OpenDiff>();
+  private lastDiff = '';
+  /** Numéro de la dernière lecture de comparaison demandée. */
   private diffAsked = 0;
-  private diffShown = 0;
+  /** Une comparaison tout juste lue prend sa place. */
+  private placing = false;
   /** Commit demandé depuis l'éditeur, montré même s'il est loin dans l'historique. */
   private pinned?: GitBlameCommit;
 
@@ -395,10 +400,14 @@ class Repo {
     ]);
     return { original, modified, hunks };
   }
-  private showDiff(f: GitFile, content: DiffContent, asked: number, refresh = false): void {
-    const key = this.editors.openDiff(this.full(f.path), `${basename(f.path)} (${f.staged ? 'indexé' : 'modifications'})`, content.original, content.modified, content.hunks.length ? this.toolbar : undefined, refresh);
-    this.diffOpen = { key, file: f, ...content };
-    this.diffShown = asked;
+  /** `old` : comparaison déjà ouverte, à mettre à jour sur place. */
+  private showDiff(f: GitFile, content: DiffContent, asked: number, old?: OpenDiff): void {
+    const tools = content.hunks.length > 0 && (!old || old.key === this.lastDiff);
+    this.placing = true;
+    const key = this.editors.openDiff(this.full(f.path), `${basename(f.path)} (${f.staged ? 'indexé' : 'modifications'})`, content.original, content.modified, tools ? this.toolbar : undefined, !!old);
+    this.placing = false;
+    this.diffs.set(key, { key, file: f, asked, ...content });
+    if (!old) this.lastDiff = key;
     this.updateToolbar();
   }
 
@@ -420,13 +429,13 @@ class Repo {
 
   private readonly toolbar = h('div', { class: 'diff-tools' });
   private get hunkAt(): number {
-    const line = this.editors.diffLine;
+    const line = this.editors.diffLine();
     const distance = ({ line: from, count }: GitHunk) => (line < from ? from - line : Math.max(0, line - (from + Math.max(count, 1) - 1)));
-    const list = this.diffOpen!.hunks;
+    const list = this.diffs.get(this.lastDiff)!.hunks;
     return list.reduce((best, x, i) => (distance(x) < distance(list[best]) ? i : best), 0);
   }
   updateToolbar(): void {
-    const d = this.diffOpen;
+    const d = this.diffs.get(this.lastDiff);
     if (!d?.hunks.length || !this.editors.isActive(d.key)) return;
     const at = this.hunkAt;
     const go = (step: number) => {
@@ -445,24 +454,32 @@ class Repo {
       ]));
   }
 
-  /** Recharge la comparaison affichée quand le fichier ou l'index a changé. */
+  /** Un onglet revient à l'écran : sa comparaison n'a pas été suivie pendant qu'il était masqué. */
+  diffBack(key: string): void {
+    // Après l'affichage en cours, que fermer une comparaison sans objet perturberait.
+    if (!this.placing && this.diffs.has(key)) queueMicrotask(() => void this.refreshDiff());
+  }
+  /** Recharge les comparaisons affichées dont le fichier ou l'index a changé. */
   private async refreshDiff(): Promise<void> {
     const asked = ++this.diffAsked;
-    const d = this.diffOpen;
-    if (!d || !this.editors.isActive(d.key)) return;
+    for (const key of [...this.diffs.keys()]) if (!this.editors.hasTab(key)) this.diffs.delete(key);
+    await Promise.all([...this.diffs.values()].filter((d) => this.editors.isActive(d.key)).map((d) => this.reloadDiff(d, asked)));
+  }
+  private async reloadDiff(d: OpenDiff, asked: number): Promise<void> {
     const file = this.status!.files.find((f) => f.path === d.file.path && f.staged === d.file.staged);
     if (!file || file.status === '?' || file.status === 'U') {
-      this.diffOpen = undefined;
+      this.diffs.delete(d.key);
       return this.editors.closeDiff(d.key);
     }
     const content = await attempt(() => this.readDiff(file));
-    // Entre-temps, une autre comparaison a pu s'ouvrir, ou une lecture plus récente finir la première.
-    if (!content || this.diffOpen?.key !== d.key || asked < this.diffShown) return;
-    this.diffShown = asked;
-    if (sameDiff(content, this.diffOpen)) return;
-    const line = this.editors.diffLine;
-    this.showDiff(file, content, asked, true);
-    if (this.editors.isActive(d.key)) this.editors.revealDiffLine(line);
+    // Entre-temps, l'onglet a pu se fermer, ou une lecture plus récente finir la première.
+    const shown = this.diffs.get(d.key);
+    if (!content || !shown || !this.editors.hasTab(d.key) || asked < shown.asked) return;
+    shown.asked = asked;
+    if (sameDiff(content, shown)) return;
+    const line = this.editors.diffLine(d.key);
+    this.showDiff(file, content, asked, shown);
+    if (this.editors.isActive(d.key)) this.editors.revealDiffLine(line, d.key);
   }
 
   private async discard(f: GitFile): Promise<void> {
@@ -738,6 +755,7 @@ export class GitView {
       h('header', {}, h('h2', {}, 'Git'), ...this.tools, iconButton('refresh', 'Actualiser', () => void this.refresh())),
       this.scroller);
     editors.onDiffCursor = () => this.repos.forEach((r) => r.updateToolbar());
+    editors.onDiffShown = (key) => this.repos.forEach((r) => r.diffBack(key));
   }
 
   private buttons(repo: () => Repo | undefined): HTMLElement[] {
