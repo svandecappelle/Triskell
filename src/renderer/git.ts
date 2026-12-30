@@ -1,6 +1,6 @@
 import { allFiles, type FileTree, fileTree } from '../shared/file-tree';
 import { graph } from '../shared/git-graph';
-import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitFile, GitHunk, GitOperation, GitStash, GitStatus, Folder } from '../shared/types';
+import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitComparison, GitFile, GitHunk, GitOperation, GitStash, GitStatus, Folder } from '../shared/types';
 import { api, basename, dirname, folderOf, gitAt, workspace } from './context';
 import type { EditorArea } from './editor';
 import { drawRow } from './git-graph';
@@ -17,6 +17,8 @@ const DELETED: Record<string, string> = { UD: 'supprimé dans la version entrant
 /** Les deux versions existent : il y a quelque chose à comparer. */
 const hasSides = (f: GitFile) => f.conflict?.kind === 'UU' || f.conflict?.kind === 'AA';
 const PAGE = 50;
+/** Au-delà, une liste de fichiers ne se lit plus et ralentit la vue. */
+const MAX_FILES = 500;
 /** Git refuse d'écraser des modifications non validées. */
 const BLOCKED = /would be overwritten by|You have unstaged changes|index contains uncommitted changes/;
 /** Le dépôt distant a des commits absents d'ici ; « [remote rejected] » est un refus de ses règles, que récupérer n'arrangerait pas. */
@@ -54,6 +56,22 @@ interface OpenDiff {
   hunks: GitHunk[];
 }
 
+/** Un des deux côtés d'une comparaison ; `branch` : suivie quand elle avance. */
+interface Side {
+  hash: string;
+  label: string;
+  branch?: string;
+}
+interface Comparison extends GitComparison {
+  from: Side;
+  to: Side;
+  /** Seulement ce que l'arrivée apporte depuis l'ancêtre commun. */
+  fromBase: boolean;
+}
+const branchKey = (b: GitBranch) => `${b.remote ? 'remotes' : 'heads'}/${b.name}`;
+const sideOf = (b: GitBranch): Side => ({ hash: b.hash, label: b.name, branch: branchKey(b) });
+const sideAt = (c: GitCommit): Side => ({ hash: c.hash, label: c.hash.slice(0, 7) });
+
 /** Dépôt d'un dossier ouvert : sa partie de la vue Git, et ce qu'on y fait. */
 class Repo {
   readonly body = h('div', {});
@@ -82,6 +100,9 @@ class Repo {
   private all = false;
   private file = '';
   private diffOpen?: OpenDiff;
+  private readonly query = h('input', { type: 'search', placeholder: 'Chercher : message, auteur, identifiant', ariaLabel: 'Chercher dans l’historique', spellcheck: false });
+  private typing?: number;
+  private comparison?: Comparison;
   /** Commit demandé depuis l'éditeur, montré même s'il est loin dans l'historique. */
   private pinned?: GitBlameCommit;
 
@@ -90,6 +111,16 @@ class Repo {
     // Un dossier ajouté commence replié sur l'essentiel : plusieurs historiques rempliraient la vue.
     this.collapsed = new Set(JSON.parse(localStorage.getItem(this.collapsedKey) ?? (this.isMain ? '["branches"]' : '["branches","history"]')));
     this.message.addEventListener('keydown', (e) => e.key === 'Enter' && e.ctrlKey && void this.commit());
+    this.query.addEventListener('input', () => {
+      clearTimeout(this.typing);
+      this.typing = window.setTimeout(() => ((this.limit = PAGE), void this.refresh()), 250);
+    });
+    this.query.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !this.query.value) return;
+      e.preventDefault();
+      this.query.value = '';
+      this.query.dispatchEvent(new Event('input'));
+    });
   }
 
   private get isMain(): boolean {
@@ -119,6 +150,7 @@ class Repo {
       { label: 'Vérifier les nouveautés distantes (fetch)', run: () => void this.fetch() },
       { label: 'Nouvelle branche…', run: () => void this.newBranch() },
       { label: 'Fusionner une branche…', run: () => void this.pickMerge() },
+      { label: 'Comparer deux branches ou commits…', run: () => void this.pickComparison() },
       { label: 'Annuler le dernier commit…', run: () => void this.undoCommit() },
       { label: 'Ajouter un dépôt distant…', run: () => void this.addRemote() },
     ]);
@@ -152,10 +184,11 @@ class Repo {
     // L'historique et les branches ne sont lus que si la vue est affichée.
     if (status?.repo && !this.gone && this.view.shows(this)) {
       const [commits, branches, stashes, remotes, stats] = await Promise.all([
-        read(() => this.git.gitLog({ limit: this.limit, all: this.all, path: this.file || undefined })), read(() => this.git.gitBranches()), read(() => this.git.gitStashes()),
+        read(() => this.git.gitLog({ limit: this.limit, all: this.all, path: this.file || undefined, search: this.query.value })), read(() => this.git.gitBranches()), read(() => this.git.gitStashes()),
         read(() => this.git.gitRemotes()), status.files.length ? read(() => this.git.gitStats()) : undefined,
       ]);
       this.data = { commits: commits ?? [], branches: branches ?? [], stashes: stashes ?? [], remotes: remotes ?? [], lines: new Map((['staged', 'changes'] as const).flatMap((g) => (stats?.[g] ?? []).map(([path, ...n]) => [`${g}:${path}`, n]))) };
+      if (this.comparison && branches) await this.followBranches(branches);
     }
     if (this.again && !this.gone) {
       this.again = false;
@@ -228,7 +261,7 @@ class Repo {
     const conflicts = s.files.filter((f) => f.status === 'U');
     const changes = s.files.filter((f) => !f.staged && f.status !== 'U');
     const tracked = changes.filter((f) => f.status !== '?');
-    const typing = document.activeElement === this.message;
+    const typing = [this.message, this.query].find((e) => e === document.activeElement);
     const focused = this.body.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
     const scroll = this.view.scroller.scrollTop;
     const { commits, branches, stashes } = this.data;
@@ -255,16 +288,23 @@ class Repo {
         this.pinned = undefined;
         this.render();
       })),
+      this.comparison && this.section('compare', 'Comparaison', () => this.compared(this.comparison!),
+        iconButton('arrow-swap', 'Inverser le sens', () => void this.compare(this.comparison!.to, this.comparison!.from, false)),
+        iconButton('close', 'Fermer la comparaison', () => {
+          this.comparison = undefined;
+          this.render();
+        })),
       stashes.length > 0 && this.section('stashes', `Remises (${stashes.length})`, () => stashes.map((x) => this.stashRow(x))),
       this.section('branches', `Branches (${branches.filter((b) => !b.remote).length})`, () => branches.map((b) => this.branchRow(b)), iconButton('add', 'Nouvelle branche', () => void this.newBranch())),
       this.section('history', this.file ? `Historique : ${basename(this.file)}` : 'Historique', () => this.history(commits),
+        iconButton('git-compare', 'Comparer deux branches ou commits…', () => void this.pickComparison()),
         this.file ? iconButton('close', 'Revenir à l’historique complet', () => void this.showHistory('')) : iconButton('git-merge', this.all ? 'Voir la branche actuelle seulement' : 'Voir toutes les branches', () => {
           this.all = !this.all;
           void this.refresh();
         })),
     ].filter((x): x is HTMLElement => !!x));
     this.view.scroller.scrollTop = scroll;
-    if (typing) this.message.focus();
+    typing?.focus({ preventScroll: true });
     // Chaque lecture refait les lignes : sans cela, le clavier perdrait la sienne.
     if (focused) this.rows.find((r) => r.dataset.key === focused)?.focus({ preventScroll: true });
   }
@@ -515,21 +555,112 @@ class Repo {
   }
 
   private history(commits: GitCommit[]): HTMLElement[] {
-    const rows = this.file ? [] : graph(commits);
+    const search = this.query.value.trim();
+    // Des commits choisis ne se suivent pas : rien à relier.
+    const rows = this.file || search ? [] : graph(commits);
     const columns = Math.max(1, ...rows.map((r) => 1 + Math.max(r.lane, ...r.through, ...r.up, ...r.down)));
+    const elsewhere = search && !this.all && !this.file;
     return [
-      ...commits.flatMap((c, i) => {
-        const detail = c.hash === this.pinned?.hash ? undefined : this.details.get(c.hash);
-        return [
-          this.row({ class: `commit ${detail ? 'selected' : ''}`, title: `${c.hash.slice(0, 10)} · ${c.author}, ${new Date(c.time * 1000).toLocaleString('fr')}\n${c.subject}`, oncontextmenu: (e: MouseEvent) => this.commitMenu(e, c) }, () => void this.toggleDetail(c.hash, () => this.git.gitShow(c.hash)),
-            ...(rows[i] ? [drawRow(rows[i], columns)] : []),
-            ...c.refs.filter((r) => !r.endsWith('/HEAD')).map((r) => h('span', { class: `ref ${r.startsWith('HEAD') ? 'head' : ''}`, title: r }, r.replace(/^HEAD -> |^tag: /, ''))),
-            h('span', {}, c.subject), h('small', {}, ago(c.time))),
-          ...(detail ? [this.detail(detail, `${c.author}, ${ago(c.time)}`, c.hash.slice(0, 7))] : []),
-        ];
-      }),
-      ...(commits.length ? [] : [h('p', { class: 'hint' }, 'Aucun commit.')]),
+      h('div', { class: 'form' }, this.query),
+      ...commits.flatMap((c, i) => this.commitRow(c, rows[i] && drawRow(rows[i], columns))),
+      ...(commits.length ? [] : [h('p', { class: 'hint' }, search ? 'Aucun commit trouvé.' : 'Aucun commit.')]),
+      ...(!commits.length && elsewhere ? [h('div', { class: 'form' }, h('button', { onclick: () => ((this.all = true), void this.refresh()) }, 'Chercher dans toutes les branches'))] : []),
       ...(commits.length >= this.limit ? [h('div', { class: 'form' }, h('button', { onclick: () => ((this.limit += PAGE * 2), void this.refresh()) }, 'Afficher plus de commits'))] : []),
+    ];
+  }
+
+  private commitRow(c: GitCommit, drawing?: SVGElement): HTMLElement[] {
+    const detail = c.hash === this.pinned?.hash ? undefined : this.details.get(c.hash);
+    return [
+      this.row({ class: `commit ${detail ? 'selected' : ''}`, title: `${c.hash.slice(0, 10)} · ${c.author}, ${new Date(c.time * 1000).toLocaleString('fr')}\n${c.subject}`, oncontextmenu: (e: MouseEvent) => this.commitMenu(e, c) }, () => void this.toggleDetail(c.hash, () => this.git.gitShow(c.hash)),
+        ...(drawing ? [drawing] : []),
+        ...c.refs.filter((r) => !r.endsWith('/HEAD')).map((r) => h('span', { class: `ref ${r.startsWith('HEAD') ? 'head' : ''}`, title: r }, r.replace(/^HEAD -> |^tag: /, ''))),
+        h('span', {}, c.subject), h('small', {}, ago(c.time))),
+      ...(detail ? [this.detail(detail, `${c.author}, ${ago(c.time)}`, c.hash.slice(0, 7))] : []),
+    ];
+  }
+
+  async searchHistory(): Promise<void> {
+    this.collapsed.delete('history');
+    await this.refresh();
+    if (!this.status?.repo) return;
+    this.body.querySelector('.git-history')?.scrollIntoView({ block: 'start' });
+    this.query.focus({ preventScroll: true });
+    this.query.select();
+  }
+
+  // ---- comparaison de deux commits ou branches ----
+  async pickComparison(from?: Side): Promise<void> {
+    if (!this.status?.repo) return;
+    const read = await attempt(() => Promise.all([this.git.gitBranches(), this.git.gitLog({ limit: 300, all: true })]));
+    if (!read) return;
+    const [branches, commits] = read;
+    const sides = [
+      ...branches.map((b) => ({ side: sideOf(b), label: b.name, detail: b.current ? 'branche actuelle' : b.remote ? 'branche distante' : 'branche' })),
+      ...commits.map((c) => ({ side: sideAt(c), label: `${c.hash.slice(0, 7)} ${c.subject}`, detail: ago(c.time) })),
+    ];
+    const choose = async (title: string) => {
+      const choice = await pick(this.named(title), sides.map(({ label, detail }, i) => ({ label, detail, value: String(i) })).filter((_, i) => sides[i].side.label !== from?.label));
+      return choice === null ? undefined : sides[Number(choice)].side;
+    };
+    from ??= await choose('Comparer : branche ou commit de départ');
+    const to = from && (await choose(`Comparer « ${from.label} » avec`));
+    if (from && to) await this.compare(from, to);
+  }
+
+  /** `forward` : va du plus ancien au plus récent quand l'un contient l'autre. */
+  private async compare(from: Side, to: Side, forward = true): Promise<void> {
+    let found = await attempt(() => this.git.gitCompare(from.hash, to.hash, false));
+    if (found && forward && !found.ahead.count && found.behind.count) {
+      [from, to] = [to, from];
+      found = await attempt(() => this.git.gitCompare(from.hash, to.hash, false));
+    }
+    if (!found) return;
+    this.comparison = { ...found, from, to, fromBase: false };
+    this.collapsed.delete('compare');
+    this.render();
+    this.body.querySelector('.git-compare')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Une branche comparée a pu avancer ; disparue, elle reste comparée là où elle était. */
+  private async followBranches(branches: GitBranch[]): Promise<void> {
+    const old = this.comparison!;
+    const now = (s: Side): Side => ({ ...s, hash: branches.find((b) => branchKey(b) === s.branch)?.hash ?? s.hash });
+    const [from, to] = [now(old.from), now(old.to)];
+    if (from.hash === old.from.hash && to.hash === old.to.hash) return;
+    const found = await attempt(() => this.git.gitCompare(from.hash, to.hash, old.fromBase));
+    // Fermée ou remplacée pendant la lecture.
+    if (found && this.comparison === old) this.comparison = { ...old, ...found, from, to };
+  }
+
+  private compared(c: Comparison): HTMLElement[] {
+    const only = (id: 'ahead' | 'behind', side: Side) => {
+      const { count, commits } = c[id];
+      if (!count) return [];
+      const key = `compare/${id}`;
+      const open = this.folded.has(key); // ici, replié au départ
+      return [
+        this.row({ 'data-key': key, ariaExpanded: String(open) }, () => {
+          if (open) this.folded.delete(key);
+          else this.folded.add(key);
+          this.render();
+        }, icon(open ? 'chevron-down' : 'chevron-right'), h('span', {}, `Seulement dans ${side.label}`), h('small', {}, `${count} commit(s)`)),
+        ...(open ? commits.flatMap((x) => this.commitRow(x)) : []),
+        ...(open && count > commits.length ? [h('p', { class: 'hint' }, `Les ${commits.length} plus récents sont montrés.`)] : []),
+      ];
+    };
+    const base = h('input', { type: 'checkbox', checked: c.fromBase, onchange: () => void attempt(async () => {
+      const fromBase = !c.fromBase;
+      const found = await this.git.gitCompare(c.from.hash, c.to.hash, fromBase);
+      if (this.comparison === c) this.comparison = { ...c, ...found, fromBase };
+      this.render();
+    }) });
+    const { length } = c.changes;
+    return [
+      h('p', { class: 'hint compare-title' }, `${c.from.label} → ${c.to.label}`),
+      ...only('ahead', c.to), ...only('behind', c.from),
+      ...(c.ahead.count && c.behind.count ? [h('div', { class: 'form' }, h('label', { class: 'check', title: 'Compare à partir du dernier commit commun aux deux' }, base, `Seulement ce qu’apporte ${c.to.label}`))] : []),
+      this.detail({ changes: c.changes }, length ? `${length} fichier(s) différent(s)` : 'Aucune différence entre les fichiers', `${c.from.label} → ${c.to.label}`),
     ];
   }
 
@@ -564,15 +695,17 @@ class Repo {
   private detail({ message, changes }: { message?: string; changes: GitChange[] }, by: string, label: string): HTMLElement {
     return h('div', { class: 'commit-detail' },
       message !== undefined && h('p', {}, message), h('small', { class: 'hint-inline' }, by),
-      ...changes.map((c) => this.row({ title: `${LABELS[c.status] ?? c.status} : ${c.from === c.path ? '' : `${c.from} → `}${c.path}` }, () => void attempt(async () => {
+      ...changes.slice(0, MAX_FILES).map((c) => this.row({ title: `${LABELS[c.status] ?? c.status} : ${c.from === c.path ? '' : `${c.from} → `}${c.path}` }, () => void attempt(async () => {
         const [before, after] = await Promise.all([c.status === 'A' ? '' : this.git.gitContent(c.before, c.from), c.status === 'D' ? '' : this.git.gitContent(c.after, c.path)]);
         this.editors.openDiff(this.full(c.path), `${basename(c.path)} (${label})`, before, after);
-      }), h('span', { class: `git-status s-${c.status}` }, c.status), h('span', {}, basename(c.path)), h('small', {}, c.path.includes('/') ? dirname(c.path) : ''))));
+      }), h('span', { class: `git-status s-${c.status}` }, c.status), h('span', {}, basename(c.path)), h('small', {}, c.path.includes('/') ? dirname(c.path) : ''))),
+      changes.length > MAX_FILES && h('small', { class: 'hint-inline' }, `… et ${changes.length - MAX_FILES} autres`));
   }
 
   private commitMenu(e: MouseEvent, c: GitCommit): void {
     contextMenu(e, [
       { label: 'Copier l’identifiant', run: () => void navigator.clipboard.writeText(c.hash) },
+      { label: 'Comparer avec…', run: () => void this.pickComparison(sideAt(c)) },
       { label: 'Nouvelle branche à partir d’ici…', run: () => void this.newBranch(c.hash) },
       { label: 'Reporter sur la branche actuelle (cherry-pick)', run: () => void this.act('report', () => this.git.gitCherryPick(c.hash), 'Commit reporté') },
       { label: 'Annuler par un nouveau commit (revert)', run: () => void this.act('annulation', () => this.git.gitRevert(c.hash), 'Commit inverse créé') },
@@ -590,11 +723,19 @@ class Repo {
       icon(b.current ? 'check' : b.remote ? 'cloud' : 'git-branch'), h('span', {}, b.name), h('small', {}, sync),
       h('span', { class: 'row-actions' },
         !b.current && iconButton('arrow-swap', 'Passer sur cette branche', switchTo),
+        !b.current && iconButton('git-compare', 'Comparer avec la branche actuelle', () => void this.compareWithCurrent(b)),
         !b.current && iconButton('git-merge', 'Fusionner dans la branche actuelle', () => void this.merge(b.name)),
         !b.remote && iconButton('edit', 'Renommer', () => void this.renameBranch(b)),
         !b.remote && !b.current && iconButton('trash', 'Supprimer la branche locale', () => void this.deleteBranch(b))));
   }
 
+  private async compareWithCurrent(b: GitBranch): Promise<void> {
+    const current = this.data.branches.find((x) => x.current);
+    // Sur un commit détaché, il n'y a pas de branche actuelle.
+    const [head] = current ? [] : ((await attempt(() => this.git.gitLog({ limit: 1 }))) ?? []);
+    const from = current ? sideOf(current) : head && sideAt(head);
+    if (from) await this.compare(from, sideOf(b));
+  }
   private checkout = (b: GitBranch) => this.withChanges('changement de branche', 'changer de branche', (carry) => this.git.gitCheckout(b.name, b.remote, carry));
 
   async switchBranch(): Promise<void> {
@@ -820,6 +961,8 @@ export class GitView {
   showCommit = (commit: GitBlameCommit, path: string) => this.with(path, (r) => r.showCommit(commit));
   openChange = (path: string, line: number) => this.with(path, (r) => r.openChange(path, line));
   switchBranch = () => this.current?.switchBranch();
+  search = () => this.shown && this.with(`${this.shown.status.root}/`, (r) => r.searchHistory());
+  compare = () => this.shown && this.with(`${this.shown.status.root}/`, (r) => r.pickComparison());
   fetch = () => this.current?.fetch();
   pull = () => this.current?.pull();
   push = () => this.current?.push();

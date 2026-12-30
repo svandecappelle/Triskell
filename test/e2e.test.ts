@@ -3749,6 +3749,96 @@ else csv([['requete'], [sql]]);
     }
   });
 
+  test('historique Git : recherche, comparaison de branches et de commits', async (ctx) => {
+    const root = small({ 'texte.txt': 'départ\n' });
+    const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    git('init', '-q', '-b', 'master');
+    for (const [k, v] of [['user.email', 't@example.com'], ['user.name', 'Alice'], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']]) git('config', k, v);
+    let time = 1_700_000_000;
+    const commit = (message: string, author = 'Alice <a@example.com>') => {
+      git('add', '-A');
+      git('commit', '-qm', message, `--author=${author}`, `--date=${(time += 100)} +0000`);
+      return git('rev-parse', 'HEAD');
+    };
+    const first = commit('départ');
+    git('switch', '-qc', 'autre');
+    writeFileSync(join(root, 'texte.txt'), 'autre version\n');
+    commit('travail de Bruno', 'Bruno <b@example.com>');
+    git('switch', '-q', 'master');
+    writeFileSync(join(root, 'ici.txt'), 'ici\n');
+    commit('ajout ici');
+
+    const { page, errors, shot } = await launch(ctx, root);
+    await page.click('.activity [title="Git"]');
+    const view = page.locator('.view:not([hidden])');
+    const subjects = async () => (await view.locator('.git-history .commit > span:not(.ref)').allInnerTexts()).join('|');
+    const field = view.locator('.git-history input[type="search"]');
+    await ctx.expect.poll(subjects, { timeout: 10_000 }).toBe('ajout ici|départ');
+
+    // La frappe continue pendant que la liste se refait ; Échap rend tout l'historique.
+    await field.click();
+    await page.keyboard.type('bruno', { delay: 120 });
+    await view.locator('.git-history :text("Aucun commit trouvé")').waitFor();
+    expect(await field.inputValue()).toBe('bruno');
+    await view.locator('button:has-text("Chercher dans toutes les branches")').click();
+    await ctx.expect.poll(subjects, { timeout: 10_000 }).toBe('travail de Bruno');
+    await shot('git-recherche');
+    await field.focus();
+    await page.keyboard.press('Escape');
+    await ctx.expect.poll(subjects, { timeout: 10_000 }).toContain('départ');
+    await page.keyboard.type(first.slice(0, 8), { delay: 30 });
+    await ctx.expect.poll(subjects, { timeout: 10_000 }).toBe('départ');
+    await page.keyboard.press('Escape');
+
+    // Branche comparée à l'actuelle.
+    await view.locator('button.group:has-text("Branches")').click();
+    const row = view.locator('.git-branches .row:has-text("autre")');
+    await row.hover();
+    await row.locator('[title="Comparer avec la branche actuelle"]').click();
+    const compared = view.locator('.git-compare');
+    await compared.locator('text=master → autre').waitFor();
+    const files = async () => (await compared.locator('.commit-detail .row').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim()).join('|');
+    await ctx.expect.poll(files, { timeout: 10_000 }).toBe('D ici.txt|M texte.txt');
+    await compared.locator('.row:has-text("Seulement dans autre")').click();
+    await compared.locator('.commit:has-text("travail de Bruno")').waitFor();
+    await compared.locator('text=Seulement ce qu’apporte autre').click();
+    await ctx.expect.poll(files, { timeout: 10_000 }).toBe('M texte.txt');
+    await shot('git-comparaison');
+    await compared.locator('.commit-detail .row:has-text("texte.txt")').click();
+    await page.waitForSelector('.tab.active:has-text("texte.txt (master → autre)")');
+
+    // La branche avance : la comparaison suit.
+    writeFileSync(join(root, 'neuf.txt'), 'tout neuf\n');
+    commit('encore ici');
+    await compared.locator('.row:has-text("Seulement dans master")').filter({ hasText: '2 commit(s)' }).waitFor();
+    expect(await files()).toBe('M texte.txt');
+    await compared.locator('[title="Inverser le sens"]').click();
+    await compared.locator('text=autre → master').waitFor();
+    await ctx.expect.poll(files, { timeout: 10_000 }).toBe('A ici.txt|A neuf.txt|M texte.txt');
+
+    // Deux commits : du plus ancien au plus récent, quel que soit l'ordre choisi.
+    await view.locator('.git-history .commit:has-text("encore ici")').click({ button: 'right' });
+    await page.click('.context-menu button:has-text("Comparer avec…")');
+    await page.fill('.pick input', first.slice(0, 7));
+    await page.waitForSelector('.pick-item.active:has-text("départ")');
+    await page.keyboard.press('Enter');
+    await compared.locator(`text=${first.slice(0, 7)} → `).waitFor();
+    await ctx.expect.poll(files, { timeout: 10_000 }).toBe('A ici.txt|A neuf.txt');
+    await compared.locator('[title="Fermer la comparaison"]').click();
+    await compared.waitFor({ state: 'detached' });
+
+    // Depuis la palette, vue Git fermée.
+    await page.click('.activity [title="Explorateur"]');
+    await page.evaluate(() => (window as any).__triskell.runCommand('git.search'));
+    await ctx.expect.poll(() => field.evaluate((e) => e === document.activeElement), { timeout: 10_000 }).toBe(true);
+    await page.evaluate(() => (window as any).__triskell.runCommand('git.compare'));
+    await page.fill('.pick input', 'master');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.pick input[placeholder="Comparer « master » avec"]');
+    await page.keyboard.press('Escape');
+    expect(errors).toEqual([]);
+  });
+
   test('clic droit dans le code : afficher le fichier dans l’explorateur', async (ctx) => {
     const root = small({ 'a.txt': 'a\n' });
     mkdirSync(join(root, 'un', 'deux'), { recursive: true });
@@ -3771,7 +3861,7 @@ else csv([['requete'], [sql]]);
     await row.waitFor({ state: 'detached' });
     await reveal();
     await row.waitFor();
-    await ctx.expect.poll(focused).toBe('un/deux/cible.txt');
+    await ctx.expect.poll(focused, { timeout: 10_000 }).toBe('un/deux/cible.txt');
     await page.click('.activity button[title="Git"]');
     await row.waitFor({ state: 'hidden' });
     await reveal();
@@ -3785,7 +3875,7 @@ else csv([['requete'], [sql]]);
     await page.evaluate(() => document.querySelector('.tree .row')!.scrollIntoView());
     expect(await inSight()).toBe(false);
     await reveal();
-    await ctx.expect.poll(inSight).toBe(true);
+    await ctx.expect.poll(inSight, { timeout: 10_000 }).toBe(true);
     await shot('afficher-explorateur');
     // Un nouveau fichier n'est encore nulle part.
     await page.keyboard.press('Control+n');

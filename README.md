@@ -479,6 +479,8 @@ Vue **Tests**, bouton « avec la couverture » : pour tout le projet, un fichier
 
 - **Valider** : fichier par fichier, bloc par bloc (barre au-dessus d'une comparaison), corriger ou annuler le dernier commit.
 - **Historique** : graphe des branches, détail d'un commit au clic, report et annulation au clic droit, historique d'un seul fichier.
+  - **Chercher** : le champ en tête de l'historique trouve un texte du message, un auteur (nom ou adresse) ou le début d'un identifiant. Il cherche dans la branche actuelle, ou dans toutes si elles sont affichées ; un identifiant est trouvé partout.
+- **Comparer** deux branches ou deux commits : bouton sur une branche, clic droit sur un commit, bouton de l'historique ou palette. La section « Comparaison » liste les fichiers différents et les commits propres à chaque côté, et suit les branches quand elles avancent. **Seulement ce qu'apporte…** laisse de côté ce que l'autre branche a changé depuis leur séparation.
 - **Branches** : créer, renommer, supprimer, fusionner, suivre une branche distante. Double-clic ou Entrée pour changer de branche. **Remises** : mettre de côté et reprendre.
 - **Synchroniser ↓2 ↑3** : récupère, puis envoie. Les nombres datent de la dernière vérification du dépôt distant. Une branche qui n'y est pas encore a **Publier la branche** à la place.
 - **Fichiers modifiés** : en liste ou en arbre (bouton de la section), avec les lignes ajoutées et supprimées. Un dossier de l'arbre s'indexe ou s'annule d'un coup. Les boutons d'une ligne restent visibles une fois qu'elle est choisie.

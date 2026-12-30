@@ -400,6 +400,8 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
     showView('git');
     return git.showHistory(editors.path);
   } },
+  'git.search': { label: 'Git : chercher dans l’historique', run: () => (showView('git'), git.search()) },
+  'git.compare': { label: 'Git : comparer deux branches ou commits…', run: () => (showView('git'), git.compare()) },
   'git.nextChange': { label: 'Git : modification ou conflit suivant', keys: 'alt+f5', run: () => editors.goToConflict(1) || annotations.goToChange(1) },
   'git.previousChange': { label: 'Git : modification ou conflit précédent', keys: 'shift+alt+f5', run: () => editors.goToConflict(-1) || annotations.goToChange(-1) },
   'git.lineCommit': { label: 'Git : voir le commit de la ligne', run: () => annotations.openCommit() },

@@ -381,3 +381,74 @@ test.concurrent('blame du texte non enregistré, et référence absente hors de 
   expect(await git.base(root, 'neuf')).toBeNull();
   await expect(git.blame(root, 'neuf', 'x')).rejects.toThrow();
 });
+
+test.concurrent('historique : recherche par message, auteur ou identifiant', async () => {
+  const { root, run, write } = repo();
+  const made: Record<string, string> = {};
+  const add = (name: string, message: string, author = 'T <t@example.com>', time = 0) => {
+    write(name, `${message}\n`);
+    run('add', '-A');
+    run('-c', `user.name=${author.split(' <')[0]}`, 'commit', '-qm', message, `--author=${author}`, `--date=${1_700_000_000 + time} +0000`);
+    return (made[message.split('\n')[0]] = run('rev-parse', 'HEAD'));
+  };
+  add('a', 'Départ (1.0) [x]', 'Zoé Martin <zoe@example.com>', 1);
+  add('b', 'second\n\nLe détail parle de Facture.*', undefined, 2);
+  add('a', 'troisième, relu par Zoé', undefined, 3);
+  const subjects = async (options: Parameters<typeof git.log>[1]) => (await git.log(root, options)).map((c) => c.subject);
+  expect(await subjects({ search: 'zoé' })).toEqual(['troisième, relu par Zoé', 'Départ (1.0) [x]']);
+  expect(await subjects({ search: 'zoé', limit: 1 })).toEqual(['troisième, relu par Zoé']);
+  expect(await subjects({ search: 'ZOE@example' })).toEqual(['Départ (1.0) [x]']);
+  // Corps du message, et texte pris à la lettre.
+  expect(await subjects({ search: ' facture.* ' })).toEqual(['second']);
+  expect(await subjects({ search: '(1.0) [X]' })).toEqual(['Départ (1.0) [x]']);
+  expect(await subjects({ search: '--all' })).toEqual([]);
+  expect(await subjects({ search: '  ' })).toHaveLength(3);
+  expect(await subjects({ search: made.second.slice(0, 7).toUpperCase() })).toEqual(['second']);
+  // Dans un seul fichier.
+  expect(await subjects({ search: 'zoé', path: 'b' })).toEqual([]);
+  expect(await subjects({ search: made.second.slice(0, 9), path: 'a' })).toEqual([]);
+  expect(await subjects({ search: made.second.slice(0, 9), path: 'b' })).toEqual(['second']);
+  // Autre branche : par son identifiant, ou en cherchant partout.
+  run('switch', '-qc', 'autre');
+  const other = add('c', 'ailleurs', undefined, 4);
+  run('switch', '-q', 'master');
+  expect(await subjects({ search: 'ailleurs' })).toEqual([]);
+  expect(await subjects({ search: 'ailleurs', all: true })).toEqual(['ailleurs']);
+  expect(await subjects({ search: other.slice(0, 8) })).toEqual(['ailleurs']);
+  // Une branche nommée comme un identifiant n'en est pas un.
+  run('branch', 'cafe', 'autre');
+  expect((await subjects({ search: 'cafe' })).length).toBe(other.startsWith('cafe') ? 1 : 0);
+});
+
+test.concurrent('comparer deux branches : fichiers, commits de chaque côté, ancêtre commun', async () => {
+  const { root, run, write, commit } = repo();
+  write('commun', text());
+  write('vieux', text({ 1: 'autre contenu' }));
+  const base = commit('départ');
+  run('switch', '-qc', 'autre');
+  run('mv', 'vieux', 'neuf');
+  write('ajout é', 'x\n');
+  const other = commit('sur autre');
+  run('switch', '-q', 'master');
+  write('ici', 'tout autre chose\n');
+  const here = commit('sur master');
+  const names = (c: { changes: { status: string; path: string }[] }) => c.changes.map((x) => `${x.status} ${x.path}`).sort();
+
+  const whole = await git.compare(root, here, other);
+  expect([whole.ahead.count, whole.behind.count]).toEqual([1, 1]);
+  expect([whole.ahead.commits[0].subject, whole.behind.commits[0].subject]).toEqual(['sur autre', 'sur master']);
+  expect(names(whole)).toEqual(['A ajout é', 'D ici', 'R neuf']);
+  expect(whole.changes.find((c) => c.status === 'R')).toMatchObject({ from: 'vieux', before: here, after: other });
+  const own = await git.compare(root, here, other, true);
+  expect(names(own)).toEqual(['A ajout é', 'R neuf']);
+  expect(own.changes[0].before).toBe(base);
+  expect(await git.compare(root, here, here)).toEqual({ ahead: { count: 0, commits: [] }, behind: { count: 0, commits: [] }, changes: [] });
+  expect((await git.branches(root)).map((b) => [b.name, b.hash]).sort()).toEqual([['autre', other], ['master', here]]);
+
+  // Sans ancêtre commun, la comparaison reste entière.
+  run('switch', '-q', '--orphan', 'seule');
+  write('z', 'z\n');
+  const alone = commit('seule');
+  expect(names(await git.compare(root, here, alone, true))).toContain('D commun');
+  await expect(git.compare(root, '--output=/tmp/x', here)).rejects.toThrow('invalide');
+});

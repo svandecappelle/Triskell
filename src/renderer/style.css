@@ -100,6 +100,7 @@ button.group:hover { background: var(--hover); }
 .graph { flex-shrink: 0; } .graph path { fill: none; stroke-width: 1.6; }
 .ref { flex-shrink: 0; max-width: 130px; font-size: 11px; line-height: 16px; padding: 0 5px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
 .ref.head { border-color: var(--accent); color: var(--accent); }
+.hint.compare-title { padding-bottom: 2px; color: var(--text); overflow-wrap: anywhere; }
 .commit-detail { padding: 2px 12px 6px 24px; border-bottom: 1px solid var(--line); }
 .commit-detail p { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .commit-detail .row { padding-left: 4px; }

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitFile, GitHunk, GitLines, GitOperation, GitStash, GitStatus } from '../shared/types';
+import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitComparison, GitFile, GitHunk, GitLines, GitOperation, GitStash, GitStatus } from '../shared/types';
 import { exec } from './exec';
 import { join, relative, slash } from './paths';
 
@@ -105,17 +105,55 @@ export async function undoCommit(root: string): Promise<string> {
   return message;
 }
 
-/** Commits les plus récents : ceux de la branche et de sa version distante, de toutes les branches, ou d'un fichier. */
-export async function log(root: string, options: { limit?: number; all?: boolean; path?: string } = {}): Promise<GitCommit[]> {
-  if ((await exec('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root })).code !== 0) return [];
-  const { limit = 50, all, path } = options;
-  const upstream = !all && !path && (await exec('git', ['rev-parse', '--verify', '-q', '@{u}'], { cwd: root })).code === 0;
-  const raw = await git(root, ['log', '-z', `-${limit}`, '--format=%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s',
-    ...(path ? ['--follow'] : ['--topo-order']), ...(all && !path ? ['--branches', '--remotes', '--tags'] : []), 'HEAD', ...(upstream ? ['@{u}'] : []), '--', ...(path ? [path] : [])]);
+async function commits(root: string, args: string[]): Promise<GitCommit[]> {
+  const raw = await git(root, ['log', '-z', '--format=%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s', ...args]);
   return raw.split('\0').filter(Boolean).map((r) => {
     const [hash, parents, refs, author, time, subject] = r.split('\x1f');
     return { hash, parents: parents.split(' ').filter(Boolean), refs: refs.split(', ').filter(Boolean), author, time: Number(time), subject };
   });
+}
+
+/** Commits les plus récents : ceux de la branche et de sa version distante, de toutes les branches, ou d'un fichier. `search` : texte du message, auteur ou début de l'identifiant. */
+export async function log(root: string, options: { limit?: number; all?: boolean; path?: string; search?: string } = {}): Promise<GitCommit[]> {
+  if ((await exec('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: root })).code !== 0) return [];
+  const { limit = 50, all, path } = options;
+  const search = options.search?.trim();
+  const upstream = !all && !path && (await exec('git', ['rev-parse', '--verify', '-q', '@{u}'], { cwd: root })).code === 0;
+  const from = [...(all && !path ? ['--branches', '--remotes', '--tags'] : []), 'HEAD', ...(upstream ? ['@{u}'] : []), '--', ...(path ? [path] : [])];
+  const follow = path ? ['--follow'] : [];
+  if (!search) return commits(root, [`-${limit}`, ...(path ? follow : ['--topo-order']), ...from]);
+
+  const byId = async (): Promise<GitCommit[]> => {
+    if (!/^[0-9a-f]{4,64}$/i.test(search)) return [];
+    const id = search.toLowerCase();
+    if (path) return (await commits(root, [...follow, ...from])).filter((c) => c.hash.startsWith(id));
+    // Un identifiant désigne un seul commit, où qu'il soit ; une branche pourrait porter ce nom.
+    const hash = (await exec('git', ['rev-parse', '--verify', '-q', `${id}^{commit}`], { cwd: root })).stdout.trim();
+    return hash.startsWith(id) ? commits(root, ['-1', hash, '--']) : [];
+  };
+  // Git exige que message et auteur conviennent ensemble : une lecture pour chacun.
+  const by = (what: 'grep' | 'author') => commits(root, [`-${limit}`, '-i', '-F', `--${what}=${search}`, ...follow, ...from]);
+  const [id, messages, authors] = await Promise.all([byId(), by('grep'), by('author')]);
+  const found = [...messages, ...authors].sort((a, b) => b.time - a.time);
+  return [...new Map([...id, ...found].map((c) => [c.hash, c])).values()].slice(0, limit);
+}
+
+/** Commits montrés de chaque côté d'une comparaison. */
+const COMPARED = 100;
+/** `fromBase` : seulement ce que l'arrivée apporte depuis l'ancêtre commun, s'il y en a un. */
+export async function compare(root: string, from: string, to: string, fromBase = false): Promise<GitComparison> {
+  revision(from);
+  revision(to);
+  const [counts, base, ahead, behind] = await Promise.all([
+    git(root, ['rev-list', '--left-right', '--count', `${from}...${to}`, '--']),
+    fromBase ? exec('git', ['merge-base', from, to], { cwd: root }).then((r) => r.stdout.trim()) : '',
+    commits(root, [`-${COMPARED}`, `${from}..${to}`, '--']),
+    commits(root, [`-${COMPARED}`, `${to}..${from}`, '--']),
+  ]);
+  const before = base || from;
+  const changes = parseChanges(await git(root, ['diff', '--name-status', '-z', '-M', '--no-ext-diff', before, to, '--']), before, to);
+  const [left, right] = counts.trim().split('\t').map(Number);
+  return { ahead: { count: right, commits: ahead }, behind: { count: left, commits: behind }, changes };
 }
 
 function parseChanges(raw: string, before: string, after: string): GitChange[] {
@@ -147,9 +185,10 @@ export async function revert(root: string, hash: string): Promise<void> {
 
 // ---- branches et dépôts distants ----
 export async function branches(root: string): Promise<GitBranch[]> {
-  const raw = await git(root, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%1f%(symref)%1f%(HEAD)%1f%(upstream:short)%1f%(upstream:track)', 'refs/heads', 'refs/remotes']);
-  return raw.split('\n').filter(Boolean).map((l) => l.split('\x1f')).filter(([, symref]) => !symref).map(([ref, , head, upstream, track]) => ({
+  const raw = await git(root, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%1f%(symref)%1f%(HEAD)%1f%(upstream:short)%1f%(upstream:track)%1f%(objectname)', 'refs/heads', 'refs/remotes']);
+  return raw.split('\n').filter(Boolean).map((l) => l.split('\x1f')).filter(([, symref]) => !symref).map(([ref, , head, upstream, track, hash]) => ({
     name: ref.replace(/^refs\/(heads|remotes)\//, ''),
+    hash,
     remote: ref.startsWith('refs/remotes/'),
     current: head === '*',
     upstream,
