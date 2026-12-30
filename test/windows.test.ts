@@ -84,7 +84,8 @@ test.runIf(WINDOWS && gitShell())('tâches : le Perl de l’utilisateur passe av
     const { file, args } = terminalProgram(DEFAULTS, { name: '', source: 'test', command: 'prove.bat a.t', cwd: dir });
     return execFileSync(file, args, { encoding: 'utf8', cwd: tempDir('triskell-perl-') }).trim();
   };
-  vi.stubEnv('PATH', `${process.env.PATH}${delimiter}${dir}`);
+  // Devant un éventuel vrai Strawberry Perl ; le sh de Git passe tout de même avant.
+  vi.stubEnv('PATH', `${dir}${delimiter}${process.env.PATH}`);
   onTestFinished(() => void vi.unstubAllEnvs());
   writeFileSync(join(dir, 'prove.bat'), '@perl prove %*\r\n');
   expect(run()).toBe('le mien prove a.t');

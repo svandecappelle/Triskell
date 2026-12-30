@@ -82,8 +82,10 @@ describe.concurrent('assistance Go sans gopls', () => {
     expect(done).toContain('import (\n\t"fmt"\n\t"strings"\n)\n');
     vet(root, file, done);
     const names = setup('package main\n\nfunc main() {\n\tut|\n}\n');
-    await analyzer.importable(names.file, names.open);
-    const found = await analyzer.complete(names.file, names.offset, names.open);
+    // La liste des paquets n'est attendue que 300 ms : à part, son cache n'est pas vidé par les autres tests.
+    const alone = new Analyzer(go, join(__dirname, '..', 'resources', 'go'));
+    await alone.importable(names.file, names.open);
+    const found = await alone.complete(names.file, names.offset, names.open);
     expect(found.find((i) => i.label === 'util')).toMatchObject({ labelDetails: { description: 'ex/util' }, additionalTextEdits: [{ newText: 'import "ex/util"\n\n' }] });
     expect(found.filter((i) => i.label === 'utf8')).toHaveLength(1);
     // Une variable inconnue ne propose rien.
