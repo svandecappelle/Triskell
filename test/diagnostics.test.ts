@@ -1,11 +1,11 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, exe, join } from '../src/main/paths';
 import { expect, test } from 'vitest';
 import { checkPackage, checkProject } from '../src/go-lsp/check';
 import { project, tempDir } from './fixture';
 
-const go = join(execFileSync('go', ['env', 'GOROOT'], { encoding: 'utf8' }).trim(), 'bin', 'go');
+const go = join(execFileSync('go', ['env', 'GOROOT'], { encoding: 'utf8' }).trim(), 'bin', exe('go'));
 /** « ligne:colonne message » pour chaque erreur du fichier. */
 async function goErrors(dir: string, open: Record<string, string>, file: string) {
   const result = await checkPackage(go, dir, new Map(Object.entries(open).map(([f, t]) => [join(dir, f), t])));

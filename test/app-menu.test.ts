@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join } from '../src/main/paths';
 import { describe, expect, test } from 'vitest';
 import { createAppMenu, desktopEntry } from '../src/main/app-menu';
 import { has, tempDir } from './fixture';

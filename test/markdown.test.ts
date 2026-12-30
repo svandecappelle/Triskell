@@ -1,9 +1,8 @@
 /** Aperçu Markdown : cibles des liens, ancres et lecture des images. Le rendu et l'assainissement s'essaient dans l'application (e2e.test.ts), avec le vrai navigateur. */
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, slash } from '../src/main/paths';
 import { expect, test } from 'vitest';
-import { slash } from '../src/main/paths';
 import { createWorkspace } from '../src/main/workspace';
 import { AGENT_READY } from '../src/shared/agent';
 import { jsonLines } from '../src/shared/json-lines';

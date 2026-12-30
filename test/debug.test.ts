@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readlinkSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join } from '../src/main/paths';
 import { beforeAll, expect, test as base, type TestContext } from 'vitest';
 import { debugPlan, type DebugRequest, preflight } from '../src/main/debug';
 import { Processes } from '../src/main/processes';
 import { type Breakpoints, DapClient, type DebugState } from '../src/shared/dap';
-import { DEBUG_PYTHON, has, project, PYTEST_PATH, settings, sh, sleep, until } from './fixture';
+import { DEBUG_PYTHON, has, PERL, project, PYTEST_PATH, script, settings, sh, sleep, until } from './fixture';
 
 // Sessions indépendantes : lancées ensemble, chacune arrête ses propres processus.
 const test = base.concurrent;
@@ -63,7 +63,7 @@ async function session(ctx: TestContext, root: string, req: Omit<DebugRequest, '
   return { c, log, stop, vars, started, ended: () => until(() => c.state === 'ended', 'fin de session') };
 }
 
-test('Perl : module chargé tard, condition, variables, pile, pas à pas, évaluation', async (ctx) => {
+testIf(PERL)('Perl : module chargé tard, condition, variables, pile, pas à pas, évaluation', async (ctx) => {
   const root = project();
   const calc = join(root, 'lib', 'Calc.pm');
   const late = join(root, 'lib', 'Late.pm');
@@ -114,7 +114,7 @@ test('Perl : module chargé tard, condition, variables, pile, pas à pas, évalu
   expect(log.output).toContain('code 0');
 });
 
-test('Perl : arrêt sur la première ligne, erreur de syntaxe, pause d’une boucle infinie', async (ctx) => {
+testIf(PERL)('Perl : arrêt sur la première ligne, erreur de syntaxe, pause d’une boucle infinie', async (ctx) => {
   const { writeFileSync } = await import('node:fs');
   const root = project();
   writeFileSync(join(root, 'boucle.pl'), 'my $n = 0;\nwhile (1) {\n    $n++;\n}\n');
@@ -146,7 +146,7 @@ testIf(has('debugpy') && DEBUG_PYTHON)('Python : arrêt conditionnel, variables,
   expect(s.log.output).toContain('py 5');
 });
 
-testIf(has('debugpy') && DEBUG_PYTHON)('Python : débogage d’un test pytest', async (ctx) => {
+testIf(has('debugpy') && DEBUG_PYTHON && PYTEST_PATH)('Python : débogage d’un test pytest', async (ctx) => {
   const root = project();
   const file = join(root, 'test_app.py');
   const s = await session(ctx, root, { language: 'python', program: file, test: 'test_app.py::test_ok', env: { PYTHONPATH: PYTEST_PATH } }, new Map([[file, [{ line: 6 }]]]));
@@ -196,10 +196,7 @@ for (const when of ['pendant la compilation', 'pendant le test', 'Delve tué'] a
 }
 
 test('Python sans ctypes : refus expliqué au lieu d’un blocage', async () => {
-  const { chmodSync, writeFileSync } = await import('node:fs');
-  const fake = join(project(), 'python');
-  writeFileSync(fake, '#!/bin/sh\necho "ModuleNotFoundError: No module named \'_ctypes\'" >&2\nexit 1\n');
-  chmodSync(fake, 0o755);
+  const fake = script(join(project(), 'python'), 'echo "ModuleNotFoundError: No module named \'_ctypes\'" >&2\nexit 1');
   const plan = { adapter: 'python', spec: { command: '', args: [], cwd: '/' }, launch: { python: [fake] } };
   await expect(preflight(plan)).rejects.toThrow('libffi-dev');
 });

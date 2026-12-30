@@ -1,11 +1,10 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, tmpdir } from '../src/main/paths';
 import { describe, expect, test } from 'vitest';
 import { goLines, parseGoProfile } from '../src/main/coverage';
 import { TestRunner } from '../src/main/testing';
 import type { CoverageReport, TestEvent } from '../src/shared/types';
-import { has, settings, sh, tempDir } from './fixture';
+import { has, PERL, PYTEST_PATH, settings, SH, sh, tempDir } from './fixture';
 
 const SOURCES: Record<string, string> = {
   'go.mod': 'module exemple.fr/outil\n\ngo 1.24\n',
@@ -45,7 +44,7 @@ const lines = (r: CoverageReport | undefined, end: string) => {
   return { hit: f.hit, partial: f.partial, miss: f.miss, score: `${f.covered}/${f.total}` };
 };
 // Un dossier temporaire à part : d'autres fichiers de tests mesurent aussi, en même temps.
-process.env.TMPDIR = tempDir('triskell-tmp-');
+process.env.TMPDIR = process.env.TEMP = process.env.TMP = tempDir('triskell-tmp-');
 const leftovers = () => readdirSync(tmpdir()).filter((n) => n.startsWith('triskell-cover-')).length;
 
 test('Go : accolades, commentaires et blocs sur une même ligne', () => {
@@ -61,7 +60,7 @@ describe('mesure réelle', () => {
     const items = (await r.discover()).items.filter((i) => i.language === 'go');
     const all = await r.run(items, 'all');
     expect(lines(all, 'calc.go')).toEqual({ hit: [5, 6, 10, 11], partial: [7, 9], miss: [], score: '6/8' });
-    sh(join(root, 'calc'), 'sh', '-c', 'go test -coverprofile=c.out . || true');
+    sh(join(root, 'calc'), SH, '-c', 'go test -coverprofile=c.out . || true');
     expect(sh(join(root, 'calc'), 'go', 'tool', 'cover', '-func=c.out')).toContain('75.0%');
     expect(last.get(items.find((i) => i.name === 'TestMoins')!.id)!.state).toBe('failed');
     expect(all!.unloaded.map((p) => p.slice(root.length + 1))).toEqual(['autre/autre.go']);
@@ -76,7 +75,7 @@ describe('mesure réelle', () => {
     expect(leftovers()).toBe(0);
   });
 
-  test('Perl : code hors fonction, processus fils, aides de test écartées', async () => {
+  test.skipIf(!PERL)('Perl : code hors fonction, processus fils, aides de test écartées', async () => {
     const root = sources();
     const { runner: r, last } = runner(root);
     const items = (await r.discover()).items.filter((i) => i.language === 'perl');
@@ -89,7 +88,7 @@ describe('mesure réelle', () => {
   });
 
   const python = settings().tools.python;
-  test.skipIf(!has('debugpy') || !existsSync(python))('Python : lancements réunis, docstrings et pragma écartés, deux façons de mesurer', async () => {
+  test.skipIf(!has('debugpy') || !PYTEST_PATH || !existsSync(python))('Python : lancements réunis, docstrings et pragma écartés, deux façons de mesurer', async () => {
     const root = sources();
     const { runner: r } = runner(root);
     const items = (await r.discover()).items.filter((i) => i.language === 'python');
@@ -111,7 +110,7 @@ describe('mesure réelle', () => {
     }
   });
 
-  test('fichier changé pendant les tests, et arrêt : aucune ligne trompeuse', async () => {
+  test.skipIf(!PERL)('fichier changé pendant les tests, et arrêt : aucune ligne trompeuse', async () => {
     const root = sources();
     writeFileSync(join(root, 't/a.t'), 'use Test::More tests => 1;\nuse Outil;\nopen my $f, ">>", "lib/Outil.pm"; print $f "# fin\\n"; close $f;\nok(1);\n');
     const { runner: r } = runner(root);

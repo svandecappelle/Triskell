@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, exe, join } from '../src/main/paths';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { Analyzer, apply } from '../src/go-lsp/analyze';
 import { visible } from '../src/go-lsp/imports';
 import { tempDir } from './fixture';
 
-const go = join(execFileSync('go', ['env', 'GOROOT'], { encoding: 'utf8' }).trim(), 'bin', 'go');
+const go = join(execFileSync('go', ['env', 'GOROOT'], { encoding: 'utf8' }).trim(), 'bin', exe('go'));
 let analyzer: Analyzer;
 beforeAll(() => {
   process.env.GOCACHE = execFileSync(go, ['env', 'GOCACHE'], { encoding: 'utf8' }).trim();

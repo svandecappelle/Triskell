@@ -1,16 +1,16 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from '../src/main/paths';
 import { expect, test } from 'vitest';
 import { Coverage } from '../src/main/coverage';
 import { commandCoverage, testTask } from '../src/main/testing';
 import { commandResults, fillCommand, readTestOutput, testCommand } from '../src/shared/test-command';
 import type { TestItem } from '../src/shared/types';
-import { project, settings } from './fixture';
+import { project, settings, SH } from './fixture';
 
 test('commande de test : paramètres protégés selon les guillemets', () => {
   const values = { File: `a b/l'été $x_test.go`, Dir: 'a b', TestName: '.*' };
-  const shell = (command: string) => execFileSync('/bin/sh', ['-c', fillCommand(`printf '<%s>' ${command}`, values)], { encoding: 'utf8' });
+  const shell = (command: string) => execFileSync(SH, ['-c', fillCommand(`printf '<%s>' ${command}`, values)], { encoding: 'utf8' });
   expect(shell(`{File} '{File}' "{File}" pre{Dir}/x \\{Dir} "\\"{Dir}"`)).toBe(`<${values.File}><${values.File}><${values.File}><prea b/x><{Dir}><"a b>`);
   expect(shell(`--run=^{TestName}$ '--run=^{TestName}$' "--run=^{TestName}$" \${HOME:+{Dir}}`).startsWith('<--run=^.*$><--run=^.*$><--run=^.*$>')).toBe(true);
   expect(() => fillCommand('go test {Dir}', {})).toThrow('{Dir}');
@@ -75,7 +75,7 @@ test('commande de test : tâche d’un test, d’un paquet, de tout le projet, e
   const items = ['', 'TestX', 'TestXY'].map((name) => ({ ...item(name, dir), file }));
   const run = async (asked: TestItem[], all = false) => {
     const { task, targets } = await testTask(root, config, asked, all);
-    const r = spawnSync('/bin/sh', ['-c', task.command], { cwd: task.cwd, encoding: 'utf8' });
+    const r = spawnSync(SH, ['-c', task.command], { cwd: task.cwd, encoding: 'utf8' });
     return Object.fromEntries(commandResults(asked, readTestOutput('go', r.stdout), r.stdout, r.status!, (t) => targets[t]).map((e) => [e.id.split('\0').slice(2).join(), e.state]));
   };
   // go refuse un dossier avec une espace : c'est bien la commande qui le dit.
@@ -98,7 +98,7 @@ test('commande de test : tâche d’un test, d’un paquet, de tout le projet, e
   // Module dans un sous-dossier : la commande part de là.
   mkdirSync(join(root, 'svc', 'in'), { recursive: true });
   writeFileSync(join(root, 'svc', 'go.mod'), 'module svc\n');
-  execFileSync('rm', [join(root, 'go.mod')]);
+  rmSync(join(root, 'go.mod'));
   const inner = { ...item('TestX', join(root, 'svc', 'in')), file: join(root, 'svc', 'in', 'x_test.go') };
   expect(await testTask(root, { ...config, testCommands: { go: 'outil {Dir} {File}' } }, [inner], false)).toMatchObject({ task: { command: 'outil in in/x_test.go', cwd: join(root, 'svc') }, targets: { 'svc/in': join(root, 'svc', 'in') } });
 });
@@ -151,10 +151,10 @@ test('commande de test : couverture de plusieurs paquets, blocs répétés, prof
   const items = ['a', 'b'].map((d) => ({ ...item('', join(root, d)), file: join(root, d, `${d}_test.go`) }));
   const measure = async (asked: TestItem[], all: boolean) => {
     const { task, profile } = await testTask(root, config, asked, all, false, 'coverage');
-    const r = spawnSync('/bin/sh', ['-c', task.command], { cwd: task.cwd, encoding: 'utf8' });
+    const r = spawnSync(SH, ['-c', task.command], { cwd: task.cwd, encoding: 'utf8' });
     expect(r.status, r.stderr).toBe(0);
     const report = await commandCoverage(root, [profile!], asked, all);
-    expect(spawnSync('ls', [profile!]).status).not.toBe(0);
+    expect(existsSync(profile!)).toBe(false);
     return report;
   };
   const one = await measure([items[0]], false);
@@ -168,7 +168,7 @@ test('commande de test : couverture de plusieurs paquets, blocs répétés, prof
   expect((await commandCoverage(root, [profile!], [items[0]], false)).errors[0]).toContain('{Profile}');
   // Un chemin que Triskell n'a pas donné n'est ni lu ni effacé.
   await commandCoverage(root, [join(root, 'go.mod')], [items[0]], false);
-  expect(spawnSync('ls', [join(root, 'go.mod')]).status).toBe(0);
+  expect(existsSync(join(root, 'go.mod'))).toBe(true);
 
   const nested = new Coverage(root);
   await nested.goProfiles(['mode: set\nm/b/b.go:3.20,4.11 1 1\n'], [{ path: 'm', dir: join(root, 'a') }, { path: 'm/b', dir: join(root, 'b') }]);

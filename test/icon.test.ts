@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join } from '../src/main/paths';
 import { expect, test } from 'vitest';
 
 const repo = join(__dirname, '..');

@@ -1,5 +1,5 @@
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join } from '../src/main/paths';
 import { expect, test } from 'vitest';
 import { SymbolIndex } from '../src/main/symbols';
 import { symbolsIn } from '../src/shared/symbols';

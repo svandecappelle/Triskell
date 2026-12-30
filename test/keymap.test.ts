@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join } from '../src/main/paths';
 import { describe, expect, test } from 'vitest';
 import { loadSettings } from '../src/main/settings';
 import { emacsKey, Jumps, keymapOf, type KeyPress, vimOwns } from '../src/shared/keymap';

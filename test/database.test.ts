@@ -1,11 +1,10 @@
 /** Lecture de psql ; les requêtes elles-mêmes demandent un vrai PostgreSQL. */
 import { execFileSync } from 'node:child_process';
 import { chmodSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, WINDOWS } from '../src/main/paths';
 import { afterEach, expect, test, vi } from 'vitest';
 import * as database from '../src/main/database';
 import { engine } from '../src/main/docker';
-import { WINDOWS } from '../src/main/paths';
 import { parseCsv } from '../src/shared/csv';
 import { pretty } from '../src/shared/text';
 import { fakeDocker, fakeProgram, sealedPath } from './fake-docker';

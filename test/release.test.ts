@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, WINDOWS } from '../src/main/paths';
 import { expect, test } from 'vitest';
 import { githubRepo, releasePage, replaceAppImage } from '../src/main/release';
 import { tempDir } from './fixture';
@@ -24,7 +24,8 @@ test('AppImage remplacée d’un coup, et gardée si la nouvelle manque', async 
   chmodSync(join(dir, 'cache', 'neuve'), 0o600);
   await replaceAppImage(current, join(dir, 'cache', 'neuve'));
   expect(readFileSync(current, 'utf8')).toBe('neuve');
-  expect(statSync(current).mode & 0o777).toBe(0o755);
+  // Windows n'a pas de droit d'exécution.
+  if (!WINDOWS) expect(statSync(current).mode & 0o777).toBe(0o755);
   expect(readdirSync(dir).sort()).toEqual(['Triskell.AppImage', 'cache']);
   expect(existsSync(join(dir, 'cache', 'neuve'))).toBe(true);
 });

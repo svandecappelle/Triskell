@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, WINDOWS } from '../src/main/paths';
 import { expect, test } from 'vitest';
 import * as git from '../src/main/git';
 import { diffLines } from '../src/shared/line-diff';
@@ -11,7 +11,7 @@ function repo() {
   const root = tempDir('triskell-git-');
   const run = (...args: string[]) => sh(root, 'git', ...args).trim();
   run('init', '-q', '-b', 'master');
-  for (const [k, v] of [['user.email', 't@example.com'], ['user.name', 'T'], ['commit.gpgsign', 'false']]) run('config', k, v);
+  for (const [k, v] of [['user.email', 't@example.com'], ['user.name', 'T'], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']]) run('config', k, v);
   const write = (name: string, text: string) => writeFileSync(join(root, name), text);
   const read = (name: string) => readFileSync(join(root, name), 'utf8');
   const commit = (message: string) => (run('add', '-A'), run('commit', '-qm', message), run('rev-parse', 'HEAD'));
@@ -40,15 +40,32 @@ test.concurrent('blocs : indexer, désindexer, annuler, y compris suppression et
   await expect(git.applyHunk(root, 'a é.txt', false, first.id, 'discard')).rejects.toThrow('a changé');
 });
 
+test.concurrent('fins de ligne converties, réglage de Git pour Windows : blocs, blame et comptes', async () => {
+  const { root, run, write, read, commit } = repo();
+  for (const [k, v] of [['core.autocrlf', 'true'], ['core.safecrlf', 'false']]) run('config', k, v);
+  const crlf = (t: string) => t.replaceAll('\n', '\r\n');
+  write('a.txt', crlf(text()));
+  commit('départ');
+  write('a.txt', crlf(text({ 2: 'deux', 18: 'dix-huit' })));
+  expect(await git.stats(root)).toEqual({ staged: [], changes: [['a.txt', 2, 2]] });
+  const [first, second] = await git.hunks(root, 'a.txt', false);
+  await git.applyHunk(root, 'a.txt', false, second.id, 'stage');
+  expect(run('show', ':a.txt') + '\n').toBe(text({ 18: 'dix-huit' }));
+  await git.applyHunk(root, 'a.txt', false, first.id, 'discard');
+  expect(read('a.txt')).toBe(crlf(text({ 18: 'dix-huit' })));
+  const { commits, lines } = await git.blame(root, 'a.txt', read('a.txt'));
+  expect(lines.map((i, n) => (commits[i].hash ? 0 : n + 1)).filter(Boolean)).toEqual([18]);
+});
+
 test.concurrent('noms spéciaux : un motif ne touche que le fichier de ce nom, une option est refusée', async () => {
   const { root, write, read, commit } = repo();
-  write('*.txt', 'x\n');
+  write('[b].txt', 'x\n');
   write('b.txt', 'x\n');
   commit('départ');
-  write('*.txt', 'y\n');
+  write('[b].txt', 'y\n');
   write('b.txt', 'y\n');
-  await git.discard(root, ['*.txt']);
-  expect([read('*.txt'), read('b.txt')]).toEqual(['x\n', 'y\n']);
+  await git.discard(root, ['[b].txt']);
+  expect([read('[b].txt'), read('b.txt')]).toEqual(['x\n', 'y\n']);
   await expect((async () => git.checkout(root, '--detach'))()).rejects.toThrow('refusé');
   await expect((async () => git.addRemote(root, '--upload-pack=x'))()).rejects.toThrow('refusé');
   await expect(git.show(root, '--output=/tmp/x')).rejects.toThrow('invalide');
@@ -287,13 +304,15 @@ test.concurrent('lignes ajoutées et supprimées : index, renommage, binaire, d�
   write('vieux.txt', text());
   write('image', 'a\0b');
   commit('départ');
-  run('mv', 'vieux.txt', 'renommé\tici.txt');
-  write('renommé\tici.txt', text({ 3: 'trois' }));
+  // Windows refuse une tabulation dans un nom.
+  const renamed = `renommé${WINDOWS ? ' ' : '\t'}ici.txt`;
+  run('mv', 'vieux.txt', renamed);
+  write(renamed, text({ 3: 'trois' }));
   run('add', '-A');
   write('image', 'c\0d');
   write('neuf é.txt', 'b\n');
   write('non suivi', 'x\n');
-  expect(await git.stats(root)).toEqual({ staged: [['renommé\tici.txt', 1, 1]], changes: [['neuf é.txt', 0, 1]] });
+  expect(await git.stats(root)).toEqual({ staged: [[renamed, 1, 1]], changes: [['neuf é.txt', 0, 1]] });
 });
 
 test.concurrent('ignorés parmi les dossiers affichés, y compris depuis un sous-dossier ou un dossier ignoré', async () => {
@@ -350,14 +369,14 @@ test('différences de lignes : reconstruction exacte et minimale sur des textes 
 
 test.concurrent('blame du texte non enregistré, et référence absente hors de l’index', async () => {
   const { root, write, commit } = repo();
-  write('*é.txt', 'un\ndeux\n');
+  write('é[1].txt', 'un\ndeux\n');
   const first = commit('premier : sujet');
-  write('*é.txt', 'un\ndeux bis\n');
+  write('é[1].txt', 'un\ndeux bis\n');
   const second = commit('second');
-  const { commits, lines } = await git.blame(root, '*é.txt', 'un\nnouveau\ndeux bis\n');
+  const { commits, lines } = await git.blame(root, 'é[1].txt', 'un\nnouveau\ndeux bis\n');
   expect(lines.map((i) => commits[i].hash)).toEqual([first, '', second]);
   expect(commits[lines[0]]).toMatchObject({ author: 'T', subject: 'premier : sujet' });
-  expect(await git.base(root, '*é.txt')).toBe('un\ndeux bis\n');
+  expect(await git.base(root, 'é[1].txt')).toBe('un\ndeux bis\n');
   write('neuf', 'x');
   expect(await git.base(root, 'neuf')).toBeNull();
   await expect(git.blame(root, 'neuf', 'x')).rejects.toThrow();

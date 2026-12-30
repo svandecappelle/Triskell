@@ -1,6 +1,6 @@
 /** Environnement du shell, selon la façon dont ses fichiers de démarrage sont écrits. */
 import { existsSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, WINDOWS } from '../src/main/paths';
 import { afterEach, expect, test, vi } from 'vitest';
 import { shellEnv } from '../src/main/env';
 import { tempDir } from './fixture';
@@ -14,7 +14,8 @@ const home = (files: Record<string, string>) => {
   return dir;
 };
 
-test('fichiers ordinaires, bavards ; ce qui est propre à la session est écarté', async () => {
+// Sous Windows, l'environnement ne vient jamais d'un shell.
+test.skipIf(WINDOWS)('fichiers ordinaires, bavards ; ce qui est propre à la session est écarté', async () => {
   const dir = home({ '.bash_profile': 'echo bonjour\nexport ESSAI="a=b\nc"\nexport TERM=autre\n' });
   const env = await shellEnv('/bin/bash', dir);
   expect(env!.ESSAI).toBe('a=b\nc');
@@ -32,7 +33,7 @@ test.skipIf(!existsSync('/bin/zsh'))('« exec zsh -l » : ce que bash a défini 
   expect(await shellEnv('/bin/bash', dir)).toMatchObject({ AVANT: 'bash', COMMUN: 'zsh', APRES: 'zsh' });
 });
 
-test('commande perdue sans autre shell connu : .bashrc sert à défaut ; shell absent sans blocage', async () => {
+test.skipIf(WINDOWS)('commande perdue sans autre shell connu : .bashrc sert à défaut ; shell absent sans blocage', async () => {
   const dir = home({ '.bash_profile': 'exit 0\n', '.bashrc': 'export ESSAI=bash\n' });
   expect((await shellEnv('/bin/bash', dir))!.ESSAI).toBe('bash');
   const empty = home({});

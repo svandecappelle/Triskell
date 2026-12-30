@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from '../src/main/paths';
 import { expect, test } from 'vitest';
 import { folderNames, recentItems } from '../src/main/recent';
 import { createWorkspace } from '../src/main/workspace';
@@ -7,7 +7,7 @@ import type { SearchOptions } from '../src/shared/search';
 import { sh, tempDir, until } from './fixture';
 
 const folder = (files: Record<string, string>) => {
-  const root = realpathSync(tempDir('triskell-dossier-'));
+  const root = tempDir('triskell-dossier-');
   for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
   return root;
 };
@@ -34,7 +34,8 @@ test('plusieurs dossiers : recherche, symboles, fichiers, écriture et surveilla
     expect(existsSync(join(b, 'neuf.txt'))).toBe(true);
     await until(() => changed.includes(join(b, 'neuf.txt')), 'surveillance du dossier ajouté');
     // Ni ailleurs, ni par un lien qui en sort.
-    symlinkSync(outside, join(b, 'lien'));
+    // « junction » : sous Windows, un autre lien demande des droits particuliers.
+    symlinkSync(outside, join(b, 'lien'), 'junction');
     expect(() => methods.writeFile(join(outside, 'c.py'), 'x')).toThrow('Écriture refusée');
     expect(() => methods.writeFile(join(b, 'lien', 'c.py'), 'x')).toThrow('Écriture refusée');
 

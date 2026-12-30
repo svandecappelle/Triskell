@@ -203,11 +203,19 @@ jobs:
           npm version "$VERSION" --no-git-tag-version --allow-same-version
           printf '%s\n' "$NOTES" > NOUVEAUTES.md
       - run: npm ci
-      # Écrits pour Linux et jamais passés sous Windows : pour information, tant qu'ils n'y ont pas été adaptés.
+      - name: Outils des tests
+        run: |
+          tools="$RUNNER_TEMP/tools"
+          python -m venv "$tools/python"
+          "$tools/python/Scripts/python" -m pip install -q pytest==9.2.0 debugpy==1.8.23 ruff==0.17.8
+          echo "TRISKELL_TOOLS=$tools" >> "$GITHUB_ENV"
+      # À rendre bloquants dès qu'un passage aura entièrement réussi.
       - name: Tests unitaires (sans bloquer)
         continue-on-error: true
         timeout-minutes: 15
         run: |
+          # Le Perl de Git, premier dans le PATH de bash, ne sait pas lancer prove.bat.
+          export PATH="/c/Strawberry/perl/bin:$PATH"
           npm run build
           npx vitest run --exclude test/e2e.test.ts
       - name: Paquets

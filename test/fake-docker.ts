@@ -1,8 +1,7 @@
 /** Faux Docker : conteneurs décrits dans un fichier, que ses commandes modifient. Évalue lui-même les champs demandés par Triskell. */
 import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
-import { dirname, slash, WINDOWS } from '../src/main/paths';
+import { delimiter, dirname, join, slash, WINDOWS } from '../src/main/paths';
 import { which } from '../src/main/which';
 import { tempDir } from './fixture';
 

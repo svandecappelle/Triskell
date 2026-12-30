@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, exe, join, realpath, WINDOWS } from '../src/main/paths';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { Analyzer, byteOffset, format, type NavigateAction } from '../src/go-lsp/analyze';
 import { checkPackage, gofmt } from '../src/go-lsp/check';
-import { tempDir } from './fixture';
+import { script, tempDir } from './fixture';
 
-const go = join(execFileSync('go', ['env', 'GOROOT'], { encoding: 'utf8' }).trim(), 'bin', 'go');
+const go = join(execFileSync('go', ['env', 'GOROOT'], { encoding: 'utf8' }).trim(), 'bin', exe('go'));
 let analyzer: Analyzer;
 beforeAll(() => {
   // Garde le cache de compilation de Go, que XDG_CACHE_HOME déplacerait.
@@ -355,8 +355,8 @@ test('gofmt : modifications minimales, erreur de syntaxe, fins de ligne', async 
 
 test('gofmt : trouvé derrière un lien vers go, et son absence n’arrête pas la vérification', async () => {
   const bin = tempDir('triskell-lien-');
-  symlinkSync(go, join(bin, 'go'));
-  expect(gofmt(join(bin, 'go'))).toBe(join(dirname(realpathSync(go)), 'gofmt'));
+  symlinkSync(go, join(bin, exe('go')));
+  expect(gofmt(join(bin, exe('go')))).toBe(join(dirname(realpath(go)), exe('gofmt')));
 
   const root = tempDir('triskell-gofmt-');
   const file = join(root, 'main.go');
@@ -364,8 +364,7 @@ test('gofmt : trouvé derrière un lien vers go, et son absence n’arrête pas 
   writeFileSync(join(root, 'go.mod'), 'module exemple\n\ngo 1.21\n');
   writeFileSync(file, text);
   // Un script à la place de go : ni voisin, ni lien, ni PATH ne mènent à gofmt.
-  const alone = join(tempDir('triskell-seul-'), 'go');
-  writeFileSync(alone, `#!/bin/sh\nPATH='${process.env.PATH}' exec '${go}' "$@"\n`, { mode: 0o755 });
+  const alone = script(join(tempDir('triskell-seul-'), 'go'), `${WINDOWS ? '' : `PATH='${process.env.PATH}' `}exec '${go}' "$@"`);
   const path = process.env.PATH;
   process.env.PATH = '/absent';
   try {

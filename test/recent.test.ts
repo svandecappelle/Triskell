@@ -1,5 +1,5 @@
 import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join } from '../src/main/paths';
 import { expect, test } from 'vitest';
 import { addFile, addFolder, recentItems, type RecentState } from '../src/main/recent';
 import { tempDir } from './fixture';

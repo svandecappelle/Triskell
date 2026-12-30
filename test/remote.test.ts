@@ -1,7 +1,7 @@
 /** Dossiers distants : adresses, configuration de ssh, échanges avec l'agent, corbeille. */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, WINDOWS } from '../src/main/paths';
 import { afterEach, expect, test, vi } from 'vitest';
 import { trash } from '../src/agent/trash';
 import { AGENT_READY } from '../src/shared/agent';
@@ -57,7 +57,8 @@ test('messages : coupés n’importe où, longs sans ralentir', () => {
   expect(Date.now() - start).toBeLessThan(1500);
 });
 
-test('corbeille : rien n’est écrasé, l’origine est notée', async () => {
+// Celle des serveurs, toujours sous Linux ; sur le poste, Electron s'en charge.
+test.skipIf(WINDOWS)('corbeille : rien n’est écrasé, l’origine est notée', async () => {
   const dir = tempDir('triskell-corbeille-');
   vi.stubEnv('XDG_DATA_HOME', join(dir, 'data'));
   const at = (...p: string[]) => join(dir, 'data', 'Trash', ...p);

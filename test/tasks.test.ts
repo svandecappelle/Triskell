@@ -1,5 +1,5 @@
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, WINDOWS } from '../src/main/paths';
 import { expect, test } from 'vitest';
 import { allFiles } from '../src/main/files';
 import { DEFAULTS } from '../src/main/settings';
@@ -73,7 +73,8 @@ test('tâches d’un projet', async () => {
   const own = [{ name: 'Servir', command: 'python -m http.server -d ${workspace}', cwd: 'lib', env: { PORT: '1' } }];
   const list = await projectTasks(root, { ...DEFAULTS, tasks: own }, await allFiles(root));
   expect(list[0]).toEqual({ name: 'Servir', source: 'settings', command: `python -m http.server -d ${root}`, cwd: join(root, 'lib'), env: { PORT: '1' } });
-  expect(list.filter((t) => ['make', 'npm', 'script'].includes(t.source)).map((t) => t.command)).toEqual(['make all', 'npm run lint:css', "'./scripts/go go.sh'"]);
+  // Sans droit d'exécution sous Windows, « #! » suffit.
+  expect(list.filter((t) => ['make', 'npm', 'script'].includes(t.source)).map((t) => t.command)).toEqual(['make all', 'npm run lint:css', "'./scripts/go go.sh'", ...(WINDOWS ? ['./scripts/notes.sh'] : [])]);
   expect(list.filter((t) => t.source === 'check').map((t) => t.name)).toEqual(expect.arrayContaining(['go build', 'go vet']));
   expect(await projectTasks(tempDir('triskell-vide-'), DEFAULTS, [])).toEqual([]);
   await expect(projectTasks(root, { ...DEFAULTS, tasks: [{ name: 'Vide' } as any] }, [])).rejects.toThrow('« Vide »');

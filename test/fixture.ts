@@ -1,9 +1,9 @@
 import { setMaxListeners } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { globSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { existsSync, globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, native, realpath, tmpdir, venvBin, WINDOWS } from '../src/main/paths';
 import { DEFAULTS } from '../src/main/settings';
+import { gitShell } from '../src/main/shells';
 import { resolveTool, toolsDir } from '../src/main/tools';
 import type { Settings } from '../src/shared/types';
 
@@ -26,7 +26,7 @@ export const FILES: Record<string, string> = {
 
 setMaxListeners(200, process);
 export function tempDir(name: string): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), name)));
+  const dir = realpath(mkdtempSync(join(tmpdir(), name)));
   process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -40,7 +40,24 @@ export function project(): string {
 }
 export const sh = (cwd: string, command: string, ...args: string[]) => execFileSync(command, args, { cwd, encoding: 'utf8' });
 
-export const settings = (): Settings => ({ ...DEFAULTS, tools: { python: join(toolsDir(), 'python', 'bin', 'python') } });
+export const settings = (): Settings => ({ ...DEFAULTS, tools: { python: venvBin(join(toolsDir(), 'python'), 'python') } });
+/** Le shell qui lit les tâches et les commandes de test ; sous Windows, celui de Git. */
+export const SH = WINDOWS ? native(gitShell() ?? 'sh.exe') : '/bin/sh';
+/** Faux programme écrit pour sh ; rend le chemin à lancer. Windows ne lance pas un script : un .cmd l'y mène. */
+export function script(path: string, body: string): string {
+  if (!WINDOWS) return writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 }), path;
+  writeFileSync(`${path}.sh`, `${body}\n`);
+  writeFileSync(`${path}.cmd`, `@"${SH}" "%~dpn0.sh" %*\r\n`);
+  return `${path}.cmd`;
+}
+/** Sous Windows, le Perl livré avec Git nomme les fichiers « /c/… » et n'a pas prove.bat : il faut Strawberry Perl. */
+export const PERL = !WINDOWS || (() => {
+  try {
+    return execFileSync('perl', ['-e', 'print $^O'], { encoding: 'utf8' }) === 'MSWin32' && !!resolveTool('prove', DEFAULTS, null);
+  } catch {
+    return false;
+  }
+})();
 export const has = (tool: string) => !!resolveTool(tool, DEFAULTS, null);
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function until<T>(check: () => T | Promise<T>, what: string, ms = 10_000): Promise<NonNullable<T>> {
@@ -62,5 +79,5 @@ export const DEBUG_PYTHON = [settings().tools.python, '/usr/bin/python3'].find((
     return false;
   }
 });
-/** pytest vient du dossier d'outils, quel que soit l'interpréteur. */
-export const PYTEST_PATH = globSync(join(toolsDir(), 'python', 'lib', 'python*', 'site-packages'))[0] ?? '';
+/** pytest vient du dossier d'outils, quel que soit l'interpréteur ; vide s'il n'y est pas. */
+export const PYTEST_PATH = globSync(join(toolsDir(), 'python', WINDOWS ? 'Lib/site-packages' : 'lib/python*/site-packages')).find((d) => existsSync(join(d, 'pytest'))) ?? '';

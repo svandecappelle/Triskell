@@ -1,12 +1,12 @@
 /** Assistant des commandes de test : propositions, réglages écrits, programme annoncé. */
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join } from '../src/main/paths';
 import { expect, test } from 'vitest';
 import { loadSettings, saveTestCommands, testCommandScopes } from '../src/main/settings';
 import { checkCommands, currentCommands, EMPTY, runnerName, templates, writeCommands } from '../src/shared/test-setup';
 import type { Settings } from '../src/shared/types';
-import { project, settings, tempDir } from './fixture';
+import { PERL, project, settings, SH, tempDir } from './fixture';
 
 const using = (go: any): Settings => ({ ...settings(), testCommands: { go } });
 const c = (over: object) => ({ ...EMPTY, ...over });
@@ -28,7 +28,7 @@ test('commandes habituelles : elles lancent vraiment les tests', () => {
   const root = project();
   const run = (language: 'go' | 'perl', key: 'command' | 'all' | 'coverage' | 'coverageAll', file = '') => {
     const command = templates(settings(), language)[0].commands[key].replaceAll('{TestName}', 'TestAdd').replaceAll('{Dir}', '.').replaceAll('{File}', file).replaceAll('{Profile}', 'c.out');
-    return spawnSync('/bin/sh', ['-c', command], { cwd: root, encoding: 'utf8' }).stdout;
+    return spawnSync(SH, ['-c', command], { cwd: root, encoding: 'utf8' }).stdout;
   };
   expect(run('go', 'command')).toMatch(/--- PASS: TestAdd[^]*ok/);
   expect(run('go', 'all')).toContain('--- FAIL: TestBad');
@@ -37,6 +37,7 @@ test('commandes habituelles : elles lancent vraiment les tests', () => {
     run('go', key);
     expect(readFileSync(join(root, 'c.out'), 'utf8')).toContain('main.go:');
   }
+  if (!PERL) return;
   expect(run('perl', 'command', 't/calc.t')).toContain('ok 1 - somme');
   expect(run('perl', 'all')).toContain('not ok 1 - faux');
 }, 30_000);

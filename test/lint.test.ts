@@ -1,21 +1,17 @@
 /** golangci-lint dans « Problèmes » : lecture des remarques, corrections, échecs expliqués. */
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from '../src/main/paths';
 import { expect, onTestFinished, test } from 'vitest';
 import { actionsOf, diagnosticOf, failure, type Issue, lint, OLD_FLAGS, OUTDATED, parseIssues } from '../src/go-lint/lint';
 import { serverSpecs } from '../src/main/servers';
 import { DEFAULTS } from '../src/main/settings';
 import { resolveTool } from '../src/main/tools';
-import { has, settings, tempDir } from './fixture';
+import { has, script, settings, tempDir } from './fixture';
 
 const issue = (over: object): Issue => ({ FromLinter: 'x', Text: 't', Pos: { Filename: 'a.go', Line: 1, Column: 0 }, ...over });
 /** Faux golangci-lint : rend ces remarques, et note ses arguments. */
-function fake(dir: string, script: string): string {
-  const path = join(dir, 'golangci-lint');
-  writeFileSync(path, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
-  return path;
-}
+const fake = (dir: string, body: string) => script(join(dir, 'golangci-lint'), body);
 
 test('positions en octets, accents compris ; gravité et corrections', () => {
   const text = 'package a\n\n\t/* é */ os.Remove("é") // recieve\n';
@@ -79,7 +75,7 @@ test.runIf(has('golangci-lint'))('vrai golangci-lint : configuration du projet s
   writeFileSync(join(root, 'calc.go'), text);
   writeFileSync(join(root, '.golangci.yml'), 'version: "2"\nlinters:\n  enable: [misspell]\noutput:\n  formats:\n    text:\n      path: stdout\nissues:\n  fix: true\n');
   const tool = resolveTool('golangci-lint', DEFAULTS, root)!;
-  const env = { PATH: `${dirname(resolveTool('go', DEFAULTS, root)!)}:${process.env.PATH}` };
+  const env = { PATH: `${dirname(resolveTool('go', DEFAULTS, root)!)}${delimiter}${process.env.PATH}` };
   const goCache = execFileSync('go', ['env', 'GOCACHE'], { encoding: 'utf8' }).trim();
   const before = process.env.XDG_CACHE_HOME;
   process.env.XDG_CACHE_HOME = tempDir('triskell-cache-');

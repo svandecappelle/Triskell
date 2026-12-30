@@ -1,12 +1,12 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join } from '../src/main/paths';
 import { expect, test } from 'vitest';
 import * as files from '../src/main/files';
 import * as git from '../src/main/git';
 import { TestRunner } from '../src/main/testing';
 import { watchTree } from '../src/main/watch';
 import type { TestEvent } from '../src/shared/types';
-import { has, project, settings, sh, sleep, tempDir, until } from './fixture';
+import { PERL, project, PYTEST_PATH, settings, sh, sleep, tempDir, until } from './fixture';
 
 test('fichiers : conflit sur le disque, binaire, latin-1, renommage sans écrasement', async () => {
   const root = project();
@@ -27,7 +27,10 @@ test('recherche, parcours et frontière du dossier', async () => {
   const root = project();
   mkdirSync(join(root, 'node_modules'));
   writeFileSync(join(root, 'node_modules', 'x.js'), 'Calc');
-  symlinkSync('/', join(root, 'racine'));
+  // Un lien qui sort du dossier n'est pas suivi ; « junction » : sous Windows, un autre lien demande des droits particuliers.
+  const outside = tempDir('triskell-ailleurs-');
+  writeFileSync(join(outside, 'x.pl'), 'Calc::add');
+  symlinkSync(outside, join(root, 'dehors'), 'junction');
   const options = { regex: false, caseSensitive: false, wholeWord: false, files: '', ignored: false };
   const search = async (query: string, more: Partial<typeof options> = {}, ...rest: [Record<string, string>?, string[]?]) =>
     (await files.search(root, query, { ...options, ...more }, ...rest)).files.map((f) => f.path.slice(root.length + 1));
@@ -161,7 +164,7 @@ test('Git : du dépôt vide au commit, au diff et à la branche', async () => {
   await expect(git.push(root)).rejects.toThrow('Aucun dépôt distant');
 });
 
-test.skipIf(!has('debugpy'))('tests Go, pytest et prove : découverte et résultats', async () => {
+test.skipIf(!PYTEST_PATH || !PERL)('tests Go, pytest et prove : découverte et résultats', async () => {
   const root = project();
   const last = new Map<string, TestEvent>();
   const runner = new TestRunner(root, settings, join(__dirname, '..', 'resources'), (e) => last.set(e.id, { ...last.get(e.id), ...e }));
@@ -188,7 +191,7 @@ test.skipIf(!has('debugpy'))('tests Go, pytest et prove : découverte et résult
   expect(state('TestAdd')).toMatchObject({ state: 'failed', output: expect.stringContaining('syntax error') });
 });
 
-test('tests : relance pendant un lancement, exemple Go sans sortie attendue', async () => {
+test.skipIf(!PERL)('tests : relance pendant un lancement, exemple Go sans sortie attendue', async () => {
   const root = project();
   const events: TestEvent[] = [];
   const runner = new TestRunner(root, settings, join(__dirname, '..', 'resources'), (e) => events.push(e));

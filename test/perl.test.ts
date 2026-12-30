@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join } from '../src/main/paths';
 import { expect, test } from 'vitest';
 import { Project } from '../src/perl-lsp/project';
 import { scan } from '../src/perl-lsp/scan';
