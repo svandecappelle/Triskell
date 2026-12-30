@@ -245,7 +245,7 @@ async function openTest(path: string, name: string, keyword: string): Promise<vo
 }
 remote.onReconnect = () => runCommand('folder.reconnect');
 panel.docker.onPort = (target) => ports.reach(target);
-panel.onOpenUrl = (url) => void attempt(() => ports.openLink(url));
+editors.onOpenUrl = panel.onOpenUrl = (url) => void attempt(() => ports.openLink(url));
 remote.onLost = () => lsp.abandon();
 tools.onInstalling = () => (panel.setOutput(''), panel.show('output'));
 tools.onInstalled = () => void attempt(() => lsp.restart());
@@ -415,6 +415,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'editor.single': { label: 'Refermer l’autre côté de l’éditeur', run: () => editors.closeSide(editors.groups.find((g) => g !== editors.focused)) },
   'editor.nextTab': { label: 'Onglet suivant', run: () => editors.stepTab(1) },
   'editor.previousTab': { label: 'Onglet précédent', run: () => editors.stepTab(-1) },
+  'markdown.preview': { label: 'Markdown : afficher ou fermer l’aperçu', keys: 'ctrl+shift+m', run: () => editors.togglePreview() },
   'view.panel': { label: 'Panneau inférieur', keys: 'ctrl+j', run: () => panel.toggle() },
   'zoom.in': { label: 'Agrandir le texte de la zone active', keys: 'ctrl+=', run: () => zoom.change(1) },
   'zoom.out': { label: 'Réduire le texte de la zone active', keys: 'ctrl+-', run: () => zoom.change(-1) },

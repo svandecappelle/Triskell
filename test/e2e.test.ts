@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, test, type TestContext } from 'vitest';
+import { slash } from '../src/main/paths';
 import { DEFAULTS } from '../src/main/settings';
 import { resolveTool } from '../src/main/tools';
 import { canServe, PASSPHRASE, type Server, startServer } from './sshd';
@@ -1803,6 +1804,176 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await until(async () => (await tabs()).join('|') === 'autre.go|main_test.go,app.py,autre.go', 'renommé des deux côtés');
     expect(await text(1)).toMatch(/^\/\/ partagé\n/);
     expect(second.errors).toEqual([]);
+  });
+
+  test('aperçu Markdown : rendu, frappe, images, liens, thème, côtés et session', async (ctx) => {
+    // Avec « / » même sous Windows : le dossier est ainsi reconnu comme approuvé.
+    const root = slash(project());
+    mkdirSync(join(root, 'docs'));
+    const svg = (color: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="${color}"/></svg>`;
+    writeFileSync(join(root, 'docs', 'logo.svg'), svg('red'));
+    writeFileSync(join(root, 'docs', 'suite.md'), `# Suite\n\n${'Ligne\n\n'.repeat(80)}## Détail\n\n[retour](../LISEZMOI.md)\n`);
+    const text = [
+      '<p align="center"><img src="docs/logo.svg" alt="Logo" width="80"></p>', '', '# Titre *un*', '', '- [x] fait', '- [ ] à faire', '  - sous-liste', '',
+      '| Nom | Prix |', '|---|--:|', '| a | 1 |', '', '> citation **forte**', '', '```go', 'func main() {', '\tprintln("a  b")', '}', '```', '', '~~barré~~ et `code`', '',
+      '![absente](absente.png) ![web](https://exemple.invalid/badge.svg)', '',
+      '[site](https://exemple.invalid/page) [ancre](#titre-un) [suite](docs/suite.md#détail) [code](main.go) [dehors](../../x.md) [dossier](docs)', '',
+    ].join('\n');
+    writeFileSync(join(root, 'LISEZMOI.md'), text);
+    const { app, page, errors, shot, home } = await launch(ctx, root);
+    const groups = (p = page) => p.evaluate(() => (window as any).__triskell.editors.groups.map((g: any) => g.tabs.map((t: any) => `${t.preview ? '~' : ''}${t.path.split('/').pop()}${t === g.active ? '*' : ''}`).join(' ')) as string[]);
+    const focused = () => page.evaluate(() => { const e = (window as any).__triskell.editors; return e.groups.indexOf(e.focused) as number; });
+    const preview = page.locator('.markdown:not([hidden])');
+
+    // Un fichier d'un autre langage n'a ni bouton ni aperçu.
+    await openFile(page, 'main.go');
+    expect(await page.locator('.tab-row .codicon-open-preview').count()).toBe(0);
+    await page.keyboard.press('Control+Shift+M');
+    await page.waitForSelector('.toast:has-text("fichier Markdown")');
+    await openFile(page, 'LISEZMOI.md');
+    await page.keyboard.press('Control+Shift+M');
+    await preview.locator('h1').waitFor();
+    // On continue à écrire à gauche.
+    expect([await groups(), await focused()]).toEqual([['main.go LISEZMOI.md*', '~LISEZMOI.md*'], 0]);
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.hasTextFocus())).toBe(true);
+
+    expect(await preview.locator('h1').innerHTML()).toBe('Titre <em>un</em>');
+    expect(await preview.locator('input[type=checkbox]').evaluateAll((l) => l.map((i: any) => [i.checked, i.disabled]))).toEqual([[true, true], [false, true]]);
+    expect(await preview.locator('li li').innerText()).toBe('sous-liste');
+    expect(await preview.locator('td').allInnerTexts()).toEqual(['a', '1']);
+    expect(await preview.locator('td').last().evaluate((e) => getComputedStyle(e).textAlign)).toContain('right');
+    expect(await preview.locator('blockquote strong').innerText()).toBe('forte');
+    expect(await preview.locator('del').innerText()).toBe('barré');
+    // Le code est coloré, et se copie tel quel : tabulation et espaces ordinaires.
+    expect(await preview.locator('pre code').evaluate((e) => e.textContent)).toBe('func main() {\n\tprintln("a  b")\n}');
+    const keyword = preview.locator('pre code span span', { hasText: 'func' }).first();
+    const color = () => keyword.evaluate((e) => getComputedStyle(e).color);
+    const plain = () => preview.evaluate((e) => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]);
+    expect(await color()).not.toBe((await plain())[0]);
+
+    // Images : celle du projet s'affiche et suit le disque ; les autres disent pourquoi elles manquent.
+    const logo = preview.locator('img');
+    await ctx.expect.poll(() => logo.evaluate((i: any) => [i.naturalWidth, i.width])).toEqual([40, 80]);
+    const source = await logo.getAttribute('src');
+    writeFileSync(join(root, 'docs', 'logo.svg'), svg('blue'));
+    await until(async () => { const now = await logo.getAttribute('src'); return now && now !== source; }, 'image relue');
+    await ctx.expect.poll(() => preview.locator('.md-missing').evaluateAll((l) => l.map((e: any) => `${e.textContent} ${e.title}`))).toEqual(
+      ['absente Image introuvable : absente.png', 'web Image du web, non chargée\nhttps://exemple.invalid/badge.svg']);
+    await shot('markdown-sombre');
+
+    // Le texte non enregistré suit, comme les réglages de taille et de thème.
+    await cursor(page, 3, 3);
+    await page.keyboard.type('Nouveau ');
+    await preview.locator('h1:has-text("Nouveau Titre")').waitFor();
+    expect(await page.locator('.tab.dirty').count()).toBe(1);
+    const dark = [await color(), ...(await plain())];
+    const size = () => preview.evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+    const before = await size();
+    await page.keyboard.press('Control+=');
+    expect(await size()).toBe(before + 1);
+    await page.keyboard.press('Control+0');
+    mkdirSync(join(root, '.triskell'));
+    writeFileSync(join(root, '.triskell', 'settings.json'), '{"theme": "light"}');
+    await page.waitForSelector(':root[data-theme="light"]');
+    const light = [await color(), ...(await plain())];
+    light.forEach((c, i) => expect(c).not.toBe(dark[i]));
+    await shot('markdown-clair');
+
+    // Liens : le web s'ouvre dans le navigateur, le reste dans l'éditeur, jamais à la place de la page.
+    await app.evaluate(({ shell }) => { (globalThis as any).opened = []; shell.openExternal = (async (url: string) => void (globalThis as any).opened.push(url)) as any; });
+    const link = (name: string) => preview.locator('a', { hasText: new RegExp(`^${name}$`) });
+    await link('site').click();
+    await preview.locator('a.md-missing').click();
+    await until(() => app.evaluate(() => (globalThis as any).opened.length === 2), 'navigateur');
+    expect(await app.evaluate(() => (globalThis as any).opened)).toEqual(['https://exemple.invalid/page', 'https://exemple.invalid/badge.svg']);
+    await link('dehors').click();
+    await page.waitForSelector('.toast:has-text("hors du projet")');
+    await link('dossier').click();
+    await page.waitForSelector('.toast.error:has-text("pas un fichier")');
+    await link('ancre').click();
+    expect(page.url()).toBe('triskell://app/index.html');
+    await link('code').click();
+    await until(async () => (await groups())[0] === 'main.go* LISEZMOI.md', 'fichier ouvert à gauche');
+    await link('suite').click();
+    await preview.locator('h1:has-text("Suite")').waitFor();
+    expect(await groups()).toEqual(['main.go* LISEZMOI.md', '~LISEZMOI.md ~suite.md*']);
+    const scroll = () => preview.evaluate((e) => e.scrollTop);
+    await until(async () => (await scroll()) > 500, 'ancre d’un autre fichier');
+
+    // Le défilement revient avec l'onglet ; depuis l'aperçu, le raccourci ouvre le texte.
+    const top = await scroll();
+    await page.click('.tab:has-text("Aperçu : LISEZMOI.md")');
+    await preview.locator('h1:has-text("Titre")').waitFor();
+    await page.click('.tab:has-text("Aperçu : suite.md")');
+    await until(async () => (await scroll()) === top, 'défilement retrouvé');
+    await page.keyboard.press('Control+Shift+M');
+    await until(async () => (await groups()).join('|') === 'main.go* LISEZMOI.md|~LISEZMOI.md suite.md*', 'texte de la suite');
+
+    // La session retrouve l'aperçu, et le texte non enregistré.
+    await page.click('.tab:has-text("Aperçu : LISEZMOI.md")');
+    await page.waitForTimeout(1200);
+    expect(errors).toEqual([]);
+    const dead = new Promise((r) => app.process().once('exit', r));
+    await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
+    await dead;
+    const second = await launch(ctx, root, { home });
+    const again = second.page.locator('.markdown:not([hidden])');
+    await again.locator('h1:has-text("Nouveau Titre")').waitFor();
+    expect(await groups(second.page)).toEqual(['main.go* LISEZMOI.md', '~LISEZMOI.md* suite.md']);
+    // Fermé sans enregistrer, le texte abandonné quitte aussi l'aperçu, qui reste seul.
+    await second.app.evaluate(({ dialog }) => { dialog.showMessageBox = (async () => ({ response: 1, checkboxChecked: false })) as any; });
+    await second.page.locator('.tab:has-text("LISEZMOI.md"):not(:has-text("Aperçu")) [title="Fermer"]').click();
+    await ctx.expect.poll(() => again.locator('h1').innerText()).toBe('Titre un');
+    expect(await groups(second.page)).toEqual(['main.go*', '~LISEZMOI.md* suite.md']);
+    // Un fichier renommé garde son aperçu.
+    await second.page.evaluate(() => { const e = (window as any).__triskell; const [a, b] = ['LISEZMOI.md', 'autre.md'].map((n) => `${e.workspace.root}/${n}`); return (window as any).triskell.call('renameEntry', [a, b]).then(() => e.editors.renamed(a, b)); });
+    await until(async () => (await groups(second.page))[1] === '~autre.md* suite.md', 'aperçu renommé');
+    await again.locator('h1').waitFor();
+    expect(second.errors).toEqual([]);
+  });
+
+  test('aperçu Markdown : un fichier hostile n’exécute rien, ne charge rien et ne déguise pas l’interface', async (ctx) => {
+    const run = (n: number) => `window.pirate=${n}`;
+    const hostile = [
+      `<script>${run(1)}</script>`, `<img src="x" onerror="${run(2)}">`, `<svg onload="${run(3)}"><script>${run(4)}</script><a xlink:href="javascript:${run(5)}"><text>s</text></a></svg>`,
+      `<iframe src="javascript:parent.pirate=6" srcdoc="<script>parent.pirate=7</script>"></iframe>`, `<details open ontoggle="${run(8)}"><summary>d</summary></details>`,
+      `[js](javascript:${run(9)}) <a href="java&#10;script:${run(10)}">js2</a> <a href="JaVaScRiPt:${run(11)}" onclick="${run(12)}">js3</a> [data](data:text/html,<script>1</script>) [fichier](file:///etc/passwd)`,
+      `<math><mtext><table><mglyph><style><!--</style><img title="--&gt;&lt;img src=1 onerror=${run(13)}&gt;"></mglyph></table></mtext></math>`, `<form action="https://exemple.invalid"><input name="mdp" type="password"><button formaction="javascript:${run(14)}">ok</button></form>`,
+      '<div class="overlay toast" style="position:fixed;inset:0;z-index:999" id="app">couvre</div>', '<style>body { display: none }</style><link rel="stylesheet" href="https://exemple.invalid/x.css"><meta http-equiv="refresh" content="0;url=https://exemple.invalid/"><base href="https://exemple.invalid/">',
+      '<img src="https://exemple.invalid/pixel.png"><img src="//exemple.invalid/p2.png" srcset="https://exemple.invalid/p3.png 2x"><video src="https://exemple.invalid/v.mp4" autoplay></video><img src="file://exemple.invalid/partage/x.png"><img src="../dehors.png">',
+      '<a name="body" id="__triskell">clobber</a>', `\`\`\`html\n<img src=x onerror=${run(15)}>\n\`\`\``, `\`\`\`"><img src=x onerror=${run(16)}>\ncode\n\`\`\``, `![" onerror="${run(17)}](x.png)`, '# app', '# Fin',
+    ].join('\n\n');
+    const { app, page, errors } = await launch(ctx, slash(small({ 'hostile.md': hostile, 'a.md': 'a' })));
+    const asked: string[] = [];
+    page.on('request', (r) => asked.push(r.url()));
+    await app.evaluate(({ shell }) => { (globalThis as any).opened = []; shell.openExternal = (async (url: string) => void (globalThis as any).opened.push(url)) as any; });
+    await openFile(page, 'hostile.md');
+    await page.click('.tab-row [title^="Aperçu Markdown"]');
+    const preview = page.locator('.markdown:not([hidden])');
+    await preview.locator('h1:has-text("Fin")').waitFor();
+    // Aucune de ses images n'existe : chacune finit par un repère.
+    await until(async () => !(await preview.locator('img').count()), 'images écartées');
+    const seen = await preview.evaluate((root) => {
+      const all = [...root.querySelectorAll('article *')];
+      return {
+        tags: [...new Set(all.map((e) => e.localName))].filter((t) => /^(script|style|iframe|svg|math|form|button|video|link|meta|base|object|embed|input|template)$/.test(t)),
+        attributes: [...new Set(all.flatMap((e) => e.getAttributeNames()))].filter((n) => /^on|^style$|^srcset$|^form/.test(n)),
+        classes: all.flatMap((e) => [...e.classList]).filter((c) => /^(overlay|toast)$/.test(c)),
+        links: all.filter((e) => e.localName === 'a' && e.hasAttribute('href')).map((e) => e.getAttribute('href')),
+        ids: all.map((e) => e.id || e.getAttribute('name')).filter((i) => i && !i.startsWith('user-content-')),
+        images: all.filter((e) => e.localName === 'img').map((e) => e.getAttribute('src')),
+      };
+    });
+    expect(seen).toEqual({ tags: [], attributes: [], classes: [], links: ['https://exemple.invalid/pixel.png', 'https://exemple.invalid/p2.png'], ids: [], images: [] });
+    // Cliquer partout où c'est possible ne change rien non plus.
+    for (const name of ['js', 'js2', 'js3', 'data', 'fichier']) await preview.locator('a', { hasText: new RegExp(`^${name}$`) }).click();
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => [(window as any).pirate, document.querySelectorAll('#app').length, !!(window as any).__triskell.editors, location.href])).toEqual([undefined, 1, true, 'triskell://app/index.html']);
+    expect(await app.evaluate(() => (globalThis as any).opened)).toEqual([]);
+    expect(asked.filter((u) => !/^(triskell:|data:|blob:)/.test(u))).toEqual([]);
+    expect(await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content')).toBe("default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; worker-src 'self' blob:");
+    // Chromium annonce le refus des « onerror » dès la lecture du texte dans un document inerte, avant l'assainissement : seul message attendu.
+    expect(errors.filter((e) => !e.startsWith('Executing inline event handler violates'))).toEqual([]);
   });
 
   test('éditeur partagé et Git : comparaison à gauche, frappe à droite, auteurs des deux côtés', async (ctx) => {

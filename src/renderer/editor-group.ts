@@ -2,8 +2,9 @@
 import * as monaco from 'monaco-editor';
 import { folderOf, isUntitled, languageOf, shownPath, titleOf } from './context';
 import type { EditorArea } from './editor';
+import { MarkdownPreview } from './markdown';
 import { type Merge, MergePanes } from './merge';
-import { contextMenu, h, icon, iconButton } from './ui';
+import { attempt, contextMenu, h, icon, iconButton } from './ui';
 
 /** Fichier ouvert, partagé par tous ses onglets. */
 export interface Doc {
@@ -22,19 +23,29 @@ export interface Tab {
   diff?: { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel; title: string; toolbar?: HTMLElement };
   /** Fichier en conflit, montré entre ses deux versions. */
   merge?: Merge;
+  /** Aperçu mis en forme de ce fichier Markdown ; `at` : son défilement, ou l'ancre à montrer. */
+  preview?: Doc;
+  at?: number | string;
   /** Curseur et défilement, propres à chaque côté. */
   view?: monaco.editor.ICodeEditorViewState | null;
 }
+
+export const isMarkdown = (doc: Doc) => doc.model.getLanguageId() === 'markdown';
+export const previewKey = (path: string) => `aperçu:${path}`;
+export const tabTitle = (t: Tab) => t.diff?.title ?? (t.preview ? `Aperçu : ${titleOf(t.path)}` : `${titleOf(t.path)}${t.merge ? ' (conflit)' : ''}`);
 
 export class Group {
   readonly element: HTMLElement;
   readonly editor: monaco.editor.IStandaloneCodeEditor;
   readonly diffEditor: monaco.editor.IStandaloneDiffEditor;
   readonly panes: MergePanes;
+  readonly preview = new MarkdownPreview();
   tabs: Tab[] = [];
   active?: Tab;
   private readonly tabBar = h('div', { class: 'tabs', role: 'tablist' });
   private readonly splitButton = iconButton('split-horizontal', 'Partager l’éditeur en deux (Ctrl+\\)', () => (this.area.focus(this), this.area.split()));
+  private readonly previewButton = iconButton('open-preview', 'Aperçu Markdown à côté : afficher ou fermer (Ctrl+Maj+M)', () => this.togglePreview());
+  private readonly sourceButton = iconButton('go-to-file', 'Revenir au texte Markdown (Ctrl+Maj+M)', () => this.togglePreview());
   // monaco-component : les menus de Monaco s'attachent ici, hors de .monaco-editor, et y prennent leurs couleurs.
   private readonly codeHost = h('div', { class: 'editor-host monaco-component' });
   private readonly diffBar = h('div', { class: 'diff-bar', hidden: true });
@@ -62,7 +73,10 @@ export class Group {
     this.diffEditor = monaco.editor.createDiffEditor(this.diffHost, { ...options, readOnly: true, originalEditable: false });
     this.bpDecorations = this.editor.createDecorationsCollection();
     this.currentLine = this.editor.createDecorationsCollection();
-    this.element = h('div', { class: 'editor-group' }, h('div', { class: 'tab-row' }, this.tabBar, this.splitButton), this.diffBar, this.panes.element, this.diffHost, this.empty);
+    this.element = h('div', { class: 'editor-group' }, h('div', { class: 'tab-row' }, this.tabBar, this.splitButton), this.diffBar, this.panes.element, this.diffHost, this.preview.element, this.empty);
+    this.preview.onWeb = (url) => area.onOpenUrl(url);
+    this.preview.onFile = (path, anchor) => void attempt(() => area.followLink(this, path, anchor));
+    this.editor.onDidChangeModelLanguage(() => this.renderTools());
 
     const focus = () => area.focus(this);
     this.element.addEventListener('pointerdown', focus, true);
@@ -138,6 +152,7 @@ export class Group {
     this.editor.updateOptions(options);
     this.diffEditor.updateOptions(options);
     this.panes.setFont(options);
+    this.preview.setFont(options);
   }
 
   /** Fichier affiché ; `null` pour une comparaison ou un nouveau fichier, qui n'ont pas de chemin. */
@@ -156,6 +171,7 @@ export class Group {
 
   saveView(): void {
     if (this.active?.doc) this.active.view = this.editor.saveViewState();
+    if (this.active?.preview) this.active.at = this.preview.position;
   }
 
   show(tab: Tab | undefined): void {
@@ -174,6 +190,8 @@ export class Group {
       if (tab.view) this.editor.restoreViewState(tab.view);
     }
     this.panes.show(tab?.merge);
+    this.preview.show(tab?.preview, tab?.at);
+    this.renderTools();
     this.renderTabs();
     this.renderBreakpoints();
     this.renderStopped();
@@ -192,8 +210,22 @@ export class Group {
       this.panes.show(undefined);
       this.editor.setModel(null);
       this.diffEditor.setModel(null);
+      this.preview.show(undefined);
       if (showNext) this.show(this.tabs[Math.min(i, this.tabs.length - 1)]);
     } else this.renderTabs();
+  }
+
+  private togglePreview(): void {
+    this.area.focus(this);
+    void attempt(() => this.area.togglePreview());
+  }
+
+  /** Bouton de l'aperçu, pour un fichier Markdown seulement. */
+  private renderTools(): void {
+    this.previewButton.remove();
+    this.sourceButton.remove();
+    if (this.active?.preview) this.splitButton.before(this.sourceButton);
+    else if (this.active?.doc && isMarkdown(this.active.doc)) this.splitButton.before(this.previewButton);
   }
 
   renderDiffBar(): void {
@@ -222,7 +254,8 @@ export class Group {
           ondragend: () => (this.area.dragged = undefined),
         },
           t.doc?.readOnly && icon('lock'),
-          h('span', {}, t.diff?.title ?? `${titleOf(t.path)}${t.merge ? ' (conflit)' : ''}`),
+          t.preview && icon('open-preview'),
+          h('span', {}, tabTitle(t)),
           h('span', { class: 'dot', title: 'Non enregistré' }),
           iconButton('close', 'Fermer', () => void this.area.requestClose(t, this)),
         ),

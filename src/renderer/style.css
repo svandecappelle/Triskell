@@ -161,6 +161,23 @@ button.group:hover { background: var(--hover); }
 .merge-none { border-bottom: 2px solid var(--warning); }
 .monaco-editor .merge-take { cursor: pointer; color: var(--accent); border-radius: 4px; display: flex !important; align-items: center; justify-content: center; }
 .monaco-editor .merge-take:hover { background: var(--accent); color: var(--accent-text); }
+/* Aperçu Markdown : sa taille de texte est celle de l'éditeur. */
+.markdown { flex: 1; min-height: 0; overflow: auto; position: relative; padding: 16px 28px 32px; background: var(--bg); line-height: 1.6; user-select: text; overflow-wrap: break-word; }
+.markdown > article { max-width: 900px; margin: 0 auto; } .markdown > article > :first-child { margin-top: 0; }
+.markdown :is(h1, h2, h3, h4, h5, h6) { margin: 1.5em 0 .6em; line-height: 1.25; font-weight: 600; } .markdown h1 { font-size: 1.9em; } .markdown h2 { font-size: 1.45em; } .markdown h3 { font-size: 1.2em; } .markdown :is(h4, h5, h6) { font-size: 1em; } .markdown h6 { color: var(--muted); }
+.markdown :is(h1, h2) { padding-bottom: .3em; border-bottom: 1px solid var(--line); }
+.markdown :is(p, ul, ol, dl, table, pre, blockquote, details) { margin: 0 0 1em; } .markdown :is(ul, ol) { padding-left: 2em; } .markdown li :is(ul, ol) { margin-bottom: 0; } .markdown li + li { margin-top: .25em; }
+.markdown li:has(> input, > p:first-child > input) { list-style: none; } .markdown li input { margin: 0 .4em 0 -1.5em; vertical-align: middle; accent-color: var(--accent); }
+.markdown a { color: var(--accent); text-decoration: none; } .markdown a:hover { text-decoration: underline; } .markdown a:not([href]) { color: inherit; text-decoration: none; }
+.markdown blockquote { padding: 0 1em; border-left: 4px solid var(--line); color: var(--muted); } .markdown blockquote > :last-child { margin-bottom: 0; }
+.markdown hr { height: 1px; margin: 1.6em 0; border: 0; background: var(--line); }
+.markdown :is(code, kbd, samp, tt) { font-family: 'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace; font-size: .88em; } .markdown :not(pre) > code { padding: .15em .4em; border-radius: 4px; background: var(--hover); }
+.markdown kbd { padding: .1em .45em; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--side); }
+.markdown pre { padding: 12px 14px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--side); line-height: 1.45; } .markdown pre code { white-space: pre; tab-size: 4; overflow-wrap: normal; }
+.markdown table { display: block; width: max-content; max-width: 100%; overflow: auto; border-collapse: collapse; } .markdown :is(th, td) { padding: 5px 12px; border: 1px solid var(--line); } .markdown th { background: var(--side); font-weight: 600; } .markdown th:empty { padding: 0; }
+.markdown img { max-width: 100%; vertical-align: middle; } .markdown img:not([height]) { height: auto; }
+.markdown mark { background: color-mix(in srgb, var(--warning) 35%, transparent); color: inherit; } .markdown summary { cursor: pointer; }
+.md-missing { padding: .1em .5em; border: 1px dashed var(--line); border-radius: 4px; color: var(--muted); } .markdown a .md-missing, a.md-missing { color: var(--accent); } .md-missing .codicon { margin-right: .35em; font-size: 1em; vertical-align: text-bottom; }
 .empty { flex: 1; display: grid; place-content: center; text-align: center; }
 .tabs { flex: 1; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none; }
 .tab { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; height: 34px; cursor: pointer; color: var(--muted); border-right: 1px solid var(--line); white-space: nowrap; flex-shrink: 0; }

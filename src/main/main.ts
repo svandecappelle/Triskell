@@ -112,6 +112,7 @@ function menu(window: BrowserWindow, recents?: Recents, appImage = false): Menu 
       submenu: [
         item('Partager l’éditeur en deux', 'editor.split', 'Ctrl+\\'),
         item('Déplacer l’onglet de l’autre côté', 'editor.moveAside'),
+        item('Aperçu Markdown', 'markdown.preview', 'Ctrl+Shift+M'),
         item('Panneau inférieur', 'view.panel', 'Ctrl+J'),
         item('Charge de Triskell (processeur et mémoire)', 'view.load'),
         sep,

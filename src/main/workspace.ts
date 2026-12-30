@@ -116,6 +116,12 @@ export function createWorkspace(host: WorkspaceHost) {
     // ---- fichiers ----
     listDir: (path: string) => files.listDir(path),
     readFile: (path: string) => files.readText(path),
+    /** Un fichier Markdown choisit ses images : il n'en fait lire aucune hors des dossiers ouverts. */
+    readImage(path: string): Promise<string> {
+      const p = resolve(path);
+      if (!everywhere().some((f) => files.isInside(f.root, p))) throw new Error('Image hors des dossiers ouverts');
+      return files.readImage(p);
+    },
     writeFile: (path: string, text: string, expected?: number) => files.writeText(writable(path), text, expected),
     createEntry: (path: string, dir: boolean) => files.create(writable(path), dir),
     renameEntry: (from: string, to: string) => files.move(writable(from), writable(to)),

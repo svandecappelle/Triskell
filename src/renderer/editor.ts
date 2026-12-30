@@ -6,7 +6,7 @@ import { parseConflicts } from '../shared/conflicts';
 import type { Edit } from '../shared/search';
 import type { Session } from '../shared/types';
 import { api, basename, chosenLanguages, folderOf, isAbsolute, isUntitled, languageOf, onWindows, pathOf, settingsOf, titleOf, untitled, withSlashes, workspace } from './context';
-import { type Doc, Group, isReadOnly, type Tab } from './editor-group';
+import { type Doc, Group, isMarkdown, isReadOnly, previewKey, type Tab } from './editor-group';
 import { disposeMerge, type Merge } from './merge';
 import { ask, attempt, cleanError, h, resizable, toast } from './ui';
 
@@ -82,6 +82,8 @@ export class EditorArea {
   onDiffCursor: () => void = () => {};
   onBreakpoints: (path: string) => void = () => {};
   onSaved: (path: string) => void = () => {};
+  /** Adresse web cliquée dans un aperçu. */
+  onOpenUrl: (url: string) => void = () => {};
   /** Dossier proposé pour un nouveau fichier : relatif au projet, terminé par « / », ou vide. */
   suggestFolder: () => string = () => '';
   /** Génération de Go demandée au clic droit. */
@@ -159,7 +161,7 @@ export class EditorArea {
     const group = this.groups[side];
     if (!group) return;
     this.focus(group);
-    (group.active?.diff ? group.diffEditor : group.editor).focus();
+    (group.active?.diff ? group.diffEditor : group.active?.preview ? group.preview.element : group.editor).focus();
   }
 
   private layout(): void {
@@ -205,9 +207,9 @@ export class EditorArea {
     const from = this.current;
     const tab = from.active;
     if (!tab) return;
-    if (tab.diff) {
+    if (!tab.doc) {
       if (this.isSplit || from.tabs.length > 1) return this.moveAside(tab, from);
-      return toast('Ouvrez un autre fichier pour placer cette comparaison à côté');
+      return toast(`Ouvrez un autre fichier pour placer ${tab.preview ? 'cet aperçu' : 'cette comparaison'} à côté`);
     }
     from.saveView();
     const to = this.other();
@@ -259,6 +261,46 @@ export class EditorArea {
     this.settle();
     this.focusSide(this.groups.indexOf(to));
     this.onSession();
+  }
+
+  // ---- aperçu Markdown ----
+  /** Montre l'aperçu du fichier affiché de l'autre côté, ou le ferme ; depuis l'aperçu, revient au texte. */
+  async togglePreview(): Promise<void> {
+    const group = this.current;
+    const tab = group.active;
+    if (tab?.preview) {
+      const holder = this.groups.find((g) => g.tabs.some((t) => t.doc === tab.preview));
+      if (holder) this.showTab(holder.tabs.find((t) => t.doc === tab.preview)!, holder);
+      else await this.open(tab.path);
+      return this.close(tab, group);
+    }
+    if (!tab?.doc || !isMarkdown(tab.doc)) return toast('Ouvrez d’abord un fichier Markdown');
+    const shown = this.groups.find((g) => g.active?.preview === tab.doc);
+    if (shown) this.close(shown.active!, shown);
+    else this.showPreview(tab.doc);
+  }
+
+  /** Le côté utilisé ne change pas : on continue à écrire. */
+  private showPreview(doc: Doc, side?: Group, anchor?: string): void {
+    const key = previewKey(doc.path);
+    const group = this.groups.find((g) => g.tabs.some((t) => t.key === key)) ?? side ?? this.other();
+    const tab = group.add({ key, path: doc.path, preview: doc });
+    if (anchor !== undefined && group.active === tab) group.preview.reveal(anchor);
+    else {
+      if (anchor !== undefined) tab.at = anchor;
+      group.show(tab);
+    }
+    if (group === this.current) this.focusSide(this.groups.indexOf(group));
+  }
+
+  /** Lien d'un aperçu : un autre fichier Markdown s'y affiche aussi, le reste s'ouvre à côté. */
+  async followLink(from: Group, path: string, anchor?: string): Promise<void> {
+    if (!folderOf(path)) return toast('Ce lien mène hors du projet : il n’est pas suivi');
+    const doc = await this.document(path);
+    if (isMarkdown(doc)) return this.showPreview(doc, from, anchor);
+    const beside = this.groups.find((g) => g !== from);
+    if (beside) this.focus(beside);
+    await this.open(path);
   }
 
   // ---- documents ----
@@ -431,6 +473,14 @@ export class EditorArea {
   /** Libère un document que plus aucun onglet ne montre. */
   private release(doc: Doc): void {
     if (this.groups.some((g) => g.tabs.some((t) => t.doc === doc))) return;
+    const previews = this.groups.flatMap((g) => g.tabs.filter((t) => t.preview === doc).map((t) => () => this.close(t, g)));
+    if (previews.length) {
+      // L'aperçu peut rester seul, mais pas avec un texte que plus rien ne permet d'enregistrer.
+      const close = () => previews.forEach((run) => run());
+      if (isUntitled(doc.path)) close();
+      else if (this.isDirty(doc)) void this.reload(doc).catch(close);
+      return;
+    }
     this.docs.delete(doc.path);
     // Ce nom resservira pour un autre nouveau fichier.
     if (isUntitled(doc.path)) chosenLanguages.delete(doc.path);
@@ -441,17 +491,20 @@ export class EditorArea {
   session(): Session {
     for (const g of this.groups) g.saveView();
     const seen = new Set<Doc>();
-    const shown = (g: Group) => (g.active?.doc ? g.active.path : undefined);
+    const docOf = (t: Tab) => t.doc ?? t.preview;
+    const shown = (g: Group) => (g.active && docOf(g.active) ? g.active.key : undefined);
     return {
-      tabs: this.groups.flatMap((g, side) => g.tabs.filter((t) => t.doc).map((t) => {
-        const first = !seen.has(t.doc!) && !!seen.add(t.doc!);
+      tabs: this.groups.flatMap((g, side) => g.tabs.filter(docOf).map((t) => {
+        const doc = docOf(t)!;
+        const first = !seen.has(doc) && !!seen.add(doc);
         return {
           path: t.path,
           side: side || undefined,
+          preview: t.preview && true,
           view: t.view ?? undefined,
-          folder: t.doc!.folder,
+          folder: doc.folder,
           // Un nouveau fichier n'existe que là, même vide.
-          unsaved: first && (isUntitled(t.path) || this.isDirty(t.doc!)) ? { text: t.doc!.model.getValue(), mtime: t.doc!.mtime } : undefined,
+          unsaved: first && (isUntitled(t.path) || this.isDirty(doc)) ? { text: doc.model.getValue(), mtime: doc.mtime } : undefined,
         };
       })),
       active: shown(this.groups[0]),
@@ -468,15 +521,15 @@ export class EditorArea {
     for (const { path, line, condition } of session.breakpoints) this.breakpoints.set(path, [...(this.breakpoints.get(path) ?? []), { line, condition }]);
     const [left] = this.groups;
     if (session.split) this.ratio = session.split.ratio;
-    for (const { path, side, view, unsaved, folder } of session.tabs) {
+    for (const { path, side, view, unsaved, folder, preview } of session.tabs) {
       // Un fichier supprimé depuis ne revient que s'il portait du texte à sauver.
       const doc = this.docs.get(path) ?? (isUntitled(path) ? this.createUntitled(path, unsaved?.text ?? '', folder) : await this.createDoc(path, unsaved).catch(() => undefined));
       if (!doc) continue;
-      (side ? this.other() : left).add({ key: path, path, doc, view: view as Tab['view'] });
+      (side ? this.other() : left).add(preview ? { key: previewKey(path), path, preview: doc } : { key: path, path, doc, view: view as Tab['view'] });
       if (unsaved && this.isDirty(doc)) recovered.push(path);
     }
     const active = [session.active, session.split?.active];
-    this.groups.forEach((g, i) => g.show(g.tabs.find((t) => t.path === active[i]) ?? g.tabs[0]));
+    this.groups.forEach((g, i) => g.show(g.tabs.find((t) => t.key === active[i]) ?? g.tabs[0]));
     if (session.split?.focused && this.isSplit) this.focus(this.groups[1]);
     this.settle();
     this.changed();
@@ -594,7 +647,7 @@ export class EditorArea {
   }
 
   // ---- enregistrer et fermer ----
-  async save(doc = this.current.active?.doc): Promise<void> {
+  async save(doc = this.current.active?.doc ?? this.current.active?.preview): Promise<void> {
     if (!doc || doc.readOnly) return;
     if (isUntitled(doc.path)) return void (await this.saveNew(doc));
     const { model } = doc;
@@ -673,6 +726,8 @@ export class EditorArea {
             doc = await this.saveNew(doc);
             const saved = doc && group.tabs.find((t) => t.doc === doc);
             if (saved) closing.delete(tab), closing.add(saved);
+            const preview = group.tabs.find((t) => t.preview && t.preview === doc);
+            if (preview && tabs.some((t) => t.preview === tab.doc)) closing.add(preview);
           } else await this.save(doc);
           if (!doc || this.isDirty(doc)) return;
         }
@@ -687,7 +742,8 @@ export class EditorArea {
   private close(tab: Tab, group: Group): void {
     if (!group.tabs.includes(tab)) return;
     group.remove(tab);
-    if (tab.doc) this.release(tab.doc);
+    const doc = tab.doc ?? tab.preview;
+    if (doc) this.release(doc);
     tab.diff?.original.dispose();
     tab.diff?.modified.dispose();
     disposeMerge(tab.merge);
@@ -748,15 +804,14 @@ export class EditorArea {
     this.moveLanguage(doc.path, path);
     const next = await this.document(path);
     if (this.isDirty(doc)) next.model.setValue(doc.model.getValue());
-    for (const g of this.groups) {
-      const tab = g.tabs.find((t) => t.doc === doc);
-      if (!tab) continue;
+    const tabs = this.groups.flatMap((g) => g.tabs.filter((t) => (t.doc ?? t.preview) === doc).map((tab) => ({ g, tab })));
+    for (const { g, tab } of tabs) {
       g.saveView();
       const wasActive = tab === g.active;
       const focused = g.editor.hasTextFocus();
       const at = g.tabs.indexOf(tab);
       g.remove(tab, false);
-      const added = g.add({ key: path, path, doc: next, view: tab.view }, at);
+      const added = g.add(tab.preview ? { key: previewKey(path), path, preview: next, at: tab.at } : { key: path, path, doc: next, view: tab.view }, at);
       if (wasActive) g.show(added);
       // Changer de texte fait perdre le curseur : on doit pouvoir continuer à écrire.
       if (focused) g.editor.focus();
@@ -780,6 +835,7 @@ export class EditorArea {
   /** Modifications externes : recharge les fichiers intacts, laisse les autres au contrôle de conflit. */
   async externalChange(paths: string[]): Promise<void> {
     const changed = new Set(paths);
+    for (const g of this.groups) g.preview.filesChanged(paths);
     for (const d of [...this.docs.values()]) if (changed.has(d.path) && !this.isDirty(d)) await this.reload(d, true).catch(() => {});
   }
 

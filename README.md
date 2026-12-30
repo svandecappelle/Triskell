@@ -113,6 +113,7 @@ Pour ne plus chercher : `"updates": false` dans les réglages globaux ; ceux d'u
 | Maj+Alt+O / Ctrl+. | organiser les imports / corrections rapides |
 | Ctrl+F5 / F5 | exécuter / déboguer le fichier actif |
 | Ctrl+Maj+B | lancer une tâche du projet |
+| Ctrl+Maj+M | aperçu Markdown |
 | Ctrl+F10 | lancer le test sous le curseur |
 | F9, F10, F11, Maj+F11 | point d'arrêt, pas à pas, entrer, sortir |
 | Ctrl+`+`, Ctrl+`-`, Ctrl+0, Ctrl+molette | taille du texte de la zone active : éditeur, barre latérale (arbre des fichiers) ou panneau inférieur (terminal). La molette agit sur la zone survolée |
@@ -185,6 +186,16 @@ Triskell devine le langage d'après le nom du fichier, ou sa première ligne (`#
 - Un onglet se glisse d'un côté à l'autre, ou sur la moitié droite de l'éditeur pour le partager. Le clic droit sur un onglet ou un fichier propose aussi « de l'autre côté ».
 - Un fichier ouvert des deux côtés reste le même : texte, annulation et enregistrement sont communs. Un côté sans onglet se referme.
 - Le clic droit sur un onglet propose aussi de fermer tous les onglets, tous sauf celui-ci, ceux de gauche ou ceux de droite, du même côté de l'éditeur. S'il reste du texte non enregistré, une seule question est posée pour tous ; **Annuler** n'en ferme aucun.
+
+## Aperçu Markdown
+
+**Ctrl+Maj+M**, le bouton au bout de la barre d'onglets ou **Affichage > Aperçu Markdown** montre le fichier mis en forme de l'autre côté de l'éditeur. Le même raccourci le referme ; depuis l'aperçu, il revient au texte.
+
+- L'aperçu suit la frappe, même sans enregistrer, ainsi que le thème et la taille du texte de l'éditeur. Il revient avec la session.
+- Titres, listes, cases à cocher, tableaux, citations, code coloré, liens, images et HTML simple, comme sur GitHub. Les notes de bas de page, les encadrés `[!NOTE]`, les formules et les schémas Mermaid restent en texte.
+- **Images** : celles du projet s'affichent (10 Mo au plus), aussi dans un dossier ouvert par SSH. Celles du web ne sont pas téléchargées : un repère prend leur place, et un clic les ouvre dans le navigateur.
+- **Liens** : le web s'ouvre dans le navigateur, un autre fichier Markdown dans l'aperçu, le reste dans l'éditeur. Un lien qui sort du projet n'est pas suivi.
+- Rien de ce que contient le fichier ne s'exécute : scripts, styles, formulaires et cadres sont retirés.
 
 ## Dossier distant par SSH
 
@@ -524,7 +535,7 @@ Clés de `syntax` : `comment`, `keyword`, `string`, `number`, `type`, `variable`
 
 Icône de Triskell : `build/icon.svg`, et `build/icon-petit.svg` jusqu'à 48 px. Après un changement, `npm run icons` refait toutes les tailles. Les logos de Go et de Python et le chameau de Perl sont des marques de leurs propriétaires.
 
-Icônes de fichiers : [seti-ui](https://github.com/jesseweed/seti-ui) (MIT).
+Icônes de fichiers : [seti-ui](https://github.com/jesseweed/seti-ui) (MIT). Aperçu Markdown : [marked](https://github.com/markedjs/marked) (MIT) et [DOMPurify](https://github.com/cure53/DOMPurify) (Apache 2.0 ou MPL 2.0).
 
 Sans réglage, `.venv` ou `venv` à la racine du projet est utilisé pour Python.
 

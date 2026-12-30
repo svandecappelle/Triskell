@@ -213,6 +213,8 @@ export interface Session {
     path: string;
     /** 1 : côté droit de l'éditeur partagé. */
     side?: number;
+    /** Aperçu d'un fichier Markdown, et non son texte. */
+    preview?: boolean;
     /** Position du curseur et défilement, au format de Monaco. */
     view?: unknown;
     /** Nouveau fichier : dossier proposé à l'enregistrement. */

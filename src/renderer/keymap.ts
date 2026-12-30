@@ -1,6 +1,6 @@
 /** Raccourcis de l'éditeur : par défaut, Neovim ou Emacs, appliqués à chaque côté. */
 import type { EditorArea } from './editor';
-import type { Group } from './editor-group';
+import { type Group, tabTitle } from './editor-group';
 import { Jumps, type Keymap, type Place } from '../shared/keymap';
 import { clipboard } from './clipboard';
 import { basename, shownPath } from './context';
@@ -118,7 +118,7 @@ export class Keymaps {
   private async pickTab(): Promise<void> {
     const group = this.editors.focused;
     const others = [...group.tabs].sort((a, b) => Number(a === group.active) - Number(b === group.active));
-    const choice = await pick('Onglet', others.map((t) => ({ label: basename(t.path), detail: t.diff?.title ?? shownPath(t.path), value: t.key })));
+    const choice = await pick('Onglet', others.map((t) => ({ label: t.preview ? tabTitle(t) : basename(t.path), detail: t.diff?.title ?? shownPath(t.path), value: t.key })));
     const tab = group.tabs.find((t) => t.key === choice);
     if (tab) this.editors.showTab(tab, group);
   }

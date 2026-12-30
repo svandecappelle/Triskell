@@ -1,10 +1,12 @@
 import { mkdir, readdir, readFile, rename, stat, writeFile, access } from 'node:fs/promises';
 import { type FileHits, fingerprint, findHits, matcher, type SearchOptions, type SearchResult } from '../shared/search';
+import { imageType } from '../shared/markdown';
 import type { Entry, FileData } from '../shared/types';
 import { dirname, join, matchesGlob, relative, isAbsolute } from './paths';
 
 export const IGNORED = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', '.mypy_cache', '.pytest_cache', '.ruff_cache', 'blib']);
 const MAX_SIZE = 20 << 20;
+const MAX_IMAGE = 10 << 20;
 
 export async function listDir(path: string): Promise<Entry[]> {
   const entries = await readdir(path, { withFileTypes: true });
@@ -34,6 +36,16 @@ export async function readText(path: string): Promise<FileData> {
     throw new Error('Encodage non pris en charge : seul UTF-8 est accepté');
   }
   return { text, mtime: info.mtimeMs };
+}
+
+/** Image sous forme d'adresse « data: », la seule que la page accepte en dehors des siennes ; passe aussi par SSH. */
+export async function readImage(path: string): Promise<string> {
+  const type = imageType(path);
+  if (!type) throw new Error('Ce format d’image n’est pas pris en charge');
+  const info = await stat(path);
+  if (!info.isFile()) throw new Error('Ce n’est pas un fichier');
+  if (info.size > MAX_IMAGE) throw new Error('Image trop volumineuse (plus de 10 Mo)');
+  return `data:${type};base64,${(await readFile(path)).toString('base64')}`;
 }
 
 /** `expected` : date de la version connue de l'éditeur, pour ne pas écraser une modification externe. */

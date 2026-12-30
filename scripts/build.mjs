@@ -47,6 +47,8 @@ await Promise.all([
   cp(setiLicense, 'dist/renderer/seti-ui.LICENSE.md'),
   cp('node_modules/monaco-vim/LICENSE', 'dist/renderer/monaco-vim.LICENSE.txt'),
   cp('node_modules/monaco-vim/LICENSE.codemirror.txt', 'dist/renderer/monaco-vim.LICENSE.codemirror.txt'),
+  cp('node_modules/marked/LICENSE.md', 'dist/renderer/marked.LICENSE.md'),
+  cp('node_modules/dompurify/LICENSE', 'dist/renderer/dompurify.LICENSE.txt'),
   cp('resources', 'dist/resources', { recursive: true, filter: (path) => !path.includes('__pycache__') }),
 ]);
 
