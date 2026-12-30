@@ -70,6 +70,8 @@ const cursor = (page: Page, line: number, column = 1) =>
     e.setPosition({ lineNumber: l, column: c });
     e.focus();
   }, [line, column]);
+/** Texte modifié que montre la comparaison du premier côté. */
+const compared = (page: Page) => page.evaluate(() => ((window as any).__triskell.editors.groups[0].active?.diff?.modified.getValue() ?? '') as string);
 /** Dossier limité à ces fichiers. */
 const small = (files: Record<string, string>) => {
   const root = tempDir('triskell-e2e-');
@@ -2006,6 +2008,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await shot('partage-git');
     // Les outils de gauche agissent sur la comparaison de gauche.
     await page.keyboard.press('Control+s');
+    await until(async () => (await compared(page)).includes('ligne 18 bis ter'), 'comparaison à jour');
     await side(0).locator('[title="Bloc suivant"]').click();
     await side(0).locator('text=Indexer ce bloc').click();
     await until(() => git('diff', '--cached') !== '', 'bloc indexé');
@@ -2013,6 +2016,46 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.keyboard.press('Control+\\');
     await until(async () => (await side(0).locator('.tab').count()) === 2, 'même fichier à gauche');
     for (const i of [0, 1]) await until(async () => (await side(i).locator('.blame-inline').count()) > 0, `auteur, côté ${i}`);
+    expect(errors).toEqual([]);
+  });
+
+  test('comparaison Git : fichier modifié pendant qu’elle se recharge', async (ctx) => {
+    const root = tempDir('triskell-comparaison-');
+    const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    for (const args of [['init', '-q'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'Camille'], ['config', 'commit.gpgsign', 'false']]) git(...args);
+    const file = join(root, 'a.txt');
+    writeFileSync(file, 'départ\n');
+    git('add', '-A');
+    git('commit', '-qm', 'départ');
+    writeFileSync(file, 'un\n');
+    const { app, page, errors } = await launch(ctx, root);
+    await page.click('.activity [title="Git"]');
+    await page.locator('.git-changes .row:has-text("a.txt")').click();
+    await page.locator('.diff-tools:has-text("Bloc 1 sur 1")').waitFor();
+    // « trois » est écrit juste après la lecture de « deux », et les blocs demandés en même temps ne sont lus qu'ensuite.
+    await app.evaluate(({ ipcMain }, path) => {
+      const { writeFileSync } = process.getBuiltinModule('node:fs');
+      const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+      const call = (ipcMain as any)._invokeHandlers.get('call');
+      let written = 0;
+      ipcMain.removeHandler('call');
+      ipcMain.handle('call', async (event, method, args) => {
+        if (method === 'gitHunks') await wait(200);
+        // L'actualisation suivante ne commence qu'une fois celle-ci affichée.
+        if (method === 'gitStatus' && written) await wait(Math.max(0, written + 1500 - Date.now()));
+        const result = await call(event, method, args);
+        if (method === 'readFile' && !written && result.text === 'deux\n') {
+          writeFileSync(path, 'trois\n');
+          written = Date.now();
+        }
+        return result;
+      });
+    }, file);
+    writeFileSync(file, 'deux\n');
+    await until(() => readFileSync(file, 'utf8') === 'trois\n', 'fichier modifié pendant la lecture');
+    await until(async () => (await compared(page)) === 'trois\n', 'comparaison à jour');
+    await page.click('text=Indexer ce bloc');
+    await until(() => git('show', ':a.txt') === 'trois', 'bloc indexé');
     expect(errors).toEqual([]);
   });
 
