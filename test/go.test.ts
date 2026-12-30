@@ -358,11 +358,19 @@ test('gofmt : modifications minimales, erreur de syntaxe, fins de ligne', async 
   await expect(format(go, join(dir, 'a.go'), 'package a\nfunc {')).rejects.toThrow('ligne:2');
 });
 
-test('gofmt : trouvé derrière un lien vers go, et son absence n’arrête pas la vérification', async () => {
+test('gofmt : trouvé derrière un lien vers go', (ctx) => {
   const bin = tempDir('triskell-lien-');
-  symlinkSync(go, join(bin, exe('go')));
+  try {
+    symlinkSync(go, join(bin, exe('go')));
+  } catch (e) {
+    // Windows réserve ces liens aux administrateurs et au mode développeur.
+    if (WINDOWS && (e as NodeJS.ErrnoException).code === 'EPERM') ctx.skip('liens refusés par Windows');
+    throw e;
+  }
   expect(gofmt(join(bin, exe('go')))).toBe(join(dirname(realpath(go)), exe('gofmt')));
+});
 
+test('gofmt : son absence n’arrête pas la vérification', async () => {
   const root = tempDir('triskell-gofmt-');
   const file = join(root, 'main.go');
   const text = 'package main\n\nfunc main() {\n\tpasLa()\n}\n';
