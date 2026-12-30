@@ -56,6 +56,9 @@
     "@electron/universal": {
       "minimatch@^9.0.3": "^11.0.31"
     },
+    "@electron/rebuild": {
+      "node-gyp@^12.2.0": "^13.2.0"
+    },
     "tar": "^8.2.3"
   },
   "build": {
