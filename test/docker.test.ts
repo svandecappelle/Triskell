@@ -2,7 +2,8 @@
 import { execFileSync } from 'node:child_process';
 import { afterEach, expect, test, vi } from 'vitest';
 import { containerDo as act, containerLogs as logs, containers as list, containerShell as shellOf, engine, namedAfter } from '../src/main/docker';
-import { fakeDocker } from './fake-docker';
+import { WINDOWS } from '../src/main/paths';
+import { fakeDocker, sealedPath } from './fake-docker';
 
 afterEach(() => vi.unstubAllEnvs());
 /** Moteur trouvé par Triskell, sans réglage. */
@@ -14,7 +15,7 @@ const containerShell = (...a: Tail<typeof shellOf>) => shellOf(found(), ...a);
 type Tail<F extends (...a: any) => any> = Parameters<F> extends [any, ...infer T] ? T : never;
 const use = (list: Parameters<typeof fakeDocker>[0]) => {
   const fake = fakeDocker(list);
-  vi.stubEnv('PATH', `${fake.bin}:${process.env.PATH}`);
+  vi.stubEnv('PATH', sealedPath(fake.bin));
   return fake;
 };
 
@@ -57,6 +58,7 @@ test('un conteneur effacé entre-temps ne cache pas les autres ; les pannes sont
 test('actions, journaux et terminal : seuls des identifiants passent', async () => {
   const fake = use([{ name: 'a', status: 'running' }]);
   const [{ id }] = await containers('/x');
+  fake.mine(id);
   await containerDo(id, 'stop');
   expect(fake.read()[0].status).toBe('exited');
   await expect(containerDo('--help', 'stop')).rejects.toThrow('invalide');
@@ -67,13 +69,14 @@ test('actions, journaux et terminal : seuls des identifiants passent', async () 
   expect(containerLogs('/x', id, true, '2026-12-26T15:45:51.88Z').command).toBe(`exec docker logs -f -t --since 2026-12-26T15:45:51.88Z ${id}`);
   const shell = containerShell('/x', id, 'a');
   expect(shell.container).toBe(true);
-  expect(execFileSync('/bin/sh', ['-c', shell.command.replace('docker exec -it', 'echo')], { encoding: 'utf8' })).toBe(`${id} sh -c command -v bash >/dev/null && exec bash; exec sh\n`);
+  // Windows n'a pas de /bin/sh : le terminal y reçoit les mots, sans shell.
+  if (WINDOWS) expect(shell.argv).toEqual(['docker', 'exec', '-it', id, 'sh', '-c', 'command -v bash >/dev/null && exec bash; exec sh']);
+  else expect(execFileSync('/bin/sh', ['-c', shell.command.replace('docker exec -it', '/bin/echo')], { encoding: 'utf8' })).toBe(`${id} sh -c command -v bash >/dev/null && exec bash; exec sh\n`);
 });
 
 test('Podman : pris s’il est seul, ou choisi par le réglage, avec ses options', async () => {
   const fake = fakeDocker([{ name: 'blog-db', status: 'running', health: 'healthy', podman3: true }], 'podman');
-  // Seul dans le PATH : /bin et /usr/bin peuvent contenir un vrai Docker.
-  vi.stubEnv('PATH', fake.bin);
+  vi.stubEnv('PATH', sealedPath(fake.bin));
   expect(found()).toEqual({ argv: ['podman'], name: 'Podman', auto: true });
   const [c] = await containers('/x/blog');
   expect(c).toMatchObject({ name: 'blog-db', status: 'running', health: 'healthy', own: true });

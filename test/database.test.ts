@@ -1,13 +1,14 @@
 /** Lecture de psql ; les requêtes elles-mêmes demandent un vrai PostgreSQL. */
 import { execFileSync } from 'node:child_process';
 import { chmodSync, writeFileSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import * as database from '../src/main/database';
 import { engine } from '../src/main/docker';
+import { WINDOWS } from '../src/main/paths';
 import { parseCsv } from '../src/shared/csv';
 import { pretty } from '../src/shared/text';
-import { fakeDocker } from './fake-docker';
+import { fakeDocker, fakeProgram, sealedPath } from './fake-docker';
 import { tempDir } from './fixture';
 
 const access = (commands: Record<string, unknown> = {}) => ({ engine: engine(''), commands });
@@ -16,12 +17,14 @@ const dbQuery = (server: string, db: string, sql: string) => database.dbQuery(ac
 const dbRows = (server: string, db: string, table: { schema: string; name: string }, offset: number, sort?: { column: string; desc: boolean }) => database.dbRows(access(), server, db, table, offset, sort);
 
 afterEach(() => vi.unstubAllEnvs());
-/** Faux docker : répond `out`, ou ses arguments en CSV. */
+/** Lu une fois : chaque test remplace celui de Triskell. */
+const { PATH } = process.env;
+/** Faux docker, seul dans le PATH ; lui trouve les programmes du poste. */
 function docker(script: string): void {
   const dir = tempDir('triskell-docker-');
-  writeFileSync(join(dir, 'docker'), `#!/bin/sh\n${script}\n`);
+  writeFileSync(join(dir, 'docker'), `#!/bin/sh\nPATH='${PATH}'\n${script}\n`);
   chmodSync(join(dir, 'docker'), 0o755);
-  vi.stubEnv('PATH', `${dir}${delimiter}${process.env.PATH}`);
+  vi.stubEnv('PATH', sealedPath(dir));
 }
 
 test('CSV de psql : guillemets, retours à la ligne, cases vides', () => {
@@ -42,7 +45,7 @@ test('JSON mis en forme sans arrondir les grands nombres', () => {
 /** Conteneurs en marche : nom, image, dossier de docker compose. */
 function running(...list: [name: string, image: string, dir?: string][]) {
   const fake = fakeDocker(list.map(([name, image, dir]) => ({ name, image, dir, status: 'running' })));
-  vi.stubEnv('PATH', `${fake.bin}${delimiter}${process.env.PATH}`);
+  vi.stubEnv('PATH', sealedPath(fake.bin));
   return fake;
 }
 
@@ -74,10 +77,9 @@ test('bases des réglages : listées même sans Docker, commande psql, lecture s
   expect((await database.dbServers(access({ a: 'psql', b: 'psql' }), '/x/autre')).some((s) => s.own)).toBe(false);
 
   const bin = tempDir('triskell-psql-');
-  writeFileSync(join(bin, 'psql'), '#!/bin/sh\necho arguments\nfor a; do printf \'"%s"\\n\' "$a"; done\n', { mode: 0o755 });
-  vi.stubEnv('PATH', `${bin}${delimiter}/absent`);
+  fakeProgram(bin, 'psql', `console.log(['arguments', ...process.argv.slice(2).map((a) => '"' + a + '"')].join('\\n'));`);
+  vi.stubEnv('PATH', sealedPath(bin));
   expect(await database.dbServers({ ...one, engine: engine('absent-1') }, '/x')).toEqual([{ name: 'locale', own: true }]);
-  vi.stubEnv('PATH', `${bin}${delimiter}/usr/bin${delimiter}/bin`);
   const args = (await database.dbQuery(access({ 'Ma base': ['psql', '-h', 'un hôte'] }), 'Ma base', 'd', 'show x')).rows.map((r) => r[0]);
   expect(args.slice(0, 7)).toEqual(['-h', 'un hôte', '-X', '-w', '-q', '-d', "dbname='d'"]);
   expect(args.slice(-4)).toEqual(['-c', 'set default_transaction_read_only = on; set statement_timeout = 10000; set lock_timeout = 1500; set synchronize_seqscans = off', '-c', 'show x']);
@@ -90,7 +92,8 @@ test('bases des réglages : listées même sans Docker, commande psql, lecture s
   await expect(refused('absent-1')).rejects.toThrow('« absent-1 », demandé par le réglage « databases.a »');
 });
 
-test('requêtes : noms protégés, lecture seule, limite, erreurs expliquées', async () => {
+// Ce faux docker est un script sh, et un .cmd ne recevrait pas un SQL de plusieurs lignes.
+test.skipIf(WINDOWS)('requêtes : noms protégés, lecture seule, limite, erreurs expliquées', async () => {
   // Dernier argument : le SQL.
   docker('for a; do last=$a; done; printf "sql\\n\\"%s\\"\\n\\001\\n" "$(printf %s "$last" | sed "s/\\"/\\"\\"/g")"');
   const sql = async (r: Promise<{ rows: (string | null)[][] }>) => (await r).rows[0][0];

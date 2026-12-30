@@ -11,7 +11,7 @@ import { slash } from '../src/main/paths';
 import { DEFAULTS } from '../src/main/settings';
 import { resolveTool } from '../src/main/tools';
 import { canServe, PASSPHRASE, type Server, startServer } from './sshd';
-import { fakeDocker } from './fake-docker';
+import { fakeDocker, sealedPath } from './fake-docker';
 import { DEBUG_PYTHON, FILES, has, PYTEST_PATH, project, sh, tempDir, until } from './fixture';
 
 const repo = join(__dirname, '..');
@@ -3154,7 +3154,8 @@ console.log(JSON.stringify({ Issues }));
     expect(errors).toEqual([]);
   });
 
-  test('vue SQL : conteneur du projet, tables suivies en direct, requêtes', async (ctx) => {
+  // Trois tests ignorés sous Windows : ce lancement de l'application y est encore propre à Linux, et le poste peut avoir de vrais conteneurs.
+  test.skipIf(process.platform === 'win32')('vue SQL : conteneur du projet, tables suivies en direct, requêtes', async (ctx) => {
     const root = project();
     const bin = tempDir('triskell-docker-');
     const state = join(bin, 'etat.json');
@@ -3181,7 +3182,7 @@ else csv([['requete'], [sql]]);
 `);
     writeFileSync(join(bin, 'docker'), `#!/bin/sh\nexec '${process.execPath}' '${bin}/docker.cjs' "$@"\n`, { mode: 0o755 });
     write({ servers: ['postgres_voisin'], tables: [] });
-    const { page, errors, shot } = await launch(ctx, root, { env: { PATH: `${bin}:${process.env.PATH}` } });
+    const { page, errors, shot } = await launch(ctx, root, { env: { PATH: sealedPath(bin, process.env.PATH) } });
     const note = page.locator('.db-note');
     const cells = async () => (await page.locator('.db-grid tbody tr').allInnerTexts()).map((r) => r.replace(/\s+/g, ' '));
     // Fermée, la vue ne lance rien.
@@ -3238,14 +3239,14 @@ else csv([['requete'], [sql]]);
     expect(errors).toEqual([]);
   });
 
-  test('Podman et base des réglages : choisis dans le projet, suivis sans relancer', async (ctx) => {
+  test.skipIf(process.platform === 'win32')('Podman et base des réglages : choisis dans le projet, suivis sans relancer', async (ctx) => {
     const root = project();
     const fake = fakeDocker([{ name: 'caisse', status: 'running', health: 'healthy', podman3: true }], 'podman');
     writeFileSync(join(fake.bin, 'ma-base'), `#!/bin/sh\ncase "$*" in *pg_database*) printf 'datname\\nblog\\n';; *pg_class*) printf 'a,b,c,d,e\\npublic,articles,r,3,0\\n';; *) echo "BASE $*"; sleep 60;; esac\n`, { mode: 0o755 });
     mkdirSync(join(root, '.triskell'));
     const settings = (value: object) => writeFileSync(join(root, '.triskell', 'settings.json'), JSON.stringify(value));
     settings({ containers: 'moteur-absent' });
-    const { page, errors } = await launch(ctx, root, { env: { PATH: `${fake.bin}:${process.env.PATH}` } });
+    const { page, errors } = await launch(ctx, root, { env: { PATH: sealedPath(fake.bin, process.env.PATH) } });
     await page.click('.panel-tabs [role=tab]:has-text("Docker")');
     await page.waitForSelector('.docker-note:has-text("« moteur-absent », demandé par le réglage « containers »")');
     settings({ containers: 'podman', databases: { 'Ma base': 'ma-base -h localhost' } });
@@ -3261,17 +3262,19 @@ else csv([['requete'], [sql]]);
     expect(errors).toEqual([]);
   });
 
-  test('Docker : journaux suivis, redémarrage, conteneur d’un autre, port, terminal', async (ctx) => {
+  test.skipIf(process.platform === 'win32')('Docker : journaux suivis, redémarrage, conteneur d’un autre, port, terminal', async (ctx) => {
     const root = project();
     const own = `${root.split('/').pop()}-api`;
     const fake = fakeDocker([{ name: 'voisin', status: 'running' }, { name: own, status: 'running', ports: { '80/tcp': [{ HostIp: '0.0.0.0', HostPort: '8099' }] } }]);
-    const { app, page, errors, shot } = await launch(ctx, root, { env: { PATH: `${fake.bin}:${process.env.PATH}` } });
+    const { app, page, errors, shot } = await launch(ctx, root, { env: { PATH: sealedPath(fake.bin, process.env.PATH) } });
     const logs = () => page.evaluate(() => [...document.querySelectorAll('.docker-logs .xterm-rows > div')].map((d) => d.textContent).join('\n'));
     const row = (name: string) => page.locator('.docker-list .row', { hasText: name });
     const button = (title: string) => page.locator(`.docker-bar [title="${title}"]`);
     const state = (text: string) => page.waitForSelector(`.docker-state:has-text("${text}")`);
     await page.click('.panel-tabs [role=tab]:has-text("Docker")');
     await row(own).click();
+    // Avant toute action : la vue ne montre que les conteneurs du faux moteur.
+    expect((await page.locator('.docker-list .row').evaluateAll((l) => l.map((r) => (r as HTMLElement).dataset.name))).sort()).toEqual([own, 'voisin'].sort());
     await until(async () => (await logs()).includes(`tout de ${own}`.slice(0, 20)), 'journaux');
     expect(await page.locator('.docker-list h3').allTextContents()).toEqual(['De ce dossier', 'Autres']);
     await shot('docker');

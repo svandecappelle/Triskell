@@ -1,7 +1,9 @@
 /** Faux Docker : conteneurs décrits dans un fichier, que ses commandes modifient. Évalue lui-même les champs demandés par Triskell. */
 import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+import { dirname, slash, WINDOWS } from '../src/main/paths';
+import { which } from '../src/main/which';
 import { tempDir } from './fixture';
 
 export interface Fake {
@@ -51,6 +53,35 @@ else if (args[1] === 'inspect') {
 }
 `;
 
+/** Programme factice écrit en JavaScript, que chaque système sait lancer. `first` : ses premiers arguments. */
+export function fakeProgram(bin: string, name: string, script: string, ...first: string[]): void {
+  writeFileSync(join(bin, `${name}.cjs`), script);
+  // Windows ne trouve pas un script sans extension : il passerait au vrai programme, plus loin dans le PATH.
+  if (WINDOWS) writeFileSync(join(bin, `${name}.cmd`), `@${[process.execPath, `%~dp0${name}.cjs`, ...first].map((a) => `"${a}"`).join(' ')} %*\r\n`);
+  else writeFileSync(join(bin, name), `#!/bin/sh\nexec ${[process.execPath, `${bin}/${name}.cjs`, ...first].map((a) => `'${a}'`).join(' ')} "$@"\n`, { mode: 0o755 });
+}
+
+/**
+ * PATH d'où aucun vrai moteur n'est joignable : un test arrêterait les conteneurs du poste.
+ * `bin` y est seul. Si l'application a besoin d'autres programmes, `rest` le suit, et le moteur absent de `bin` y est remplacé par un programme qui échoue.
+ */
+export function sealedPath(bin: string, rest?: string): string {
+  const path = rest === undefined ? bin : `${bin}${delimiter}${rest}`;
+  const before = process.env.PATH;
+  try {
+    for (const name of ['docker', 'podman']) {
+      process.env.PATH = bin;
+      if (rest !== undefined && !which(name)) fakeProgram(bin, name, `console.error('${name} : vrai moteur interdit aux tests'); process.exit(1);`);
+      process.env.PATH = path;
+      const found = which(name);
+      if (found && dirname(found) !== slash(bin)) throw new Error(`Test arrêté : ${name} mènerait à ${found}, hors du faux moteur`);
+    }
+  } finally {
+    process.env.PATH = before;
+  }
+  return path;
+}
+
 export function fakeDocker(list: Fake[], program = 'docker') {
   const bin = tempDir('triskell-docker-');
   const file = join(bin, 'etat.json');
@@ -61,14 +92,18 @@ export function fakeDocker(list: Fake[], program = 'docker') {
   let made = 0;
   const write = (l: Fake[]) => put({ list: l.map((c) => ({ id: createHash('sha256').update(`${c.name}${made++}`).digest('hex'), started: '2026-12-26T10:00:00.123456789Z', ...c })) });
   write(list);
-  writeFileSync(join(bin, 'docker.cjs'), SCRIPT);
-  writeFileSync(join(bin, program), `#!/bin/sh\nexec '${process.execPath}' '${bin}/docker.cjs' '${file}' "$@"\n`, { mode: 0o755 });
+  fakeProgram(bin, program, SCRIPT, file);
+  const read = (): Fake[] => JSON.parse(readFileSync(file, 'utf8')).list;
   return {
     bin,
     /** Créé quand le shell d'un conteneur a été quitté proprement. */
     left: `${file}.quitte`,
     write,
-    read: (): Fake[] => JSON.parse(readFileSync(file, 'utf8')).list,
+    read,
+    /** À appeler avant d'agir sur un conteneur : arrête le test s'il ne vient pas d'ici. */
+    mine: (id: string) => {
+      if (!read().some((c) => c.id === id)) throw new Error(`Test arrêté : le conteneur ${id} n'est pas celui du faux moteur`);
+    },
     fail: (text: string) => put({ fail: text, list: [] }),
   };
 }
