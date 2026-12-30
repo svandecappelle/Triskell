@@ -50,11 +50,17 @@ interface Data {
   /** Lignes ajoutées et supprimées, par état puis par fichier : voir `keyOf`. */
   lines: Map<string, [number, number]>;
 }
-interface OpenDiff {
-  key: string;
-  file: GitFile;
+/** Ce que montre une comparaison. */
+interface DiffContent {
+  original: string;
+  modified: string;
   hunks: GitHunk[];
 }
+interface OpenDiff extends DiffContent {
+  key: string;
+  file: GitFile;
+}
+const sameDiff = (a: DiffContent, b: DiffContent) => a.original === b.original && a.modified === b.modified && a.hunks.map((x) => x.id).join() === b.hunks.map((x) => x.id).join();
 
 /** Un des deux côtés d'une comparaison ; `branch` : suivie quand elle avance. */
 interface Side {
@@ -103,6 +109,9 @@ class Repo {
   private readonly query = h('input', { type: 'search', placeholder: 'Chercher : message, auteur, identifiant', ariaLabel: 'Chercher dans l’historique', spellcheck: false });
   private typing?: number;
   private comparison?: Comparison;
+  /** Numéros de la dernière lecture de comparaison demandée, et de celle qui a donné ce qui est affiché. */
+  private diffAsked = 0;
+  private diffShown = 0;
   /** Commit demandé depuis l'éditeur, montré même s'il est loin dans l'historique. */
   private pinned?: GitBlameCommit;
 
@@ -404,18 +413,32 @@ class Repo {
   // ---- fichiers et blocs ----
   private readonly full = (path: string) => `${this.status!.root}/${path}`;
 
-  private async diff(f: GitFile, refresh = false): Promise<void> {
-    const full = this.full(f.path);
+  private async diff(f: GitFile): Promise<void> {
     if (hasSides(f)) return this.threeWay(f);
-    if (f.status === '?' || f.status === 'U') return this.editors.open(full);
-    const [original, modified, hunks] = await Promise.all([
+    if (f.status === '?' || f.status === 'U') return this.editors.open(this.full(f.path));
+    const asked = ++this.diffAsked;
+    this.showDiff(f, await this.readDiff(f), asked);
+    this.choose(keyOf(f));
+    // Le fichier a pu changer pendant la lecture, sans que l'actualisation connaisse déjà cette comparaison.
+    if (asked !== this.diffAsked) await this.refreshDiff();
+  }
+
+  /**
+   * Les blocs d'abord : si le fichier change entre les deux lectures, ils sont plus anciens que le texte.
+   * Git refuse alors de les appliquer, au lieu d'agir sur un texte qui n'est pas affiché.
+   */
+  private async readDiff(f: GitFile): Promise<DiffContent> {
+    const hunks = f.from ? [] : await this.git.gitHunks(f.path, f.staged);
+    const [original, modified] = await Promise.all([
       this.git.gitContent(f.staged ? 'HEAD' : '', f.from ?? f.path),
-      f.staged ? this.git.gitContent('', f.path) : f.status === 'D' ? '' : api.readFile(full).then((r) => r.text),
-      f.from ? [] : this.git.gitHunks(f.path, f.staged),
+      f.staged ? this.git.gitContent('', f.path) : f.status === 'D' ? '' : api.readFile(this.full(f.path)).then((r) => r.text),
     ]);
-    const key = this.editors.openDiff(full, `${basename(f.path)} (${f.staged ? 'indexé' : 'modifications'})`, original, modified, hunks.length ? this.toolbar : undefined, refresh);
-    this.diffOpen = { key, file: f, hunks };
-    if (!refresh) this.choose(keyOf(f));
+    return { original, modified, hunks };
+  }
+  private showDiff(f: GitFile, content: DiffContent, asked: number, refresh = false): void {
+    const key = this.editors.openDiff(this.full(f.path), `${basename(f.path)} (${f.staged ? 'indexé' : 'modifications'})`, content.original, content.modified, content.hunks.length ? this.toolbar : undefined, refresh);
+    this.diffOpen = { key, file: f, ...content };
+    this.diffShown = asked;
     this.updateToolbar();
   }
 
@@ -464,6 +487,7 @@ class Repo {
 
   /** Recharge la comparaison affichée quand le fichier ou l'index a changé. */
   private async refreshDiff(): Promise<void> {
+    const asked = ++this.diffAsked;
     const d = this.diffOpen;
     if (!d || !this.editors.isActive(d.key)) return;
     const file = this.status!.files.find((f) => f.path === d.file.path && f.staged === d.file.staged);
@@ -471,10 +495,13 @@ class Repo {
       this.diffOpen = undefined;
       return this.editors.closeDiff(d.key);
     }
-    const hunks = file.from ? [] : ((await attempt(() => this.git.gitHunks(file.path, file.staged))) ?? []);
-    if (hunks.map((x) => x.id).join() === d.hunks.map((x) => x.id).join()) return;
+    const content = await attempt(() => this.readDiff(file));
+    // Entre-temps, une autre comparaison a pu s'ouvrir, ou une lecture plus récente finir la première.
+    if (!content || this.diffOpen?.key !== d.key || asked < this.diffShown) return;
+    this.diffShown = asked;
+    if (sameDiff(content, this.diffOpen)) return;
     const line = this.editors.diffLine(d.key);
-    await attempt(() => this.diff(file, true));
+    this.showDiff(file, content, asked, true);
     if (this.editors.isActive(d.key)) this.editors.revealDiffLine(d.key, line);
   }
 
