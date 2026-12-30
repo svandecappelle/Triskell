@@ -1,7 +1,2 @@
-- Explorateur : état Git des fichiers, fichiers ignorés en gris, mise à jour après un commit fait dans un terminal, y compris par SSH 
-- Git : bouton Synchroniser, fichiers en arbre, lignes changées, remiser puis reprendre au lieu d’une erreur 
-- Éditeur : choisir le langage du fichier ouvert 
-- Onglets : fermer tous, les autres, à gauche ou à droite 
-- Conteneurs et bases : Podman, et commandes psql au choix 
-- AppImage : ajouter Triskell au menu des applications 
-- Aide : fenêtre À propos, licence MIT
+- Aperçu Markdown : fichier mis en forme à côté du texte avec Ctrl+Maj+M, suivi pendant la frappe, y compris par SSH 
+- Sécurité : versions corrigées des composants de l’éditeur, de la mise à jour et de la construction
