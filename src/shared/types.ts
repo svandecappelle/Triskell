@@ -118,8 +118,17 @@ export interface GitChange {
   before: string;
   after: string;
 }
+/** Ce qui sépare deux commits, `from` étant le point de départ. */
+export interface GitComparison {
+  /** Commits atteints seulement par l'arrivée, ou seulement par le départ : les plus récents, et leur nombre total. */
+  ahead: { count: number; commits: GitCommit[] };
+  behind: { count: number; commits: GitCommit[] };
+  changes: GitChange[];
+}
 export interface GitBranch {
   name: string;
+  /** Dernier commit. */
+  hash: string;
   remote: boolean;
   current: boolean;
   upstream: string;
@@ -145,7 +154,11 @@ export interface GitBlameCommit {
   time: number;
   subject: string;
   /** Nom que portait le fichier dans ce commit. */
-  path: string;
+  path?: string;
+}
+/** Commit qui a touché un fichier, et ce qu'il y a changé. */
+export interface GitVersion extends GitBlameCommit {
+  change: GitChange;
 }
 export interface GitHunk {
   id: string;

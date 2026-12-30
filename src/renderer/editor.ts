@@ -542,17 +542,17 @@ export class EditorArea {
   }
 
   // ---- comparaisons ----
-  /** Côté qui montre cette comparaison ; à défaut celle dotée d'outils, sinon une comparaison quelconque. */
-  private diffEditor(key?: string): monaco.editor.IStandaloneCodeEditor {
-    const group = this.groups.find((g) => key && g.active?.key === key) ?? this.groups.find((g) => g.active?.diff?.toolbar) ?? this.groups.find((g) => g.active?.diff) ?? this.current;
+  /** Côté droit de la comparaison affichée sous cette clé : il peut y en avoir une de chaque côté. */
+  private diffEditorOf(key: string): monaco.editor.IStandaloneCodeEditor {
+    const group = this.groups.find((g) => g.active?.key === key) ?? this.current;
     return group.diffEditor.getModifiedEditor();
   }
   /** Ligne du curseur dans la version modifiée de la comparaison affichée. */
-  diffLine(key?: string): number {
-    return this.diffEditor(key).getPosition()?.lineNumber ?? 1;
+  diffLine(key: string): number {
+    return this.diffEditorOf(key).getPosition()?.lineNumber ?? 1;
   }
-  revealDiffLine(line: number, key?: string): void {
-    const editor = this.diffEditor(key);
+  revealDiffLine(key: string, line: number): void {
+    const editor = this.diffEditorOf(key);
     editor.setPosition({ lineNumber: Math.max(1, line), column: 1 });
     editor.revealLineInCenter(Math.max(1, line));
   }
