@@ -1239,6 +1239,7 @@ export const EN: Record<string, string> = {
   'Cette installation ne peut pas se remplacer elle-même : la nouvelle version est à installer à la main.': 'This installation cannot replace itself: the new version must be installed by hand.',
   'Téléchargement : {0} %': 'Downloading: {0}%',
   'Vos onglets et vos textes non enregistrés reviendront. Les terminaux, tests et débogages en cours seront arrêtés.{0}': 'Your tabs and unsaved text will come back. Running terminals, tests and debugging sessions will be stopped.{0}',
+  'Triskell se fermera pendant l’installation, puis se rouvrira tout seul. Windows peut demander une autorisation.': 'Triskell will close during the installation, then reopen by itself. Windows may ask for permission.',
   ' Le mot de passe administrateur sera demandé.': ' The administrator password will be asked for.',
   'Installation en cours…': 'Installing…',
   '{0}Vous avez la version {1}.': '{0}You have version {1}.',

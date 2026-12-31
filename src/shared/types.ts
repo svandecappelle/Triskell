@@ -342,6 +342,8 @@ export interface UpdateState {
   /** Faux : seule la page de téléchargement peut être ouverte. */
   automatic: boolean;
   needsPassword: boolean;
+  /** Triskell reste fermé pendant l'installation : à annoncer avant. */
+  closesToInstall: boolean;
   percent: number;
 }
 export interface MainEvents {

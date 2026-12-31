@@ -13,7 +13,7 @@ Triskell looks for a new version shortly after it starts, then every six hours. 
 |---|---|
 | AppImage | the file is replaced in place and keeps its name; its folder must be writable |
 | `.deb` | installed by `apt-get`, after the administrator password (`pkexec`) |
-| Windows installer | *not tried yet* |
+| Windows installer | Triskell closes, the installer shows its progress, then Triskell reopens by itself; Windows asks for permission if Triskell is installed for all users |
 | Windows `.zip`, or when replacing is not possible | link to the download page |
 | From source | none: `git pull`, then `npm start` |
 

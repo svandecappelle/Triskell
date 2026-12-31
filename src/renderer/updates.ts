@@ -65,7 +65,7 @@ export class Updates {
   }
 
   private render(focus: boolean): void {
-    const { status, current, next, automatic, needsPassword, percent } = this.state!;
+    const { status, current, next, automatic, needsPassword, closesToInstall, percent } = this.state!;
     if (!next) return;
     const later = h('button', { onclick: () => this.close() }, tr`Plus tard`);
     const main = (label: string, run: () => Promise<void>) => h('button', { class: 'primary', onclick: () => void attempt(run) }, label);
@@ -94,6 +94,7 @@ export class Updates {
       notes && h('div', { class: 'update-notes', tabIndex: 0 }, notes),
       status === 'downloading' ? h('progress', { max: 100, value: percent, ariaLabel: tr`Téléchargement` }) : '',
       about && h('p', {}, about),
+      status === 'ready' && closesToInstall ? h('p', {}, tr`Triskell se fermera pendant l’installation, puis se rouvrira tout seul. Windows peut demander une autorisation.`) : '',
       h('div', { class: 'actions' }, ...actions),
     );
     if (focus) (this.body.querySelector<HTMLElement>('.primary') ?? this.body).focus();
