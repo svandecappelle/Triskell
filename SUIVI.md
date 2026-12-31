@@ -80,7 +80,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [x] **37. Tests à chaque pull request** : types et tests sous Linux, tests unitaires sous Windows (`.github/workflows/tests.yml`).
 - [ ] **46. Signer l’installateur Windows**, pour éviter l’avertissement au premier lancement. *Un certificat est souvent payant.*
 - [ ] **47. Publier sur winget**, et peut-être sur Flathub.
-- [ ] **48. `package.json`** : remplacer les adresses `example.invalid` de `homepage` et de `maintainer`.
+- [x] **48. `package.json`** : site de documentation et adresse GitHub à la place de `example.invalid`.
 
 ## Déjà fait
 
