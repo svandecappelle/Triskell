@@ -5,6 +5,7 @@ import type { EditorArea } from './editor';
 import { HttpPane, type HttpRun } from './http';
 import { MarkdownPreview } from './markdown';
 import { type Merge, MergePanes } from './merge';
+import { keepQuickFix } from './quick-fix';
 import { attempt, contextMenu, h, icon, iconButton } from './ui';
 import type { FileStyle } from '../shared/editorconfig';
 import type { Encoding } from '../shared/encoding';
@@ -81,6 +82,7 @@ export class Group {
       dropIntoEditor: { enabled: false },
     };
     this.editor = monaco.editor.create(this.codeHost, { ...options, model: null });
+    keepQuickFix(this.editor);
     this.panes = new MergePanes(this.editor, this.codeHost, options);
     this.diffEditor = monaco.editor.createDiffEditor(this.diffHost, { ...options, readOnly: true, originalEditable: false });
     this.bpDecorations = this.editor.createDecorationsCollection();

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, exe, join } from '../src/main/paths';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { Analyzer, apply } from '../src/go-lsp/analyze';
@@ -135,4 +135,26 @@ describe.concurrent('assistance Go sans gopls', () => {
 
 test('paquets internes : visibles seulement de leur dossier', () => {
   expect([visible('ex/internal/a', 'ex/b'), visible('ex/internal/a', 'autre'), visible('internal/abi', 'ex'), visible('ex/a/internal', 'ex/a'), visible('ex/a/internal/b', 'ex/ab')]).toEqual([true, false, false, true, false]);
+});
+
+test('bibliothèque standard : liste gardée sur le disque, refaite si elle est illisible ou périmée', async () => {
+  const { file, open } = setup('package main\n\nfunc main() {}\n|');
+  // Chaque analyseur est neuf, comme après un redémarrage.
+  const std = async () => (await new Analyzer(go, join(__dirname, '..', 'resources', 'go')).importable(file, open)).filter((p) => p.Std).map((p) => p.Path);
+  const first = await std();
+  expect(first).toEqual(expect.arrayContaining(['fmt', 'net/http']));
+  const dir = join(process.env.XDG_CACHE_HOME!, 'triskell');
+  const names = readdirSync(dir).filter((f) => f.startsWith('go-std-'));
+  expect(names).toHaveLength(1);
+  const kept = join(dir, names[0]);
+  const list = JSON.parse(readFileSync(kept, 'utf8'));
+
+  writeFileSync(kept, JSON.stringify(list.slice(0, 3)));
+  expect(await std()).toHaveLength(3);
+  writeFileSync(kept, '{ coupé');
+  expect(await std()).toEqual(first);
+  // Go désinstallé de ce dossier.
+  writeFileSync(kept, JSON.stringify(list.map((p: { Dir: string }) => ({ ...p, Dir: join(dir, 'absent') }))));
+  expect(await std()).toEqual(first);
+  expect(JSON.parse(readFileSync(kept, 'utf8'))).toEqual(list);
 });

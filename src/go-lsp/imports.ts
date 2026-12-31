@@ -1,7 +1,9 @@
 /** Paquets qu'un fichier Go pourrait importer : bibliothèque standard, projet et ses dépendances. */
-import { readFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { exec } from '../main/exec';
-import { join } from '../main/paths';
+import { cacheDir, join } from '../main/paths';
 import { symbolsIn } from '../shared/symbols';
 import { goOptions, parseStream } from './check';
 
@@ -37,9 +39,27 @@ export class ImportIndex {
       next.list.then((l) => (next.done = l), () => this.modules.get(key) === next && this.modules.delete(key));
       this.modules.set(key, (entry = next));
     }
-    const std = await (this.std ??= this.list(dir, ['std']).catch(() => ((this.std = undefined), [])));
+    const std = await (this.std ??= this.standard(dir).catch(() => ((this.std = undefined), [])));
     const list = [...std, ...(entry.done ?? (await entry.list.catch(() => [])))];
     return list.filter((p) => p.Path !== self && visible(p.Path, self));
+  }
+
+  /** Elle ne change qu'avec Go : gardée sur le disque, car la dresser lit des milliers de fichiers, soit des dizaines de secondes sur un poste lent. */
+  private async standard(dir: string): Promise<Importable[]> {
+    const env = await exec(this.go, ['env', 'GOROOT', 'GOVERSION', 'GOOS', 'GOARCH', 'CGO_ENABLED', 'GOFLAGS', 'GOEXPERIMENT'], goOptions(dir, this.signal));
+    if (env.code !== 0) return this.list(dir, ['std']);
+    const file = join(cacheDir(), `go-std-${createHash('sha256').update(env.stdout).digest('hex').slice(0, 16)}.json`);
+    try {
+      const known: Importable[] = JSON.parse(await readFile(file, 'utf8'));
+      if (known.length && existsSync(known[0].Dir)) return known;
+    } catch {
+      // Pas encore de liste, ou illisible.
+    }
+    const list = await this.list(dir, ['std']);
+    // Écrite à côté puis renommée : un autre projet peut la lire en même temps.
+    const temp = `${file}.${randomUUID()}`;
+    if (list.length) await mkdir(cacheDir(), { recursive: true }).then(() => writeFile(temp, JSON.stringify(list))).then(() => rename(temp, file)).catch(() => {});
+    return list;
   }
 
   private async read(dir: string, patterns: () => Promise<string[]>): Promise<Importable[]> {
