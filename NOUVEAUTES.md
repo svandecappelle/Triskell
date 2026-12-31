@@ -1,2 +1,6 @@
-- Aperçu Markdown : fichier mis en forme à côté du texte avec Ctrl+Maj+M, suivi pendant la frappe, y compris par SSH 
-- Sécurité : versions corrigées des composants de l’éditeur, de la mise à jour et de la construction
+- Requêtes HTTP : appels écrits dans un fichier .http, réponse affichée à côté, y compris par SSH 
+- Fichiers .hurl : appels enchaînés, valeurs reprises d’une réponse à l’autre et vérifications 
+- Git : recherche dans l’historique, comparaison de branches et de commits, comparaisons toujours à jour 
+- Éditeur : versions d’un fichier, colonne des auteurs avec l’identifiant du commit cliquable, « Afficher dans l’explorateur » au clic droit 
+- Commandes de test : {FunctionName}, la fonction seule 
+- Windows : tâches Perl lancées avec le Perl de l’utilisateur
