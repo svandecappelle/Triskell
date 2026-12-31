@@ -30,6 +30,12 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [ ] **24. Lecteur de journaux** : suivre un fichier, local ou distant, avec filtre par niveau et JSON mis en forme.
 - [ ] **25. Extraits de code** : personnels, ou partagés dans le projet.
 - [x] **36. Aperçu Markdown** : fichier mis en forme à côté du texte, suivi pendant la frappe.
+- [ ] **38. Fichiers Latin-1 et Windows-1252** : les ouvrir et les enregistrer dans leur encodage, au lieu de les refuser. Fréquents dans le vieux code Perl.
+- [ ] **39. Débogage : s’attacher à un programme déjà lancé**, par exemple un service dans un conteneur ou sur le serveur SSH.
+- [ ] **40. Débogage : points d’arrêt plus riches** : message sans arrêt, arrêt au N-ième passage, arrêt sur exception au choix.
+- [ ] **41. `.editorconfig`** : suivre l’indentation et les fins de ligne demandées par le projet.
+- [ ] **43. Mettre en forme la sélection seulement**, pour ne pas reformater un vieux fichier en entier.
+- [ ] **45. Vue SQL : SQLite et MySQL**, en plus de PostgreSQL.
 
 ## Par langage
 
@@ -40,6 +46,8 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [ ] **21. Extraire une fonction ou une variable** à partir d'une sélection. *Délicat sans gopls.*
 - [ ] **26. Profilage Go** : lancer un test ou un benchmark avec `pprof`, et voir le temps passé en marge du code.
 - [ ] **27. Hiérarchie des appels** : qui appelle une fonction, et ce qu'elle appelle, en arbre.
+- [ ] **42. Aller à l’implémentation ou au type**, surtout pour les interfaces Go. *Avec gopls d’abord.*
+- [ ] **44. Dépendances du projet** : créer un `.venv`, lancer `go mod tidy` ou installer un `cpanfile` depuis Triskell.
 
 ## Git et équipe
 
@@ -69,6 +77,10 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
   - [x] vrai Windows : fenêtre et installateur, terminaux (PowerShell, Git Bash), charge, corbeille, Delve, SSH avec le client OpenSSH de Windows
   - [x] SSH vers un vrai serveur : latence, rebond, mot de passe, code à usage unique
   - [ ] raccourcis sur un clavier AZERTY : Ctrl+`*`, Ctrl+1, Ctrl+2
+- [ ] **37. Tests à chaque pull request** : ils ne tournent aujourd’hui qu’avec le bouton « Version » ; reprendre l’essentiel de `version.yml`.
+- [ ] **46. Signer l’installateur Windows**, pour éviter l’avertissement au premier lancement. *Un certificat est souvent payant.*
+- [ ] **47. Publier sur winget**, et peut-être sur Flathub.
+- [ ] **48. `package.json`** : remplacer les adresses `example.invalid` de `homepage` et de `maintainer`.
 
 ## Déjà fait
 
