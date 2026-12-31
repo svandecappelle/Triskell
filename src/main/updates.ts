@@ -204,7 +204,7 @@ export function createUpdates(userData: string, emit: (state: UpdateState) => vo
         }
         installed = kind !== 'nsis';
         const done = await restart(() => {
-          // Sans « silencieux » : l'installateur montre sa progression, et rouvre Triskell (build/installer.nsh).
+          // Sans « silencieux » : l'installateur se montre pendant la copie, et rouvre Triskell (build/installer.nsh).
           if (kind === 'nsis') return (updater as NsisUpdater).quitAndInstall(false);
           relaunch(appImage);
         });
