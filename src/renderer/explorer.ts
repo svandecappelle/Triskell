@@ -95,7 +95,8 @@ export class Explorer {
 
   /** Ne relit que les dossiers affichés touchés par la modification. */
   async changed(paths: string[]): Promise<void> {
-    const dirs = new Set(paths.map(dirname));
+    // Un dossier peut être signalé lui-même, quand un de ses fichiers a disparu.
+    const dirs = new Set(paths.flatMap((p) => [p, dirname(p)]));
     if ([workspace.root, ...this.expanded].some((d) => dirs.has(d))) await this.refresh();
   }
 

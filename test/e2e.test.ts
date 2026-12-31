@@ -1,21 +1,24 @@
 /** Parcours dans l'application réelle, sans affichage. Captures dans $TRISKELL_SHOTS ; $TRISKELL_BINARY teste un paquet construit. */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer, get as httpGet } from 'node:http';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, test, type TestContext } from 'vitest';
-import { slash } from '../src/main/paths';
+import { delimiter, homedir, join, pathToFileURL, slash, WINDOWS } from '../src/main/paths';
 import { DEFAULTS } from '../src/main/settings';
 import { resolveTool } from '../src/main/tools';
 import { canServe, PASSPHRASE, type Server, startServer } from './sshd';
-import { fakeDocker, sealedPath } from './fake-docker';
-import { DEBUG_PYTHON, FILES, has, PYTEST_PATH, project, sh, tempDir, until } from './fixture';
+import { fakeDocker, fakeProgram, sealedPath } from './fake-docker';
+import { DEBUG_PYTHON, FILES, has, patience, PERL, PYTEST_PATH, project, script, sh, tempDir, until } from './fixture';
 
 const repo = join(__dirname, '..');
 const packaged = process.env.TRISKELL_BINARY;
+// Git pour Windows convertit les fins de ligne par défaut ; les tests comparent les fichiers tels qu'ils sont écrits.
+if (WINDOWS) Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'false' });
+/** Environnement du poste, complété. Windows ne distingue pas « Path » de « PATH » : garder les deux perdrait le nôtre. */
+const environment = (added: Record<string, string>) =>
+  ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !WINDOWS || !Object.keys(added).some((a) => a.toUpperCase() === k.toUpperCase()))), ...added }) as Record<string, string>;
 
 async function launch(ctx: TestContext, root: string, options: { trusted?: boolean; theme?: string; home?: string; folder?: boolean; env?: Record<string, string>; wait?: boolean; lint?: boolean; language?: string } = {}) {
   const home = options.home ?? tempDir('triskell-home-');
@@ -26,8 +29,8 @@ async function launch(ctx: TestContext, root: string, options: { trusted?: boole
     executablePath: packaged ?? join(repo, 'node_modules', 'electron', 'dist', 'electron'),
     // --no-sandbox : uniquement ici, sur un projet créé par le test. Sous Windows, cette option fige l'affichage
     // plusieurs secondes au démarrage : les boîtes de l'éditeur, comme celle de F2, ne s'ouvrent pas.
-    args: [...(process.platform === 'win32' ? [] : ['--no-sandbox', '--ozone-platform=headless']), ...(packaged ? [] : [repo]), ...(options.folder === false ? [] : [root])],
-    env: { ...process.env, TRISKELL_USER_DATA: home, XDG_CONFIG_HOME: join(home, 'config'), TRISKELL_NO_SHELL_ENV: '1', SHELL: '/bin/bash', ...(options.env?.APPIMAGE ? { XDG_DATA_HOME: join(home, 'donnees') } : {}), ...options.env } as Record<string, string>,
+    args: [...(WINDOWS ? [] : ['--no-sandbox', '--ozone-platform=headless']), ...(packaged ? [] : [repo]), ...(options.folder === false ? [] : [root])],
+    env: environment({ TRISKELL_USER_DATA: home, XDG_CONFIG_HOME: join(home, 'config'), TRISKELL_NO_SHELL_ENV: '1', SHELL: '/bin/bash', ...(options.env?.APPIMAGE ? { XDG_DATA_HOME: join(home, 'donnees') } : {}), ...options.env }),
   });
   // Répond aux boîtes de dialogue natives par le premier bouton, ou « Édition seule ».
   await app.evaluate(({ dialog }, response) => {
@@ -37,13 +40,13 @@ async function launch(ctx: TestContext, root: string, options: { trusted?: boole
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  page.setDefaultTimeout(12_000);
+  page.setDefaultTimeout(patience(12_000));
   const shot = async (name: string): Promise<void> => {
     if (process.env.TRISKELL_SHOTS) await page.screenshot({ path: join(process.env.TRISKELL_SHOTS, `${name}.png`) });
   };
   ctx.onTestFinished(async () => {
     if (ctx.task.result?.state === 'fail') {
-      await shot(`echec-${ctx.task.name.slice(0, 12).replace(/\W/g, '')}`).catch(() => {});
+      await shot(`echec-${ctx.task.name.slice(0, 12).replace(/\W/g, '')}-${process.hrtime.bigint()}`).catch(() => {});
       const journal = await page.evaluate(() => JSON.parse(localStorage.getItem('journal') ?? '[]').map((e: { message: string }) => e.message) as string[]).catch(() => []);
       // Le journal de sshd dit pourquoi une connexion est refusée ; ssh, lui, reste vague.
       const sshd = join(options.env?.HOME ?? '/absent', '..', 'journal');
@@ -55,6 +58,19 @@ async function launch(ctx: TestContext, root: string, options: { trusted?: boole
   return { app, page, errors, shot, home };
 }
 
+/** Arrêt brutal. Sous Windows, « app.process() » n'est que le cmd qui a lancé l'application : elle lui survivrait. */
+const crash = async (app: ElectronApplication) => {
+  const dead = new Promise((r) => app.process().once('exit', r));
+  process.kill(await app.evaluate(() => process.pid), 'SIGKILL');
+  await dead;
+};
+const alive = (pid: string) => {
+  try {
+    return process.kill(Number(pid), 0);
+  } catch {
+    return false;
+  }
+};
 const openFile = async (page: Page, name: string) => {
   await page.keyboard.press('Control+p');
   await page.fill('.pick input', name);
@@ -146,7 +162,7 @@ describe.concurrent('application', () => {
     writeFileSync(join(root, 'outil', 'outil.go'), 'package outil\n\nfunc F() { absente() }\n');
     const { page, errors, shot } = await launch(ctx, root);
     const row = page.locator('.panel .row:has-text("undefined: absente")');
-    await row.waitFor({ timeout: 20_000 });
+    await row.waitFor({ timeout: patience(20_000) });
     await shot('problemes-projet');
     // Le clic ouvre le fichier, dont l'erreur reste affichée une seule fois.
     await row.click();
@@ -158,7 +174,7 @@ describe.concurrent('application', () => {
     await page.waitForTimeout(1500);
     expect(await row.count()).toBe(1);
     writeFileSync(join(root, 'outil', 'outil.go'), 'package outil\n');
-    await row.waitFor({ state: 'detached', timeout: 20_000 });
+    await row.waitFor({ state: 'detached', timeout: patience(20_000) });
 
     mkdirSync(join(root, '.triskell'));
     writeFileSync(join(root, '.triskell', 'settings.json'), '{"tools": {"go": "/absent/go"}}');
@@ -173,7 +189,7 @@ describe.concurrent('application', () => {
     const root = project();
     const dir = tempDir('triskell-proxy-');
     // Proxy Go réduit à des fichiers, avec un seul module.
-    sh(dir, 'python3', '-c', `
+    sh(dir, DEBUG_PYTHON ?? 'python3', '-c', `
 import os, zipfile
 os.makedirs('proxy/exemple.org/lib/@v'); os.chdir('proxy/exemple.org/lib/@v')
 mod = 'module exemple.org/lib\\n'
@@ -181,14 +197,14 @@ open('list','w').write('v1.0.0\\n'); open('v1.0.0.mod','w').write(mod); open('v1
 with zipfile.ZipFile('v1.0.0.zip','w') as z:
     z.writestr('exemple.org/lib@v1.0.0/go.mod', mod); z.writestr('exemple.org/lib@v1.0.0/lib.go', 'package lib\\n\\nfunc Bonjour() {}\\n')
 `);
-    const env = { GOPROXY: `file://${dir}/proxy`, GOSUMDB: 'off', GOFLAGS: '-modcacherw', GOMODCACHE: join(dir, 'cache') };
+    const env = { GOPROXY: pathToFileURL(join(dir, 'proxy')).href, GOSUMDB: 'off', GOFLAGS: '-modcacherw', GOMODCACHE: join(dir, 'cache') };
     mkdirSync(join(root, 'outil'));
     writeFileSync(join(root, 'outil', 'outil.go'), 'package outil\n\nimport "exemple.org/lib"\n\nfunc F() { lib.Bonjour() }\n');
     // go.sum est rempli avec un autre cache : celui de l'application reste vide.
-    sh(root, 'env', ...Object.entries({ ...env, GOMODCACHE: join(dir, 'autre') }).map(([k, v]) => `${k}=${v}`), 'go', 'get', 'exemple.org/lib@v1.0.0');
+    execFileSync('go', ['get', 'exemple.org/lib@v1.0.0'], { cwd: root, env: environment({ ...env, GOMODCACHE: join(dir, 'autre') }), stdio: 'pipe' });
     const { page, errors, shot } = await launch(ctx, root, { env });
     const row = page.locator('.panel .row:has-text("Module pas encore téléchargé")');
-    await row.waitFor({ timeout: 20_000 });
+    await row.waitFor({ timeout: patience(20_000) });
     expect(await page.locator('.panel .row:has-text("GOPROXY")').count()).toBe(0);
     await page.waitForSelector('.toast:has-text("dépendances Go")');
     await shot('go-dependances');
@@ -196,7 +212,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.waitForSelector('.term-list .active, .term .xterm-rows');
     await until(() => existsSync(join(env.GOMODCACHE, 'exemple.org', 'lib@v1.0.0', 'lib.go')), 'module téléchargé');
     // Les erreurs s'effacent sans rien relancer.
-    await row.waitFor({ state: 'detached', timeout: 20_000 });
+    await row.waitFor({ state: 'detached', timeout: patience(20_000) });
     await shot('go-dependances-apres');
     expect(errors).toEqual([]);
   });
@@ -240,7 +256,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
-  test('Perl : complétion, définition, erreur de syntaxe, exécution et débogage', async (ctx) => {
+  test.skipIf(!PERL)('Perl : complétion, définition, erreur de syntaxe, exécution et débogage', async (ctx) => {
     const root = project();
     const { page, errors, shot } = await launch(ctx, root);
     await openFile(page, 'main.pl');
@@ -466,10 +482,11 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await ready(page, 'basedpyright');
     await page.keyboard.press('Control+Shift+T');
     await page.waitForSelector('.term .xterm-rows');
-    await page.keyboard.type('while :; do :; done\n');
+    await page.keyboard.type(WINDOWS ? 'while ($true) {}\n' : 'while :; do :; done\n');
     const button = page.locator('.status .load');
     await until(async () => /^\d+ % · [\d,]+ [MG]o$/.test((await button.textContent()) ?? ''), 'résumé');
     // Fenêtre étroite : l'icône seule.
+    await page.setViewportSize({ width: 1000, height: 800 });
     const figures = page.locator('.status .load > span:not(.codicon)');
     expect(await figures.isVisible()).toBe(false);
     await page.setViewportSize({ width: 1400, height: 800 });
@@ -587,7 +604,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
 
     // La rouge lance la pluie, qui s'arrête seule, et installe le thème.
     await secret();
-    await page.click('.pill.red', { timeout: 12_000 });
+    await page.click('.pill.red', { timeout: patience(12_000) });
     await page.waitForSelector('.downpour canvas');
     await page.waitForTimeout(1200);
     await shot('matrix-pluie');
@@ -701,7 +718,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await ctx.expect.poll(() => value(page)).toContain('\t// println("FIN")');
     await type('gcc');
     await type('"+yy');
-    await ctx.expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('\tprintln("FIN")\n');
+    await ctx.expect.poll(() => page.evaluate(() => navigator.clipboard.readText().then((s) => s.replaceAll('\r\n', '\n')))).toBe('\tprintln("FIN")\n');
     await page.evaluate(() => navigator.clipboard.writeText('\t// dehors\n'));
     await type('"');
     await page.waitForTimeout(150);
@@ -898,13 +915,12 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.keyboard.type('# brouillon\n');
     await until(() => existsSync(join(home, 'sessions')) && readdirSync(join(home, 'sessions')).some((f) => f.endsWith('.json')), 'première sauvegarde');
     await until(() => session().data.tabs.some((t: any) => t.unsaved?.text.includes('# brouillon\n')), 'session écrite pendant la frappe');
-    expect(statSync(session().file).mode & 0o777).toBe(0o600);
+    if (!WINDOWS) expect(statSync(session().file).mode & 0o777).toBe(0o600);
 
     // Arrêt brutal, puis relance sans indiquer de dossier.
-    const dead = new Promise((r) => first.app.process().once('exit', r));
-    first.app.process().kill('SIGKILL');
-    await dead;
-    const second = await launch(ctx, root, { home, folder: false });
+    await crash(first.app);
+    // L’avis ne reste que quatre secondes : le guetter dès l’ouverture de la fenêtre.
+    const second = await launch(ctx, root, { home, folder: false, wait: false });
     page = second.page;
     await page.waitForSelector('.toast:has-text("app.py")');
     expect(await tabs()).toEqual(['main.pl', 'app.py', 'go.mod', 'main.go']);
@@ -1062,8 +1078,15 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await choose(again.app, other);
     await run(page, 'folder.add');
     await until(async () => (await roots(page)).length === 2, 'ajouté à nouveau');
-    renameSync(other, `${other}-parti`);
+    // Windows ne renomme pas un dossier que l'application surveille : elle s'arrête d'abord.
     await again.app.evaluate(({ app }) => app.exit(0)).catch(() => {});
+    await until(() => {
+      try {
+        return renameSync(other, `${other}-parti`), true;
+      } catch {
+        return false;
+      }
+    }, 'dossier renommé');
     const last = await launch(ctx, root, { home });
     await last.page.waitForSelector('.tree .row.root.missing:has-text("introuvable")');
     await last.page.click('.tree .row.root.missing', { button: 'right' });
@@ -1118,7 +1141,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     }
   });
 
-  test.skipIf(!!packaged)('mise à jour : avis, version ignorée, téléchargement, remplacement et relance', async (ctx) => {
+  test.skipIf(!!packaged || WINDOWS)('mise à jour : avis, version ignorée, téléchargement, remplacement et relance', async (ctx) => {
     const root = small({ 'a.txt': 'bonjour\n' });
     const place = tempDir('triskell-maj-');
     const image = join(place, 'Triskell.AppImage');
@@ -1179,7 +1202,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(readdirSync(join(home, 'sessions')).some((f) => readFileSync(join(home, 'sessions', f), 'utf8').includes('brouillon bonjour'))).toBe(true);
   });
 
-  test.skipIf(!!packaged)('menu des applications : ajout, AppImage renommée, retrait ; rien hors d’une AppImage', async (ctx) => {
+  test.skipIf(!!packaged || WINDOWS)('menu des applications : ajout, AppImage renommée, retrait ; rien hors d’une AppImage', async (ctx) => {
     const root = small({ 'a.txt': 'bonjour\n' });
     const place = tempDir('triskell-menu-');
     const [image, renamed] = [join(place, 'Triskell.AppImage'), join(place, 'Triskell 2.AppImage')];
@@ -1222,7 +1245,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect([...first.errors, ...second.errors, ...plain.errors]).toEqual([]);
   });
 
-  test.skipIf(!!packaged)('mise à jour : dépôt GitHub privé, avec la connexion de gh', async (ctx) => {
+  test.skipIf(!!packaged || WINDOWS)('mise à jour : dépôt GitHub privé, avec la connexion de gh', async (ctx) => {
     const place = tempDir('triskell-maj-');
     const image = join(place, 'Triskell.AppImage');
     writeFileSync(image, 'ancienne');
@@ -1248,7 +1271,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     const bin = join(place, 'bin');
     mkdirSync(bin);
     writeFileSync(join(bin, 'gh'), `#!/bin/sh\n[ "$*" = 'auth token --hostname github.com' ] && [ -e '${place}/connecte' ] || exit 1\necho jeton-essai\n`, { mode: 0o755 });
-    const env = { TRISKELL_UPDATE_CONFIG: config, APPIMAGE: image, APPDIR: join(repo, 'node_modules'), XDG_CACHE_HOME: join(place, 'cache'), PATH: `${bin}:${process.env.PATH}` };
+    const env = { TRISKELL_UPDATE_CONFIG: config, APPIMAGE: image, APPDIR: join(repo, 'node_modules'), XDG_CACHE_HOME: join(place, 'cache'), PATH: `${bin}${delimiter}${process.env.PATH}` };
     const { page, home } = await launch(ctx, small({ 'a.txt': '' }), { env });
     const check = () => page.evaluate(() => (window as any).__triskell.runCommand('update.check'));
     // Au lancement, rien ne dérange ; à la demande, chaque obstacle est expliqué.
@@ -1278,7 +1301,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
-  test('plusieurs projets : langages, tests, tâches, terminal et débogage de chacun', async (ctx) => {
+  test.skipIf(WINDOWS && !PYTEST_PATH)('plusieurs projets : langages, tests, tâches, terminal et débogage de chacun', async (ctx) => {
     const a = small({ 'a.py': 'x = 1\n', 'test_a.py': 'def test_dans_a():\n    assert True\n' });
     const b = small({
       'go.mod': 'module exemple.com/b\n\ngo 1.21\n',
@@ -1495,9 +1518,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
 
     const saved = () => readdirSync(join(home, 'sessions')).some((f) => f.endsWith('.json') && readFileSync(join(home, 'sessions', f), 'utf8').includes('"second"'));
     await until(() => existsSync(join(home, 'sessions')) && saved(), 'texte gardé');
-    const dead = new Promise((r) => first.app.process().once('exit', r));
-    first.app.process().kill('SIGKILL');
-    await dead;
+    await crash(first.app);
     const again = await launch(ctx, root, { home });
     page = again.page;
     await page.waitForSelector('.tab.active:has-text("Nouveau fichier 2")');
@@ -1830,14 +1851,14 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
 
     // L'onglet affiché se ferme : celui du clic prend sa place.
     await close('app.py', RIGHT);
-    await ctx.expect.poll(names, { timeout: 10_000 }).toBe('main.go,app.py');
+    await ctx.expect.poll(names, { timeout: patience(10_000) }).toBe('main.go,app.py');
     await page.waitForSelector('.tab.active:has-text("app.py")');
     await open();
     await close('main.pl', LEFT);
-    await ctx.expect.poll(names, { timeout: 10_000 }).toBe('main.pl,Calc.pm');
+    await ctx.expect.poll(names, { timeout: patience(10_000) }).toBe('main.pl,Calc.pm');
     await page.waitForSelector('.tab.active:has-text("Calc.pm")');
     await close('main.pl', OTHERS);
-    await ctx.expect.poll(names, { timeout: 10_000 }).toBe('main.pl');
+    await ctx.expect.poll(names, { timeout: patience(10_000) }).toBe('main.pl');
     await page.waitForSelector('.tab.active:has-text("main.pl")');
     expect(await menu('main.pl')).toEqual(['Fermer']);
     await page.keyboard.press('Escape');
@@ -1849,15 +1870,15 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
       await page.keyboard.press('Control+Home');
       await page.keyboard.type('X');
     }
-    await ctx.expect.poll(() => page.locator('.tab.dirty').count(), { timeout: 10_000 }).toBe(2);
+    await ctx.expect.poll(() => page.locator('.tab.dirty').count(), { timeout: patience(10_000) }).toBe(2);
     await answer(2);
     await close('main.pl', ALL);
-    await ctx.expect.poll(questions, { timeout: 10_000 }).toEqual(['Enregistrer 2 fichiers ?']);
+    await ctx.expect.poll(questions, { timeout: patience(10_000) }).toEqual(['Enregistrer 2 fichiers ?']);
     expect(await names()).toBe('main.pl,main.go,app.py');
     // Un seul concerné : la question le nomme. Sans enregistrer, le disque ne change pas.
     await answer(1);
     await close('main.go', RIGHT);
-    await ctx.expect.poll(names, { timeout: 10_000 }).toBe('main.pl,main.go');
+    await ctx.expect.poll(names, { timeout: patience(10_000) }).toBe('main.pl,main.go');
     expect(await questions()).toEqual(['Enregistrer « app.py » ?']);
     expect(readFileSync(join(root, 'app.py'), 'utf8')).toBe(FILES['app.py']);
 
@@ -1874,7 +1895,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.waitForSelector('.pick input');
     await page.fill('.pick input', 'neuf.txt');
     await page.keyboard.press('Enter');
-    await ctx.expect.poll(names, { timeout: 10_000 }).toBe('');
+    await ctx.expect.poll(names, { timeout: patience(10_000) }).toBe('');
     expect(readFileSync(join(root, 'neuf.txt'), 'utf8')).toBe('neuf');
     expect(readFileSync(join(root, 'main.go'), 'utf8')).toMatch(/^X/);
 
@@ -1884,11 +1905,11 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.keyboard.press('Control+\\');
     await page.waitForSelector('.editor-group >> nth=1');
     await page.keyboard.type('Y');
-    await ctx.expect.poll(() => page.locator('.tab.dirty').count(), { timeout: 10_000 }).toBe(2);
+    await ctx.expect.poll(() => page.locator('.tab.dirty').count(), { timeout: patience(10_000) }).toBe(2);
     await answer(2);
     await page.locator('.editor-group').first().locator('.tab:has-text("main.pl")').click({ button: 'right' });
     await page.click(`.context-menu button:text-is("${ALL}")`);
-    await ctx.expect.poll(names, { timeout: 10_000 }).toBe('app.py');
+    await ctx.expect.poll(names, { timeout: patience(10_000) }).toBe('app.py');
     expect(await questions()).toEqual([]);
     expect(await page.locator('.tab.dirty').count()).toBe(1);
     expect(errors).toEqual([]);
@@ -1920,7 +1941,8 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(await text(0)).toMatch(/^\/\/ partagé\n/);
     expect(await page.locator('.tab.dirty').count()).toBe(2);
     expect(await page.evaluate(() => [...(window as any).__triskell.editors.breakpoints.values()].flat().map((b: any) => b.line))).toEqual([8]);
-    for (const i of [0, 1]) await side(i).locator('.bp').waitFor();
+    // Sans le repère pâle, présent si la souris survole la marge.
+    for (const i of [0, 1]) await side(i).locator('.bp:not(.bp-hint)').waitFor();
 
     // Le côté utilisé reçoit les fichiers ; l'autre ne bouge pas.
     await openFile(page, 'main_test.go');
@@ -1969,9 +1991,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(Math.abs(width - (handle.x - 60 - (await side(0).boundingBox())!.x))).toBeLessThan(3);
     await page.waitForTimeout(1200);
     expect(first.errors).toEqual([]);
-    const dead = new Promise((r) => first.app.process().once('exit', r));
-    first.app.process().kill('SIGKILL');
-    await dead;
+    await crash(first.app);
     const second = await launch(ctx, root, { home: first.home });
     page = second.page;
     await until(async () => (await tabs()).join('|') === 'main.go|main_test.go,app.py', 'deux côtés rétablis');
@@ -2387,7 +2407,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.locator('.diff-tools:has-text("Bloc 1 sur 1")').waitFor();
     // « trois » est écrit juste après la lecture de « deux », et les blocs demandés en même temps ne sont lus qu'ensuite.
     await app.evaluate(({ ipcMain }, path) => {
-      const { writeFileSync } = process.getBuiltinModule('node:fs');
+      const { readFileSync, writeFileSync } = process.getBuiltinModule('node:fs');
       const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
       const call = (ipcMain as any)._invokeHandlers.get('call');
       let written = 0;
@@ -2401,6 +2421,11 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
           writeFileSync(path, 'trois\n');
           written = Date.now();
         }
+        // L'inverse : écrit entre la lecture des blocs et celle du texte.
+        if (method === 'gitHunks' && readFileSync(path, 'utf8') === 'quatre\n') {
+          writeFileSync(path, 'cinq\n');
+          written = Date.now();
+        }
         return result;
       });
     }, file);
@@ -2409,6 +2434,12 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await until(async () => (await compared(page)) === 'trois\n', 'comparaison à jour');
     await page.click('text=Indexer ce bloc');
     await until(() => git('show', ':a.txt') === 'trois', 'bloc indexé');
+    writeFileSync(file, 'quatre\n');
+    await page.locator('.git-changes .row:has-text("a.txt")').click();
+    await until(async () => (await compared(page)) === 'cinq\n', 'texte écrit après les blocs');
+    // Aussitôt : l'actualisation suivante n'est pas encore passée.
+    await page.click('text=Indexer ce bloc');
+    await until(() => git('show', ':a.txt') === 'cinq', 'bloc du texte affiché');
     expect(errors).toEqual([]);
   });
 
@@ -2731,7 +2762,8 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
-  test('Git : conflit annoncé même si la vue s’actualisait déjà', async (ctx) => {
+  // Sous Windows, le faux git passerait par cmd, qui abîme les formats comme « %H » : l'historique ne se lirait plus.
+  test.skipIf(WINDOWS)('Git : conflit annoncé même si la vue s’actualisait déjà', async (ctx) => {
     const root = project();
     const git = (...args: string[]) => sh(root, 'git', ...args).trim();
     const commit = (text: string, message: string) => (writeFileSync(join(root, 'texte.txt'), text), git('add', '-A'), git('commit', '-qm', message));
@@ -2743,8 +2775,8 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     commit('gauche\n', 'côté gauche');
     // « git status » lit l'état, puis tarde à répondre : la fusion se termine pendant ce temps.
     const bin = tempDir('triskell-git-');
-    writeFileSync(join(bin, 'git'), `#!/bin/sh\nPATH=\${PATH#*:}\ncase " $* " in *' status '*) git "$@"; code=$?; sleep 1.5; exit $code ;; esac\nexec git "$@"\n`, { mode: 0o755 });
-    const { page, errors } = await launch(ctx, root, { env: { PATH: `${bin}:${process.env.PATH}` } });
+    script(join(bin, 'git'), `PATH=\${PATH#*:}\ncase " $* " in *' status '*) git "$@"; code=$?; sleep 1.5; exit $code ;; esac\nexec git "$@"`);
+    const { page, errors } = await launch(ctx, root, { env: { PATH: `${bin}${delimiter}${process.env.PATH}` } });
     await page.click('.activity [title="Git"]');
     const view = page.locator('.view:not([hidden])');
     await view.locator('button.group:has-text("Branches")').click();
@@ -3163,11 +3195,13 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.hover('.test:has-text("TestAdd")');
     await page.click('.test:has-text("TestAdd") [title="Lancer"]');
     await page.waitForSelector('.test:has-text("TestAdd") .t-passed');
-    await page.hover('.test:has-text("bad.t")');
-    await page.click('.test:has-text("bad.t") [title="Lancer"]');
-    await page.waitForSelector('.test:has-text("bad.t") .t-failed');
-    await page.click('.test:has-text("bad.t")');
-    await page.waitForSelector('.output:has-text("faux")');
+    if (PERL) {
+      await page.hover('.test:has-text("bad.t")');
+      await page.click('.test:has-text("bad.t") [title="Lancer"]');
+      await page.waitForSelector('.test:has-text("bad.t") .t-failed');
+      await page.click('.test:has-text("bad.t")');
+      await page.waitForSelector('.output:has-text("faux")');
+    }
     await shot('tests-clair');
     await page.click('.activity [title^="Recherche"]');
     await page.fill('input[type=search]', 'package');
@@ -3213,17 +3247,19 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await boxes.sort((a, b) => a.y - b.y)[0].l.click();
     await page.waitForSelector('.output:has-text("tout neuf")');
     // Débogage d'un fichier Perl jusqu'à un point d'arrêt, puis couverture.
-    await openFile(page, 'calc.t');
-    await cursor(page, 5);
-    await page.keyboard.press('F9');
-    await lens('Déboguer').click();
-    await page.waitForSelector('.debug-line');
-    await page.keyboard.press('F5');
-    await page.waitForFunction(() => !document.body.classList.contains('debugging'));
-    await lens('Couverture').click();
-    await page.waitForSelector('.codelens-decoration a:has-text("Réussi")');
+    if (PERL) {
+      await openFile(page, 'calc.t');
+      await cursor(page, 5);
+      await page.keyboard.press('F9');
+      await lens('Déboguer').click();
+      await page.waitForSelector('.debug-line');
+      await page.keyboard.press('F5');
+      await page.waitForFunction(() => !document.body.classList.contains('debugging'));
+      await lens('Couverture').click();
+      await page.waitForSelector('.codelens-decoration a:has-text("Réussi")');
+    }
     await page.click('.activity [title="Tests"]');
-    await page.waitForSelector('.coverage .row:has-text("Calc.pm")');
+    if (PERL) await page.waitForSelector('.coverage .row:has-text("Calc.pm")');
     await page.waitForSelector('.test:has-text("TestNeuf")');
     expect(errors).toEqual([]);
   });
@@ -3297,7 +3333,7 @@ exec go test -v "$@"
     await page.click('.activity [title="Tests"]');
     await page.waitForSelector('.test:has-text("TestBad")');
     await page.evaluate(() => (window as any).__triskell.runCommand('test.all'));
-    for (const [name, icon] of [['TestAdd', 'pass'], ['TestBad', 'error'], ['TestSkip', 'debug-step-over'], ['calc.t', 'pass']]) await page.waitForSelector(`.test:has-text("${name}") .codicon-${icon}`, { timeout: 20_000 });
+    for (const [name, icon] of [['TestAdd', 'pass'], ['TestBad', 'error'], ['TestSkip', 'debug-step-over'], ...(PERL ? [['calc.t', 'pass']] : [])]) await page.waitForSelector(`.test:has-text("${name}") .codicon-${icon}`, { timeout: patience(20_000) });
     expect(calls().slice(1)).toEqual(['./...']);
     await page.click('.test:has-text("TestBad")');
     await page.waitForSelector('.output:has-text("échec voulu")');
@@ -3341,13 +3377,13 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
       const { editors } = (window as any).__triskell;
       return `${editors.path.split('/').pop()}:${editors.editor.getPosition().lineNumber}`;
     });
-    const debugging = (on: boolean) => page.waitForSelector(on ? 'body.debugging' : 'body:not(.debugging)', { timeout: 20_000 });
+    const debugging = (on: boolean) => page.waitForSelector(on ? 'body.debugging' : 'body:not(.debugging)', { timeout: patience(20_000) });
     await openFile(page, 'main.go');
     await cursor(page, 9);
     await page.keyboard.press('F9');
     await openFile(page, 'long_test.go');
     await lens('Déboguer').last().click();
-    await page.waitForSelector('.debug-line', { timeout: 40_000 });
+    await page.waitForSelector('.debug-line', { timeout: patience(40_000) });
     // Le fichier ouvert est celui du projet, pas celui du conteneur.
     expect(await stopLine()).toBe('main.go:9');
     expect(await page.evaluate(() => (window as any).__triskell.editors.path)).toBe(join(root, 'main.go'));
@@ -3358,12 +3394,12 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
     await page.waitForSelector('.debug-line', { state: 'detached' });
     await cursor(page, 16);
     await page.keyboard.press('F9');
-    await page.waitForSelector('.debug-line', { timeout: 15_000 });
+    await page.waitForSelector('.debug-line', { timeout: patience(15_000) });
     expect(await stopLine()).toBe('main.go:16');
     // Retiré, le test va au bout ; ou bien on arrête : la commande finit avec la session.
     await page.keyboard.press('Shift+F5');
     await debugging(false);
-    await page.waitForFunction(() => /Terminée|Échec|Arrêtée/.test([...document.querySelectorAll('.term .xterm-rows')].map((e) => e.textContent).join('')), null, { timeout: 10_000 });
+    await page.waitForFunction(() => /Terminée|Échec|Arrêtée/.test([...document.querySelectorAll('.term .xterm-rows')].map((e) => e.textContent).join('')), null, { timeout: patience(10_000) });
 
     // Annulé avant que Delve soit prêt.
     writeFileSync(join(root, 'lent'), '');
@@ -3376,14 +3412,14 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
     // La commande échoue avant Delve.
     writeFileSync(join(root, 'refus'), '');
     await lens('Déboguer').last().click();
-    await page.waitForSelector('.toast.error:has-text("sans que Delve attende")', { timeout: 15_000 });
+    await page.waitForSelector('.toast.error:has-text("sans que Delve attende")', { timeout: patience(15_000) });
     await debugging(false);
 
     await openFile(page, 'main_test.go');
     await cursor(page, 5);
     await lens('Couverture').nth(1).click();
     await page.click('.activity [title="Tests"]');
-    await page.waitForSelector('.coverage .row:has-text("main.go")', { timeout: 20_000 });
+    await page.waitForSelector('.coverage .row:has-text("main.go")', { timeout: patience(20_000) });
     await page.waitForSelector('.term .xterm-rows:has-text("-coverprofile")', { state: 'attached' });
     expect(errors).toEqual([]);
   });
@@ -3396,7 +3432,7 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
     mkdirSync(join(root, '.triskell'));
     const file = join(root, '.triskell', 'settings.json');
     writeFileSync(file, JSON.stringify({ tabSize: 2, testTemplates: { Equipe: { go: { command: 'mes_tests.sh {Dir}', debug: 'mes_tests.sh {Port}' } } }, testCommands: { go: { command: 'exit 7 # {Dir}', remote: true } } }));
-    const { page, errors, shot, home } = await launch(ctx, root, { env: { PATH: `${bin}:${process.env.PATH}` } });
+    const { page, errors, shot, home } = await launch(ctx, root, { env: { PATH: `${bin}${delimiter}${process.env.PATH}` } });
     const runner = page.locator('.runners button', { hasText: 'Go' });
     await page.click('.activity [title="Tests"]');
     await runner.waitFor();
@@ -3434,7 +3470,7 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
     await openFile(page, 'main_test.go');
     await cursor(page, 5);
     await page.keyboard.press('Control+F10');
-    await page.locator('.codelens-decoration a').filter({ hasText: 'Réussi' }).waitFor({ timeout: 30_000 });
+    await page.locator('.codelens-decoration a').filter({ hasText: 'Réussi' }).waitFor({ timeout: patience(30_000) });
     expect((await page.locator('.term:not([hidden]) .xterm-rows').innerText()).replace(/\s+/g, ' ')).toContain('SCRIPT yes --run=^TestAdd$ .');
 
     // Tout vider : lanceur intégré.
@@ -3487,8 +3523,7 @@ exec ${dlv} test --headless --listen=127.0.0.1:$1 --api-version=2 "./$2" -- -tes
     const root = project();
     const bin = tempDir('triskell-lint-');
     // Une remarque par « recieve » trouvé, comme misspell.
-    writeFileSync(join(bin, 'golangci-lint'), `#!${process.execPath}
-const { readFileSync, readdirSync, existsSync } = require('node:fs');
+    fakeProgram(bin, 'golangci-lint', `const { readFileSync, readdirSync, existsSync } = require('node:fs');
 const Issues = [];
 while (existsSync('${bin}/lent')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
 if (existsSync('${bin}/ancien')) Issues.push({ FromLinter: 'typecheck', Text: 'export data version 5 is greater than maximum supported version 4', Pos: { Filename: 'main.go', Line: 1, Column: 0 } });
@@ -3499,10 +3534,10 @@ else for (const f of readdirSync('.').filter((f) => f.endsWith('.go'))) readFile
   return offset + l.length + 1;
 }, 0);
 console.log(JSON.stringify({ Issues }));
-`, { mode: 0o755 });
+`);
     writeFileSync(join(root, 'main.go'), `// recieve\n${FILES['main.go']}`);
     writeFileSync(join(root, 'autre.go'), 'package main\n\n// recieve\n');
-    const { page, errors, shot } = await launch(ctx, root, { lint: true, env: { PATH: `${bin}:${process.env.PATH}`, TRISKELL_TOOLS: tempDir('triskell-outils-') } });
+    const { page, errors, shot } = await launch(ctx, root, { lint: true, env: { PATH: `${bin}${delimiter}${process.env.PATH}`, TRISKELL_TOOLS: tempDir('triskell-outils-') } });
     await ready(page, 'golangci-lint');
     await page.click('.status button[title="Problèmes"]');
     // Fichiers fermés compris.
@@ -3548,6 +3583,33 @@ console.log(JSON.stringify({ Issues }));
     expect(errors).toEqual([]);
   });
 
+  test('actions rapides : le menu s’ouvre même si le serveur tarde, pas si le curseur est reparti', async (ctx) => {
+    const { page, errors } = await launch(ctx, small({ 'note.txt': 'un\ndeux\n' }));
+    await openFile(page, 'note.txt');
+    await page.evaluate(() => {
+      (window as any).__triskell.monaco.languages.registerCodeActionProvider('plaintext', {
+        provideCodeActions: async (_model: unknown, range: { startLineNumber: number }) => {
+          await new Promise((r) => setTimeout(r, 2500));
+          return { actions: [{ title: `Action tardive ${range.startLineNumber}`, kind: 'quickfix' }], dispose() {} };
+        },
+      });
+    });
+    const menu = page.locator('.action-widget').locator('text=Action tardive');
+    // Juste après un déplacement du curseur : Monaco cherche alors aussi pour son ampoule.
+    await cursor(page, 2, 3);
+    await page.keyboard.press('Control+.');
+    await menu.filter({ hasText: 'Action tardive 2' }).waitFor();
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    await cursor(page, 1, 2);
+    await page.keyboard.press('Control+.');
+    await page.keyboard.type('x');
+    await page.waitForTimeout(4000);
+    expect(await menu.count()).toBe(0);
+    // « Canceled » : Monaco renonce à la demande quand le curseur repart.
+    expect(errors.filter((e) => e !== 'Canceled')).toEqual([]);
+  });
+
   test('générer du Go : test d’une fonction, méthodes d’une interface, depuis une erreur', async (ctx) => {
     const root = project();
     writeFileSync(join(root, 'depot.go'), 'package main\n\nimport "io"\n\ntype Depot struct{}\n\n// Chercher é.\nfunc (d *Depot) Chercher(id int) (string, error) { return "", nil }\n\nvar lecteur io.Reader = &Depot{}\n');
@@ -3562,7 +3624,7 @@ console.log(JSON.stringify({ Issues }));
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await run('generate.test');
-    await page.waitForSelector('.tab.active:has-text("depot_test.go")', { timeout: 30_000 });
+    await page.waitForSelector('.tab.active:has-text("depot_test.go")', { timeout: patience(30_000) });
     expect(readFileSync(join(root, 'depot_test.go'), 'utf8')).toContain('func TestDepot_Chercher(t *testing.T) {');
     await shot('generer-test');
     // Fichier de test existant : modifié dans l'éditeur, pas sur le disque.
@@ -3602,7 +3664,7 @@ console.log(JSON.stringify({ Issues }));
   });
 
   // Trois tests ignorés sous Windows : ce lancement de l'application y est encore propre à Linux, et le poste peut avoir de vrais conteneurs.
-  test.skipIf(process.platform === 'win32')('vue SQL : conteneur du projet, tables suivies en direct, requêtes', async (ctx) => {
+  test.skipIf(WINDOWS)('vue SQL : conteneur du projet, tables suivies en direct, requêtes', async (ctx) => {
     const root = project();
     const bin = tempDir('triskell-docker-');
     const state = join(bin, 'etat.json');
@@ -3686,7 +3748,7 @@ else csv([['requete'], [sql]]);
     expect(errors).toEqual([]);
   });
 
-  test.skipIf(process.platform === 'win32')('Podman et base des réglages : choisis dans le projet, suivis sans relancer', async (ctx) => {
+  test.skipIf(WINDOWS)('Podman et base des réglages : choisis dans le projet, suivis sans relancer', async (ctx) => {
     const root = project();
     const fake = fakeDocker([{ name: 'caisse', status: 'running', health: 'healthy', podman3: true }], 'podman');
     writeFileSync(join(fake.bin, 'ma-base'), `#!/bin/sh\ncase "$*" in *pg_database*) printf 'datname\\nblog\\n';; *pg_class*) printf 'a,b,c,d,e\\npublic,articles,r,3,0\\n';; *) echo "BASE $*"; sleep 60;; esac\n`, { mode: 0o755 });
@@ -3709,7 +3771,7 @@ else csv([['requete'], [sql]]);
     expect(errors).toEqual([]);
   });
 
-  test.skipIf(process.platform === 'win32')('Docker : journaux suivis, redémarrage, conteneur d’un autre, port, terminal', async (ctx) => {
+  test.skipIf(WINDOWS)('Docker : journaux suivis, redémarrage, conteneur d’un autre, port, terminal', async (ctx) => {
     const root = project();
     const own = `${root.split('/').pop()}-api`;
     const fake = fakeDocker([{ name: 'voisin', status: 'running' }, { name: own, status: 'running', ports: { '80/tcp': [{ HostIp: '0.0.0.0', HostPort: '8099' }] } }]);
@@ -3835,8 +3897,8 @@ else csv([['requete'], [sql]]);
     mkdirSync(join(root, 'casse'));
     writeFileSync(join(root, 'casse', 'c_test.go'), 'package casse\n\nimport "testing"\n\nfunc TestC(t *testing.T) { absent() }\n');
     const { page, errors, shot } = await launch(ctx, root);
-    const state = (name: string, icon: string) => page.waitForSelector(`.test:has(span:text-is("${name}")) .codicon-${icon}`, { timeout: 20_000 });
-    const summary = (text: string) => page.waitForSelector(`.view:not([hidden]) .hint:has-text("${text}")`, { timeout: 20_000 });
+    const state = (name: string, icon: string) => page.waitForSelector(`.test:has(span:text-is("${name}")) .codicon-${icon}`, { timeout: patience(20_000) });
+    const summary = (text: string) => page.waitForSelector(`.view:not([hidden]) .hint:has-text("${text}")`, { timeout: patience(20_000) });
     await page.click('.activity [title="Tests"]');
     await state('TestUn', 'circle-outline');
     const again = page.locator('.view:not([hidden]) [title="Relancer les tests en échec"]');
@@ -3946,7 +4008,7 @@ else csv([['requete'], [sql]]);
     expect(errors).toEqual([]);
   });
 
-  test('couverture : mesure, lignes marquées, frappe, éditeur partagé, masquage', async (ctx) => {
+  test.skipIf(!PERL)('couverture : mesure, lignes marquées, frappe, éditeur partagé, masquage', async (ctx) => {
     const root = project();
     writeFileSync(join(root, 'lib', 'Seul.pm'), 'package Seul;\nsub x { 1 }\n1;\n');
     const { page, errors, shot } = await launch(ctx, root);
@@ -4085,7 +4147,7 @@ else csv([['requete'], [sql]]);
   test('tâches : lancer, cliquer sur une erreur, relancer, arrêter', async (ctx) => {
     const root = project();
     mkdirSync(join(root, '.triskell'));
-    writeFileSync(join(root, '.triskell', 'settings.json'), JSON.stringify({ tasks: [{ name: 'Attendre', command: 'echo pid $$; echo x >> lancements; sleep 60' }] }));
+    writeFileSync(join(root, '.triskell', 'settings.json'), JSON.stringify({ tasks: [{ name: 'Attendre', command: 'echo pid $(cat /proc/$$/winpid 2>/dev/null || echo $$); echo x >> lancements; sleep 60' }] }));
     writeFileSync(join(root, 'Makefile'), 'verifier: ## Vérifier le code\n\t@echo "$(LONG)lib/Calc.pm:7:5: à revoir"; cat app.py | head -1; false\nrapide:\n\t@echo ok\nLONG = 日本 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 \n');
     const { page, errors, shot } = await launch(ctx, root);
     const run = async (name: string) => {
@@ -4110,7 +4172,7 @@ else csv([['requete'], [sql]]);
     await shot('taches-echec');
     // Clic sur « lib/Calc.pm:7:5 », après des caractères larges et peut-être coupé par le bord.
     const link = await page.evaluate(() => {
-      const row = [...document.querySelectorAll('.term:not([hidden]) .xterm-rows > div')].find((r) => r.textContent!.includes('à revoir'))!;
+      const row = [...document.querySelectorAll('.term:not([hidden]) .xterm-rows > div')].find((r) => r.textContent!.includes('7:5'))!;
       const range = document.createRange();
       const nodes = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
       for (let n = nodes.nextNode(); n; n = nodes.nextNode()) {
@@ -4147,11 +4209,11 @@ else csv([['requete'], [sql]]);
     await page.waitForSelector('.pick-item.active:has-text("Attendre")');
     await page.keyboard.press('Enter');
     const second = await until(async () => ((await pid()) !== first ? pid() : undefined), 'tâche longue relancée');
-    expect(existsSync(`/proc/${first}`)).toBe(false);
+    expect(alive(first)).toBe(false);
     expect(readFileSync(join(root, 'lancements'), 'utf8')).toBe('x\nx\n');
     await page.click('[title="Arrêter la tâche"]');
     await until(async () => /Arrêtée/.test(await screen()), 'tâche arrêtée');
-    expect(existsSync(`/proc/${second}`)).toBe(false);
+    expect(alive(second)).toBe(false);
     // Exécuter un fichier ouvre un vrai terminal, pas celui d'une tâche.
     await openFile(page, 'main.pl');
     await page.keyboard.press('Control+F5');
@@ -4220,7 +4282,7 @@ else csv([['requete'], [sql]]);
     const view = page.locator('.view:not([hidden])');
     const subjects = async () => (await view.locator('.git-history .commit > span:not(.ref)').allInnerTexts()).join('|');
     const field = view.locator('.git-history input[type="search"]');
-    await ctx.expect.poll(subjects, { timeout: 10_000 }).toBe('ajout ici|départ');
+    await ctx.expect.poll(subjects, { timeout: patience(10_000) }).toBe('ajout ici|départ');
 
     // La frappe continue pendant que la liste se refait ; Échap rend tout l'historique.
     await field.click();
@@ -4228,13 +4290,13 @@ else csv([['requete'], [sql]]);
     await view.locator('.git-history :text("Aucun commit trouvé")').waitFor();
     expect(await field.inputValue()).toBe('bruno');
     await view.locator('button:has-text("Chercher dans toutes les branches")').click();
-    await ctx.expect.poll(subjects, { timeout: 10_000 }).toBe('travail de Bruno');
+    await ctx.expect.poll(subjects, { timeout: patience(10_000) }).toBe('travail de Bruno');
     await shot('git-recherche');
     await field.focus();
     await page.keyboard.press('Escape');
-    await ctx.expect.poll(subjects, { timeout: 10_000 }).toContain('départ');
+    await ctx.expect.poll(subjects, { timeout: patience(10_000) }).toContain('départ');
     await page.keyboard.type(first.slice(0, 8), { delay: 30 });
-    await ctx.expect.poll(subjects, { timeout: 10_000 }).toBe('départ');
+    await ctx.expect.poll(subjects, { timeout: patience(10_000) }).toBe('départ');
     await page.keyboard.press('Escape');
 
     // Branche comparée à l'actuelle.
@@ -4245,11 +4307,11 @@ else csv([['requete'], [sql]]);
     const compared = view.locator('.git-compare');
     await compared.locator('text=master → autre').waitFor();
     const files = async () => (await compared.locator('.commit-detail .row').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim()).join('|');
-    await ctx.expect.poll(files, { timeout: 10_000 }).toBe('D ici.txt|M texte.txt');
+    await ctx.expect.poll(files, { timeout: patience(10_000) }).toBe('D ici.txt|M texte.txt');
     await compared.locator('.row:has-text("Seulement dans autre")').click();
     await compared.locator('.commit:has-text("travail de Bruno")').waitFor();
     await compared.locator('text=Seulement ce qu’apporte autre').click();
-    await ctx.expect.poll(files, { timeout: 10_000 }).toBe('M texte.txt');
+    await ctx.expect.poll(files, { timeout: patience(10_000) }).toBe('M texte.txt');
     await shot('git-comparaison');
     await compared.locator('.commit-detail .row:has-text("texte.txt")').click();
     await page.waitForSelector('.tab.active:has-text("texte.txt (master → autre)")');
@@ -4261,7 +4323,7 @@ else csv([['requete'], [sql]]);
     expect(await files()).toBe('M texte.txt');
     await compared.locator('[title="Inverser le sens"]').click();
     await compared.locator('text=autre → master').waitFor();
-    await ctx.expect.poll(files, { timeout: 10_000 }).toBe('A ici.txt|A neuf.txt|M texte.txt');
+    await ctx.expect.poll(files, { timeout: patience(10_000) }).toBe('A ici.txt|A neuf.txt|M texte.txt');
 
     // Deux commits : du plus ancien au plus récent, quel que soit l'ordre choisi.
     await view.locator('.git-history .commit:has-text("encore ici")').click({ button: 'right' });
@@ -4270,14 +4332,14 @@ else csv([['requete'], [sql]]);
     await page.waitForSelector('.pick-item.active:has-text("départ")');
     await page.keyboard.press('Enter');
     await compared.locator(`text=${first.slice(0, 7)} → `).waitFor();
-    await ctx.expect.poll(files, { timeout: 10_000 }).toBe('A ici.txt|A neuf.txt');
+    await ctx.expect.poll(files, { timeout: patience(10_000) }).toBe('A ici.txt|A neuf.txt');
     await compared.locator('[title="Fermer la comparaison"]').click();
     await compared.waitFor({ state: 'detached' });
 
     // Depuis la palette, vue Git fermée.
     await page.click('.activity [title="Explorateur"]');
     await page.evaluate(() => (window as any).__triskell.runCommand('git.search'));
-    await ctx.expect.poll(() => field.evaluate((e) => e === document.activeElement), { timeout: 10_000 }).toBe(true);
+    await ctx.expect.poll(() => field.evaluate((e) => e === document.activeElement), { timeout: patience(10_000) }).toBe(true);
     await page.evaluate(() => (window as any).__triskell.runCommand('git.compare'));
     await page.fill('.pick input', 'master');
     await page.keyboard.press('Enter');
@@ -4304,7 +4366,7 @@ else csv([['requete'], [sql]]);
     commit('long');
 
     const { page, errors, shot, app, home } = await launch(ctx, root);
-    const soon = <T>(read: () => Promise<T>) => ctx.expect.poll(read, { timeout: 10_000 });
+    const soon = <T>(read: () => Promise<T>) => ctx.expect.poll(read, { timeout: patience(10_000) });
     const menu = async (label: string) => {
       // Sur le texte : Monaco n'ouvre pas de menu sur le nom de l'auteur, que le milieu de la ligne atteint dans une petite fenêtre.
       await page.locator('.editor-group.focused .view-line').first().click({ button: 'right', position: { x: 10, y: 8 } });
@@ -4423,7 +4485,7 @@ else csv([['requete'], [sql]]);
     await row.waitFor({ state: 'detached' });
     await reveal();
     await row.waitFor();
-    await ctx.expect.poll(focused, { timeout: 10_000 }).toBe('un/deux/cible.txt');
+    await ctx.expect.poll(focused, { timeout: patience(10_000) }).toBe('un/deux/cible.txt');
     await page.click('.activity button[title="Git"]');
     await row.waitFor({ state: 'hidden' });
     await reveal();
@@ -4437,7 +4499,7 @@ else csv([['requete'], [sql]]);
     await page.evaluate(() => document.querySelector('.tree .row')!.scrollIntoView());
     expect(await inSight()).toBe(false);
     await reveal();
-    await ctx.expect.poll(inSight, { timeout: 10_000 }).toBe(true);
+    await ctx.expect.poll(inSight, { timeout: patience(10_000) }).toBe(true);
     await shot('afficher-explorateur');
     // Un nouveau fichier n'est encore nulle part.
     await page.keyboard.press('Control+n');
@@ -4476,7 +4538,7 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     { mode: 'connexion partagée', index: shared, more: {} },
     { mode: 'connexions séparées', index: separate, more: { TRISKELL_SSH_SEPARATE: '1' } },
   ];
-  const connected = (page: Page) => page.waitForSelector('.workbench:not([hidden]) .tree .row', { timeout: 45_000 });
+  const connected = (page: Page) => page.waitForSelector('.workbench:not([hidden]) .tree .row', { timeout: patience(45_000) });
   const terminal = (page: Page) => page.evaluate(() => [...document.querySelectorAll('.term:not([hidden]) .xterm-rows > div')].map((d) => d.textContent).join('\n'));
 
   test('commande de test SSH : sur le serveur, ou remplacée par « remote »', async (ctx) => {
@@ -4496,7 +4558,7 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     };
     await run();
     const lens = page.locator('.codelens-decoration a').filter({ hasText: 'Réussi' });
-    await lens.waitFor({ timeout: 30_000 });
+    await lens.waitFor({ timeout: patience(30_000) });
     const shown = (await terminal(page)).replace(/\n/g, '');
     expect(shown).toContain('Sur essai');
     expect(shown).toContain(`cache:${servers[3].cache}`);
@@ -4518,7 +4580,7 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     await cursor(page, line);
     await page.evaluate((l) => (window as any).__triskell.editors.editor.revealLineInCenter(l), line);
     await page.keyboard.press('Control+F10');
-    await page.locator('.codelens-decoration a').filter({ hasText: 'Ignoré' }).waitFor({ timeout: 30_000 });
+    await page.locator('.codelens-decoration a').filter({ hasText: 'Ignoré' }).waitFor({ timeout: patience(30_000) });
     expect(await page.locator('.term').count()).toBe(0);
     expect(errors).toEqual([]);
   });
@@ -4635,7 +4697,7 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     await page.waitForSelector('.remote-lost:not([hidden])');
     await until(async () => (await get(local)) === 'fermé', 'port fermé');
     await page.click('.remote-lost button');
-    await page.waitForSelector('.remote-lost', { state: 'hidden', timeout: 20_000 });
+    await page.waitForSelector('.remote-lost', { state: 'hidden', timeout: patience(20_000) });
     await until(async () => (await get(local)) === 'service' && (await get(second.port)) === 'autre', 'ports rétablis');
     await until(async () => (await shown()).includes(local), 'ports affichés');
 
@@ -4733,7 +4795,7 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     await page.evaluate(() => (window as any).__triskell.editors.editor.getModel().setValue('package main\n\nimport "fmt"\n\nfunc main() {\n\t\n}\n'));
     await cursor(page, 6, 2);
     await page.keyboard.type('fmt.Prin');
-    await page.waitForSelector('.suggest-widget.visible .monaco-list-row:has-text("Println")', { timeout: 20_000 });
+    await page.waitForSelector('.suggest-widget.visible .monaco-list-row:has-text("Println")', { timeout: patience(20_000) });
     await shot('ssh-completion');
     await page.keyboard.press('Escape');
     await page.evaluate((t) => (window as any).__triskell.editors.editor.getModel().setValue(t), FILES['main.go']);
@@ -4743,10 +4805,10 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     mkdirSync(join(root, 'outil'));
     writeFileSync(join(root, 'outil', 'outil.go'), 'package outil\n\nfunc F() { absente() }\n');
     await page.click('.status button[title="Problèmes"]');
-    await page.waitForSelector('.panel .row:has-text("undefined: absente")', { timeout: 20_000 });
+    await page.waitForSelector('.panel .row:has-text("undefined: absente")', { timeout: patience(20_000) });
     await shot('ssh-problemes');
     rmSync(join(root, 'outil'), { recursive: true });
-    await page.waitForSelector('.panel .row:has-text("undefined: absente")', { state: 'detached', timeout: 20_000 });
+    await page.waitForSelector('.panel .row:has-text("undefined: absente")', { state: 'detached', timeout: patience(20_000) });
     writeFileSync(join(root, 'venu-d-ailleurs.txt'), '');
     await page.waitForSelector('.tree .row:has-text("venu-d-ailleurs.txt")');
 
@@ -4814,7 +4876,7 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     expect(await page.locator('.server .codicon-error').count()).toBeGreaterThan(0);
     await page.waitForSelector('.status .load .codicon-server', { state: 'detached' });
     await page.click('.remote-lost button');
-    await page.waitForSelector('.remote-lost', { state: 'hidden', timeout: 20_000 });
+    await page.waitForSelector('.remote-lost', { state: 'hidden', timeout: patience(20_000) });
     await until(async () => (await value(page)) === 'perdu = 0\n', 'texte retrouvé');
     await page.keyboard.press('Control+s');
     await until(() => readFileSync(join(root, 'app.py'), 'utf8') === 'perdu = 0\n', 'enregistré après reconnexion');
@@ -4897,7 +4959,7 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     server.cut();
     await page.waitForSelector('.remote-lost:not([hidden])');
     await page.click('.remote-lost button');
-    await page.waitForSelector('.remote-lost', { state: 'hidden', timeout: 20_000 });
+    await page.waitForSelector('.remote-lost', { state: 'hidden', timeout: patience(20_000) });
     // La reconnexion rouvre le dossier, donc l'explorateur.
     await page.waitForSelector('.tab.active.dirty:has-text("texte.txt")');
     await page.click('.activity [title="Git"]');
@@ -4951,7 +5013,7 @@ describe.skipIf(!canServe).concurrent('dossier distant par SSH', () => {
     await until(async () => (await page.inputValue('.dialog input').catch(() => 'x')) === '', 'nouvelle demande');
     await page.fill('.dialog input', PASSPHRASE);
     await page.keyboard.press('Enter');
-    await page.waitForSelector('.pick input[placeholder^="protege :"]', { timeout: 45_000 });
+    await page.waitForSelector('.pick input[placeholder^="protege :"]', { timeout: patience(45_000) });
     await shot('ssh-dossiers');
     await page.fill('.pick input', '/nulle/part');
     await page.keyboard.press('Enter');

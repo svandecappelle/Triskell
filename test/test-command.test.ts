@@ -47,6 +47,10 @@ test('commande de test : lecture de go test au milieu d’autres sorties', () =>
   expect([a.ms, a.output, b.output]).toEqual([250, expect.stringContaining('détail'), expect.stringContaining('raté')]);
   expect(b.output).not.toContain('détail');
 
+  // Console de Windows : les tabulations y deviennent des déplacements du curseur, ou des espaces quand le texte défile.
+  expect(readTestOutput('go', verbose.replaceAll('\t', '\x1b[4C'))).toEqual(readTestOutput('go', verbose));
+  expect(readTestOutput('go', verbose.replaceAll('\t', '    '))).toEqual(readTestOutput('go', verbose));
+
   // Sans -v, la ligne du paquet suffit ; un linter en échec ensuite n'y change rien.
   expect(results([item('TestA')], 'ok  \tx/a\t(cached)\nlint: erreur\n', 1)).toEqual({ '/p/a TestA': 'passed' });
   expect(results([item('TestA')], 'ok  \tx/a\t0.1s [no tests to run]\n', 0)).toEqual({ '/p/a TestA': 'skipped' });

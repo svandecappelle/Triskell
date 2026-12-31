@@ -60,8 +60,11 @@ export const PERL = !WINDOWS || (() => {
 })();
 export const has = (tool: string) => !!resolveTool(tool, DEFAULTS, null);
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Délai d'attente : sous Windows, lancer un programme prend bien plus de temps, et git, go et les serveurs de langage répondent plus tard. */
+export const patience = (ms: number) => (WINDOWS ? Math.max(ms, 120_000) : ms);
+
 export async function until<T>(check: () => T | Promise<T>, what: string, ms = 10_000): Promise<NonNullable<T>> {
-  const end = Date.now() + ms;
+  const end = Date.now() + patience(ms);
   for (;;) {
     const v = await check();
     if (v) return v as NonNullable<T>;

@@ -434,12 +434,18 @@ class Repo {
    * Git refuse alors de les appliquer, au lieu d'agir sur un texte qui n'est pas affiché.
    */
   private async readDiff(f: GitFile): Promise<DiffContent> {
-    const hunks = f.from ? [] : await this.git.gitHunks(f.path, f.staged);
-    const [original, modified] = await Promise.all([
-      this.git.gitContent(f.staged ? 'HEAD' : '', f.from ?? f.path),
-      f.staged ? this.git.gitContent('', f.path) : f.status === 'D' ? '' : api.readFile(this.full(f.path)).then((r) => r.text),
-    ]);
-    return { original, modified, hunks };
+    const read = async () => (f.from ? [] : await this.git.gitHunks(f.path, f.staged));
+    let hunks = await read();
+    for (let tries = 0; ; tries++) {
+      const [original, modified] = await Promise.all([
+        this.git.gitContent(f.staged ? 'HEAD' : '', f.from ?? f.path),
+        f.staged ? this.git.gitContent('', f.path) : f.status === 'D' ? '' : api.readFile(this.full(f.path)).then((r) => r.text),
+      ]);
+      // Changé pendant la lecture : les blocs doivent être ceux du texte affiché. Un fichier qui change sans cesse n'attend pas.
+      const now = await read();
+      if (tries === 3 || now.map((x) => x.id).join() === hunks.map((x) => x.id).join()) return { original, modified, hunks };
+      hunks = now;
+    }
   }
   /** `old` : comparaison déjà ouverte, à mettre à jour sur place. */
   private showDiff(f: GitFile, content: DiffContent, asked: number, old?: OpenDiff): void {

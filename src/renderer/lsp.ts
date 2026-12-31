@@ -430,9 +430,11 @@ export class LanguageClients {
       }
       files.set(c.textDocument.uri, [...(files.get(c.textDocument.uri) ?? []), ...(c.edits as lsp.TextEdit[])]);
     }
-    for (const [uri, edits] of files) {
-      // Ouvert en onglet : l'utilisateur voit et enregistre lui-même chaque fichier touché.
-      const { model } = await this.editors.load(pathOf(monaco.Uri.parse(uri)));
+    // Tous ouverts avant la première modification : ni renommage à moitié fait si l'un manque, ni « Tout enregistrer » qui en oublierait un.
+    const opened: [monaco.editor.ITextModel, lsp.TextEdit[]][] = [];
+    // Ouvert en onglet : l'utilisateur voit et enregistre lui-même chaque fichier touché.
+    for (const [uri, edits] of files) opened.push([(await this.editors.load(pathOf(monaco.Uri.parse(uri)))).model, edits]);
+    for (const [model, edits] of opened) {
       model.pushStackElement();
       model.pushEditOperations([], edits.map(fromEdit), () => null);
       model.pushStackElement();

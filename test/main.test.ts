@@ -99,6 +99,29 @@ test('surveillance : fichier remplacé plusieurs fois, dossiers créés, renomm�
   expect(seen).toEqual([]);
 });
 
+test('surveillance : rien d’oublié quand trop de fichiers changent d’un coup', async () => {
+  const root = tempDir('triskell-rafale-');
+  for (const d of ['src', 'node_modules']) mkdirSync(join(root, d));
+  writeFileSync(join(root, 'src', 'parti'), '');
+  let seen: string[] = [];
+  const stop = watchTree(root, (p) => seen.push(...p));
+  await sleep(300);
+  // Deux rafales : la seconde ne compte pas sur le rattrapage de la première. Sans pause, Windows perd des signaux.
+  for (const turn of [1, 2]) {
+    seen = [];
+    if (turn === 2) rmSync(join(root, 'src', 'parti'));
+    for (let i = 0; i < 1000; i++) writeFileSync(join(root, 'src', `un-nom-assez-long-pour-remplir-le-tampon-${i}`), String(turn));
+    writeFileSync(join(root, 'node_modules', 'x'), String(turn));
+    writeFileSync(join(root, 'dernier'), String(turn));
+    await until(() => seen.includes(join(root, 'dernier')) && new Set(seen.filter((p) => p.includes('tampon'))).size === 1000, `rafale ${turn}`);
+    // Un fichier disparu : lui-même, ou son dossier.
+    if (turn === 2) expect(seen.some((p) => [join(root, 'src'), join(root, 'src', 'parti')].includes(p))).toBe(true);
+    expect(seen.filter((p) => p.includes('node_modules/'))).toEqual([]);
+    await sleep(500);
+  }
+  stop();
+});
+
 test('surveillance : commit, branche et fetch faits dans un terminal, dépôt entier, sous-dossier ou copie de travail', async () => {
   const origin = tempDir('triskell-origine-');
   sh(origin, 'git', 'init', '-q', '--bare', '-b', 'master');

@@ -79,8 +79,8 @@ export interface TestOutput {
   verbose: boolean;
 }
 
-/** Sans couleurs, titres de fenêtre ni retours chariot. */
-export const plain = (text: string) => text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Z0-9]|\r/g, '');
+/** Sans couleurs, titres de fenêtre ni retours chariot. La console de Windows remplace les tabulations par des déplacements du curseur. */
+export const plain = (text: string) => text.replace(/\x1b\[\d*C/g, '\t').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Z0-9]|\r/g, '');
 
 export function readTestOutput(language: Language, text: string): TestOutput {
   return { go, python, perl }[language](plain(text).split('\n'));
@@ -96,7 +96,8 @@ function go(lines: string[]): TestOutput {
   for (const line of lines) {
     const run = /^=== (?:RUN|CONT|NAME)\s+(\S+)/.exec(line);
     const end = /^--- (PASS|FAIL|SKIP): (\S+) \(([\d.]+)s\)/.exec(line);
-    const pack = /^(ok  |FAIL|\?   )\t(\S+)(?:\s|$)/.exec(line);
+    // Quand le texte défile, la console de Windows écrit des espaces à la place de la tabulation.
+    const pack = /^(ok  |FAIL|\?   )(?:\t| {4})(\S+)(?:\s|$)/.exec(line);
     if (run) current = run[1].split('/')[0];
     if (end) {
       current = end[2];
