@@ -6,6 +6,7 @@ import { HttpPane, type HttpRun } from './http';
 import { MarkdownPreview } from './markdown';
 import { type Merge, MergePanes } from './merge';
 import { attempt, contextMenu, h, icon, iconButton } from './ui';
+import type { Encoding } from '../shared/encoding';
 import { tr } from '../shared/i18n';
 
 /** Fichier ouvert, partagé par tous ses onglets. */
@@ -15,6 +16,8 @@ export interface Doc {
   saved: number;
   mtime: number;
   readOnly: boolean;
+  /** Celui du fichier sur le disque ; absent : UTF-8. */
+  encoding?: Encoding;
   /** Nouveau fichier : dossier proposé à l'enregistrement. */
   folder?: string;
 }

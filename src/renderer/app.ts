@@ -3,6 +3,7 @@ import '@xterm/xterm/css/xterm.css';
 import * as monaco from 'monaco-editor';
 import 'virtual:seti.css';
 import './style.css';
+import type { Encoding } from '../shared/encoding';
 import { activeFolder, addedSettings, api, basename, languageOf, named, on, shown, shownPath, trustedFolders, workspace } from './context';
 import { DebugView } from './debug';
 import { EditorArea } from './editor';
@@ -84,6 +85,7 @@ const status = {
   zoom: h('span', { class: 'zooms' }),
   keymap: h('button', { title: tr`Raccourcis de l’éditeur`, onclick: () => runCommand('keymap.pick') }),
   cursor: h('span', {}),
+  encoding: h('button', { title: tr`Encodage du fichier : cliquer pour l’enregistrer dans un autre`, onclick: () => runCommand('editor.encoding') }),
   language: h('button', { title: tr`Langage du fichier : cliquer pour en choisir un autre`, onclick: () => runCommand('editor.language') }),
   servers: h('button', { title: tr`Journal des serveurs de langage`, onclick: () => (panel.setOutput(lsp.log || tr`Journal vide.`), panel.show('output')) }),
 };
@@ -274,12 +276,15 @@ on('fs-changed', (paths) => {
   lsp.filesChanged(paths);
 });
 
+const ENCODING_NAMES: Record<Encoding, string> = { 'windows-1252': 'Windows-1252' };
 function updateCursor(): void {
   const shown = !!editors.focused.active?.doc;
   const p = shown && editors.editor.getPosition();
   status.cursor.textContent = p ? tr`Ligne ${p.lineNumber}, colonne ${p.column}` : '';
   const language = shown && editors.editor.getModel()?.getLanguageId();
   status.language.textContent = language ? languageName(language) : '';
+  // UTF-8 va de soi : seul un autre encodage mérite sa place.
+  status.encoding.textContent = editors.encoding?.value ? ENCODING_NAMES[editors.encoding.value] : '';
 }
 monaco.editor.onDidChangeModelLanguage(updateCursor);
 function languageName(id: string): string {
@@ -297,6 +302,16 @@ async function pickLanguage(): Promise<void> {
   if (id) editors.setLanguage(id === 'auto' ? undefined : id);
 }
 editors.onCursor = updateCursor;
+async function pickEncoding(): Promise<void> {
+  const { encoding } = editors;
+  if (!encoding) return toast(tr`Ouvrez d’abord un fichier`);
+  const items = [
+    { value: 'utf-8', label: 'UTF-8', detail: tr`tous les caractères` },
+    { value: 'windows-1252', label: ENCODING_NAMES['windows-1252'], detail: tr`anciens fichiers d’Europe de l’Ouest, Latin-1 compris` },
+  ];
+  const id = await pick(tr`Enregistrer le fichier en`, items, { selected: encoding.value ?? 'utf-8' });
+  if (id) await editors.setEncoding(id === 'utf-8' ? undefined : (id as Encoding));
+}
 
 // ---- dossier ----
 async function openFolder(path?: string | null): Promise<void> {
@@ -470,6 +485,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'settings.user': { label: tr`Réglages globaux (tous les projets)`, keys: 'ctrl+,', run: async () => editors.open(await api.settingsFile('user')) },
   'settings.workspace': { label: tr`Réglages du projet`, run: async () => editors.open(await api.settingsFile('workspace', activeFolder().root)) },
   'editor.language': { label: tr`Choisir le langage du fichier…`, run: pickLanguage },
+  'editor.encoding': { label: tr`Choisir l’encodage du fichier…`, run: pickEncoding },
   'theme.pick': { label: tr`Choisir un thème de couleurs…`, run: pickTheme },
   'keymap.pick': { label: tr`Raccourcis clavier : par défaut, Neovim ou Emacs…`, run: pickKeymap },
   'language.pick': { label: tr`Langue de l’interface (language)…`, run: pickInterfaceLanguage },

@@ -73,6 +73,7 @@ function menu(window: BrowserWindow, recents?: Recents, appImage = false): Menu 
         item(tr`Renommer le symbole`, 'editor.rename', 'F2'),
         sep,
         item(tr`Langage du fichier…`, 'editor.language'),
+        item(tr`Encodage du fichier…`, 'editor.encoding'),
       ],
     },
     {

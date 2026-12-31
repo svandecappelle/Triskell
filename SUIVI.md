@@ -30,7 +30,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [ ] **24. Lecteur de journaux** : suivre un fichier, local ou distant, avec filtre par niveau et JSON mis en forme.
 - [ ] **25. Extraits de code** : personnels, ou partagés dans le projet.
 - [x] **36. Aperçu Markdown** : fichier mis en forme à côté du texte, suivi pendant la frappe.
-- [ ] **38. Fichiers Latin-1 et Windows-1252** : les ouvrir et les enregistrer dans leur encodage, au lieu de les refuser. Fréquents dans le vieux code Perl.
+- [x] **38. Fichiers Latin-1 et Windows-1252** : ouverts et enregistrés dans leur encodage, y compris pour la recherche, Git et le renommage Perl.
 - [ ] **39. Débogage : s’attacher à un programme déjà lancé**, par exemple un service dans un conteneur ou sur le serveur SSH.
 - [ ] **40. Débogage : points d’arrêt plus riches** : message sans arrêt, arrêt au N-ième passage, arrêt sur exception au choix.
 - [ ] **41. `.editorconfig`** : suivre l’indentation et les fins de ligne demandées par le projet.

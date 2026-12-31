@@ -2,6 +2,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { languageOf } from '../shared/language';
 import { type CodeSymbol, symbolsIn } from '../shared/symbols';
+import { decode } from './encoding';
 import { allFiles, skipper } from './files';
 import { relative } from './paths';
 
@@ -37,8 +38,8 @@ export class SymbolIndex {
         const version = `${info.mtimeMs} ${info.size}`;
         let entry = this.known.get(path);
         if (entry?.version !== version) {
-          const text = await readFile(path, 'utf8').catch(() => null);
-          if (text === null) return null;
+          const text = await readFile(path).then((data) => decode(data)?.text, () => undefined);
+          if (text === undefined) return null;
           entry = { version, symbols: symbolsIn(language, text) };
         }
         next.set(path, entry!);

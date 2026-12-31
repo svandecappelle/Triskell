@@ -1,3 +1,4 @@
+import type { Encoding } from './encoding';
 import type { HurlStep } from './hurl';
 import type { Locale } from './i18n';
 import type { Keymap } from './keymap';
@@ -14,6 +15,8 @@ export interface Entry {
 export interface FileData {
   text: string;
   mtime: number;
+  /** Absent : UTF-8. */
+  encoding?: Encoding;
 }
 export interface LaunchConfig {
   name: string;
@@ -242,6 +245,8 @@ export interface Session {
     folder?: string;
     /** Texte non enregistré, et date du fichier dont il part. */
     unsaved?: { text: string; mtime: number };
+    /** Absent : UTF-8. */
+    encoding?: Encoding;
   }[];
   active?: string;
   split?: { active?: string; focused: boolean; ratio: number };

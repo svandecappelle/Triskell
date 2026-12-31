@@ -1,5 +1,6 @@
 /** Complète PerlNavigator, qui ne propose ni références ni renommage. */
 import { readFile, stat } from 'node:fs/promises';
+import { decode } from '../main/encoding';
 import { allFiles, skipper } from '../main/files';
 import { ignored } from '../main/git';
 import { fileURLToPath, pathToFileURL, relative } from '../main/paths';
@@ -14,8 +15,6 @@ interface Source {
   version: string;
   text: string;
   scan: Scan;
-  /** Écrit en latin-1 : lisible, mais l'éditeur ne sait pas l'enregistrer. */
-  foreign: boolean;
 }
 const MAX_SIZE = 2 << 20;
 const BATCH = 64;
@@ -44,15 +43,8 @@ async function read(path: string): Promise<Source | null> {
   if (cached?.version === version) return cached;
   const data = await readFile(path).catch(() => null);
   if (!data || (!named && !/^#!.*perl/.test(data.subarray(0, 100).toString('latin1')))) return null;
-  let text: string;
-  let foreign = false;
-  try {
-    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
-  } catch {
-    text = data.toString('latin1');
-    foreign = true;
-  }
-  return { version, text, scan: scan(text), foreign };
+  const text = decode(data)?.text;
+  return text === undefined ? null : { version, text, scan: scan(text) };
 }
 
 /** Projet à jour, texte non enregistré compris. */
@@ -66,7 +58,7 @@ async function project(): Promise<{ project: Project; texts: Map<string, string>
   }
   for (const [path, { text }] of docs) {
     const cached = known.get(path);
-    next.set(path, cached?.text === text ? cached : { version: '', text, scan: scan(text), foreign: false });
+    next.set(path, cached?.text === text ? cached : { version: '', text, scan: scan(text) });
   }
   known = next;
   const list = [...next].map(([path, s]) => [path, s!.text, s!.scan] as [string, string, Scan]);
@@ -115,8 +107,6 @@ rpc.on('textDocument/rename', async ({ textDocument, position, newName }) => {
   const { project: all, texts } = await project();
   const range = locator(texts);
   const { places, warnings } = all.rename(path, offsetOf(texts.get(path)!, position), newName.trim(), texts, (p) => `${relative(root, p.path)}:${range(p).start.line + 1}`);
-  const foreign = places.find((p) => known.get(p.path)?.foreign);
-  if (foreign) throw new Error(tr`${relative(root, foreign.path)} n’est pas en UTF-8 : renommage impossible sans l’abîmer`);
   // Les positions ne valent que pour le texte analysé.
   if ([...docs].some(([p, d]) => texts.get(p) !== d.text)) throw new Error(tr`Le texte a changé pendant le renommage : recommencez`);
   const changes: Record<string, object[]> = {};

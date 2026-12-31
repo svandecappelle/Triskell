@@ -8,7 +8,7 @@ import { watchTree } from '../src/main/watch';
 import type { TestEvent } from '../src/shared/types';
 import { PERL, project, PYTEST_PATH, settings, sh, sleep, tempDir, until } from './fixture';
 
-test('fichiers : conflit sur le disque, binaire, latin-1, renommage sans écrasement', async () => {
+test('fichiers : conflit sur le disque, binaire, renommage sans écrasement', async () => {
   const root = project();
   const path = join(root, 'app.py');
   const { mtime } = await files.readText(path);
@@ -18,8 +18,6 @@ test('fichiers : conflit sur le disque, binaire, latin-1, renommage sans écrase
   expect(readFileSync(path, 'utf8')).toBe('x = 1\n');
   writeFileSync(join(root, 'bin'), Buffer.from([1, 0, 2]));
   await expect(files.readText(join(root, 'bin'))).rejects.toThrow('binaire');
-  writeFileSync(join(root, 'latin'), Buffer.from([0x63, 0xe9]));
-  await expect(files.readText(join(root, 'latin'))).rejects.toThrow('UTF-8');
   await expect(files.move(path, join(root, 'main.go'))).rejects.toThrow('existe déjà');
 });
 

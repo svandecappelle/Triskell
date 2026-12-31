@@ -1,6 +1,6 @@
 ---
 title: "Files and tabs"
-description: "Create a file, find recent ones, split the editor, choose a file's language and restore your session."
+description: "Create a file, find recent ones, split the editor, choose a file's language and encoding, and restore your session."
 ---
 
 # Files and tabs
@@ -29,6 +29,15 @@ Triskell guesses the language from the file name, or from its first line (`#!/us
 
 - Colors, completion and errors change immediately. In Go, Python and Perl, running, debugging and setting breakpoints follow this choice too.
 - The choice applies to this file only and comes back with the folder's session. **Automatic detection** cancels it.
+
+## File encoding
+
+A file opens in UTF-8 or, if it is not valid UTF-8, in Windows-1252, which includes Latin-1 (ISO-8859-1). It is saved in the same encoding, and whatever you did not touch stays identical byte for byte. Search, replace, Git and Perl renaming follow.
+
+- The status bar shows **Windows-1252** for such a file, and nothing for UTF-8.
+- **Changing the encoding**: click that name, or use **Edit > File encoding…**. The file is saved at once in the chosen encoding.
+- **Character missing from Windows-1252** (`→`, an emoji…): when saving, Triskell offers to switch the file to UTF-8, or to cancel.
+- A file without any accent is the same in both encodings: Triskell treats it as UTF-8. In a Latin-1 project, choose Windows-1252 before typing its first accent.
 
 ## Restoring a session
 
