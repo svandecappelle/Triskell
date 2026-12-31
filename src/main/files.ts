@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rename, stat, writeFile, access } from 'node:fs/promises';
 import { type FileHits, fingerprint, findHits, matcher, type SearchOptions, type SearchResult } from '../shared/search';
 import type { Encoding } from '../shared/encoding';
+import { type EditorConfig, type FileStyle, parseEditorConfig, styleFrom } from '../shared/editorconfig';
 import { imageType } from '../shared/markdown';
 import type { Entry, FileData } from '../shared/types';
 import { decode, encode } from './encoding';
@@ -32,6 +33,19 @@ export async function readText(path: string): Promise<FileData> {
   const decoded = decode(await readFile(path));
   if (!decoded) throw new Error(tr`Fichier binaire : affichage impossible`);
   return { ...decoded, mtime: info.mtimeMs };
+}
+
+/** Style demandé par les « .editorconfig » du dossier du fichier et de ceux au-dessus, jusqu'à celui qui porte « root = true ». */
+export async function editorConfig(path: string): Promise<FileStyle> {
+  const found: { config: EditorConfig; path: string }[] = [];
+  for (let dir = dirname(path), last = ''; dir !== last; last = dir, dir = dirname(dir)) {
+    const text = await readFile(join(dir, '.editorconfig'), 'utf8').catch(() => null);
+    if (text === null) continue;
+    const config = parseEditorConfig(text);
+    found.unshift({ config, path: path.slice(dir.length).replace(/^\//, '') });
+    if (config.root) break;
+  }
+  return styleFrom(found);
 }
 
 /** Image sous forme d'adresse « data: », la seule que la page accepte en dehors des siennes ; passe aussi par SSH. */

@@ -3,6 +3,7 @@ import { KEYMAPS } from '../shared/keymap';
 import type { Breakpoints } from '../shared/dap';
 import { BUILTIN, COLOR_KEYS, SECRET_THEME, SYNTAX_KEYS } from '../shared/themes';
 import { parseConflicts } from '../shared/conflicts';
+import type { FileStyle } from '../shared/editorconfig';
 import { type Encoding, isAscii, missing } from '../shared/encoding';
 import type { Edit } from '../shared/search';
 import type { FileData, Session } from '../shared/types';
@@ -356,7 +357,7 @@ export class EditorArea {
   }
 
   applySettings(): void {
-    for (const d of this.docs.values()) d.model.updateOptions({ tabSize: settingsOf(d.path).tabSize });
+    for (const d of this.docs.values()) d.model.updateOptions({ tabSize: d.style.tabSize ?? settingsOf(d.path).tabSize });
   }
 
   /** Modèle partagé avec les serveurs de langage ; chargé depuis le disque au besoin. */
@@ -377,11 +378,28 @@ export class EditorArea {
     return model;
   }
 
-  private indent(model: monaco.editor.ITextModel, path: string): void {
+  /** D'après le texte et les réglages, sauf ce que `style` impose. */
+  private indent(model: monaco.editor.ITextModel, path: string, style: FileStyle = {}): void {
     const go = languageOf(path) === 'go';
     const { tabSize } = settingsOf(path);
     model.updateOptions({ tabSize, insertSpaces: !go });
     if (!go) model.detectIndentation(true, tabSize);
+    // gofmt n'écrit que des tabulations : pour Go, seule leur largeur se choisit.
+    const tabs = go || style.tabs;
+    model.updateOptions({ insertSpaces: tabs === undefined ? undefined : !tabs, tabSize: style.tabSize, indentSize: go ? 'tabSize' : (style.indentSize ?? (tabs ? 'tabSize' : undefined)) });
+  }
+
+  /** Hors des dossiers ouverts, un fichier n'est que lu. */
+  private styleOf = async (path: string): Promise<FileStyle> => (folderOf(path) ? api.editorConfig(path).catch(() => ({})) : {});
+
+  /** Un « .editorconfig » a changé : les fichiers ouverts le suivent. */
+  private async restyle(): Promise<void> {
+    await Promise.all([...this.docs.values()].filter((d) => !isUntitled(d.path)).map(async (doc) => {
+      const style = await this.styleOf(doc.path);
+      if (doc.model.isDisposed() || JSON.stringify(style) === JSON.stringify(doc.style)) return;
+      doc.style = style;
+      this.indent(doc.model, doc.path, style);
+    }));
   }
 
   // ---- langage ----
@@ -412,7 +430,7 @@ export class EditorArea {
 
   private applyLanguage(doc: Doc, id: string): void {
     monaco.editor.setModelLanguage(doc.model, id);
-    this.indent(doc.model, doc.path);
+    this.indent(doc.model, doc.path, doc.style);
     for (const g of this.groups) {
       const tab = g.tabs.find((t) => t.doc === doc);
       for (const side of tab?.merge?.sides ?? []) monaco.editor.setModelLanguage(side.model, id);
@@ -453,7 +471,7 @@ export class EditorArea {
 
   private createUntitled(path: string, text: string, folder?: string): Doc {
     const model = this.createModel(monaco.Uri.from({ scheme: 'untitled', path: titleOf(path) }), text, path);
-    const doc: Doc = { path, model, saved: model.getAlternativeVersionId(), mtime: 0, readOnly: false, folder };
+    const doc: Doc = { path, model, saved: model.getAlternativeVersionId(), mtime: 0, readOnly: false, folder, style: {} };
     model.onDidChangeContent(() => this.changed());
     this.docs.set(path, doc);
     return doc;
@@ -479,15 +497,19 @@ export class EditorArea {
 
   /** `unsaved`, `remembered` : texte et encodage gardés par la session. */
   private async createDoc(path: string, unsaved?: { text: string; mtime: number }, remembered?: Encoding): Promise<Doc> {
-    const { text, mtime, encoding } = await api.readFile(path).catch((e): FileData => {
-      if (unsaved) return { text: '', mtime: unsaved.mtime };
-      throw e;
-    });
+    const [{ text, mtime, encoding }, style] = await Promise.all([
+      api.readFile(path).catch((e): FileData => {
+        if (unsaved) return { text: '', mtime: unsaved.mtime };
+        throw e;
+      }),
+      this.styleOf(path),
+    ]);
     const uri = monaco.Uri.file(path);
     let model = monaco.editor.getModel(uri);
     if (!model) model = this.createModel(uri, text);
     else if (model.getValue() !== text) model.setValue(text);
-    const doc: Doc = { path, model, saved: model.getAlternativeVersionId(), mtime, readOnly: isReadOnly(path), encoding: isAscii(text) ? remembered : encoding };
+    this.indent(model, path, style);
+    const doc: Doc = { path, model, saved: model.getAlternativeVersionId(), mtime, readOnly: isReadOnly(path), encoding: isAscii(text) ? remembered : encoding, style };
     model.onDidChangeContent(() => this.changed());
     if (unsaved && unsaved.text !== model.getValue()) {
       // Annuler (Ctrl+Z) ramène au texte du disque ; la date d'origine fait signaler un conflit s'il a changé entre-temps.
@@ -692,6 +714,11 @@ export class EditorArea {
     const { model } = doc;
     // Aucun outil de mise en forme ne lit des marques de conflit.
     if (settingsOf(doc.path).formatOnSave && !parseConflicts(model.getLinesContent()).length) await this.formatter(model).catch((e) => toast(cleanError(e), 'error'));
+    const eol = doc.style.eol && { lf: '\n', crlf: '\r\n' }[doc.style.eol];
+    if (eol && model.getEOL() !== eol) {
+      model.pushStackElement();
+      model.pushEOL(eol === '\n' ? monaco.editor.EndOfLineSequence.LF : monaco.editor.EndOfLineSequence.CRLF);
+    }
     let { encoding } = doc;
     const lost = encoding && this.missing(doc);
     if (lost) {
@@ -923,6 +950,7 @@ export class EditorArea {
   async externalChange(paths: string[]): Promise<void> {
     const changed = new Set(paths);
     for (const g of this.groups) g.preview.filesChanged(paths);
+    if (paths.some((p) => basename(p) === '.editorconfig')) await this.restyle();
     for (const d of [...this.docs.values()]) if (changed.has(d.path) && !this.isDirty(d)) await this.reload(d, true).catch(() => {});
   }
 

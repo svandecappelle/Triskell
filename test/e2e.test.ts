@@ -1668,6 +1668,50 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect([...first.errors, ...second.errors]).toEqual([]);
   });
 
+  test('.editorconfig : indentation, fins de ligne, changement pendant que les fichiers sont ouverts', async (ctx) => {
+    const root = project();
+    const read = (name: string) => readFileSync(join(root, name), 'utf8');
+    const config = (text: string) => writeFileSync(join(root, '.editorconfig'), `root = true\n${text}`);
+    config('[*]\nindent_style = space\nindent_size = 3\nend_of_line = crlf\n[*.pm]\nindent_style = tab\nindent_size = tab\ntab_width = 6\nend_of_line = lf\n');
+    writeFileSync(join(root, 'lib', 'Windows.pm'), 'package Windows;\r\n1;\r\n');
+    const { page, errors } = await launch(ctx, root);
+    const options = () => page.evaluate(() => {
+      const { insertSpaces, indentSize, tabSize } = (window as any).__triskell.editors.editor.getModel().getOptions();
+      return [insertSpaces, indentSize, tabSize];
+    });
+    // Le texte est indenté de 4 espaces : le fichier du projet l'emporte.
+    await openFile(page, 'main.pl');
+    expect(await options()).toEqual([true, 3, 3]);
+    await cursor(page, 6);
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('# ici');
+    // Ouvrir ne change rien ; enregistrer convertit tout le fichier.
+    expect(read('main.pl')).not.toContain('\r');
+    await page.keyboard.press('Control+s');
+    await until(() => read('main.pl').includes('\r\n   # ici\r\n'), 'enregistré avec les fins de ligne demandées');
+    expect(read('main.pl').replaceAll('\r\n', '')).not.toMatch(/[\r\n]/);
+    expect(await page.locator('.tab.dirty').count()).toBe(0);
+
+    await openFile(page, 'Windows.pm');
+    expect(await options()).toEqual([false, 6, 6]);
+    await cursor(page, 2);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Control+s');
+    await until(() => read('lib/Windows.pm') === 'package Windows;\n\t1;\n', 'tabulation et fins de ligne Unix');
+
+    // Go garde ses tabulations ; seule leur largeur suit.
+    await openFile(page, 'main.go');
+    expect(await options()).toEqual([false, 3, 3]);
+
+    // Le projet change d'avis : les fichiers ouverts suivent, puis reviennent à ce que dit leur texte.
+    config('[*.pl]\nindent_size = 2\n');
+    await openFile(page, 'main.pl');
+    await until(async () => (await options()).join() === 'true,2,2', 'nouvelle largeur');
+    rmSync(join(root, '.editorconfig'));
+    await until(async () => (await options()).join() === 'true,4,4', 'retour à la détection');
+    expect(errors).toEqual([]);
+  });
+
   test('langage du fichier : choisi à la main, serveurs, lancement, session, nouveau fichier', async (ctx) => {
     const root = project();
     writeFileSync(join(root, 'outil'), 'import os\nprint("sortie-outil")\n');

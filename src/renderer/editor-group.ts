@@ -6,6 +6,7 @@ import { HttpPane, type HttpRun } from './http';
 import { MarkdownPreview } from './markdown';
 import { type Merge, MergePanes } from './merge';
 import { attempt, contextMenu, h, icon, iconButton } from './ui';
+import type { FileStyle } from '../shared/editorconfig';
 import type { Encoding } from '../shared/encoding';
 import { tr } from '../shared/i18n';
 
@@ -18,6 +19,8 @@ export interface Doc {
   readOnly: boolean;
   /** Celui du fichier sur le disque ; absent : UTF-8. */
   encoding?: Encoding;
+  /** Demandé par le « .editorconfig » du projet. */
+  style: FileStyle;
   /** Nouveau fichier : dossier proposé à l'enregistrement. */
   folder?: string;
 }

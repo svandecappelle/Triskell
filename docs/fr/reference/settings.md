@@ -34,7 +34,7 @@ Ce que le projet redéfinit l'emporte ; le reste vient des réglages globaux. Le
 | Clé | Par défaut | Rôle |
 |---|---|---|
 | `fontSize` | `14` | taille du texte |
-| `tabSize` | `4` | largeur d'une tabulation |
+| `tabSize` | `4` | largeur d'une tabulation ; le [`.editorconfig`](../editor/files-and-tabs.md#indentation-et-fins-de-ligne) du projet passe avant |
 | `language` | `"auto"` | [langue de l'interface](#langue-de-linterface) : `auto`, `fr` ou `en` ; réglages globaux seulement |
 | `theme` | `"auto"` | `auto` (clair ou sombre, comme le système), un thème intégré ou une clé de `themes` : voir [Thèmes](themes.md) |
 | `themes` | `{}` | vos thèmes |

@@ -30,6 +30,28 @@ Triskell devine le langage d'après le nom du fichier, ou sa première ligne (`#
 - Les couleurs, la complétion et les erreurs changent aussitôt. En Go, Python et Perl, exécuter, déboguer et poser des points d'arrêt suivent aussi ce choix.
 - Le choix vaut pour ce fichier seul et revient avec la session du dossier. **Détection automatique** l'annule.
 
+## Indentation et fins de ligne
+
+Triskell devine l'indentation d'après le texte du fichier, avec `tabSize` des [réglages](../reference/settings.md) par défaut, et garde ses fins de ligne. Un fichier [`.editorconfig`](https://editorconfig.org) dans le projet passe avant :
+
+```ini
+root = true
+
+[*]
+indent_style = space
+indent_size = 4
+end_of_line = lf
+
+[*.{pl,pm}]
+indent_size = 2
+```
+
+- Clés suivies : `indent_style`, `indent_size`, `tab_width` et `end_of_line` (`lf` ou `crlf`). Les autres, comme `charset` ou `trim_trailing_whitespace`, sont ignorées.
+- **Fins de ligne** : ouvrir un fichier n'y change rien. L'enregistrer convertit toutes ses lignes si elles diffèrent de ce qui est demandé.
+- **Go** garde ses tabulations, comme `gofmt` ; seule leur largeur à l'écran suit.
+- Les fichiers `.editorconfig` des dossiers au-dessus comptent aussi, jusqu'à celui qui porte `root = true`. Une modification vaut aussitôt pour les fichiers ouverts, si elle a lieu dans un dossier ouvert.
+- **Mettre en forme** emploie ruff, perltidy ou gofmt, qui ont leur propre configuration.
+
 ## Encodage d'un fichier
 
 Un fichier s'ouvre en UTF-8 ou, s'il n'en est pas, en Windows-1252, qui contient Latin-1 (ISO-8859-1). Il s'enregistre dans le même encodage, et ce que vous n'avez pas touché reste identique à l'octet près. La recherche, le remplacement, Git et le renommage Perl suivent.
