@@ -157,7 +157,7 @@ export class HttpPane {
   private readonly steps = h('div', { class: 'http-steps', role: 'listbox', ariaLabel: 'Appels' });
   private readonly bar = h('div', { class: 'http-bar' });
   private readonly note = h('div', { class: 'http-note' });
-  private readonly host = h('div', { class: 'editor-host monaco-component' });
+  private readonly host = h('div', { class: 'editor-host monaco-component', hidden: true });
   private readonly details = h('div', { class: 'http-details', tabIndex: 0 });
   readonly element = h('div', { class: 'http', hidden: true, role: 'document', ariaLabel: 'Réponse HTTP' }, this.steps, this.bar, this.note, this.host, this.details);
   private editor?: monaco.editor.IStandaloneCodeEditor;
@@ -171,7 +171,10 @@ export class HttpPane {
     if (this.run) this.run.onChange = () => {};
     this.run = run;
     this.element.hidden = !run;
-    if (!run) return this.setModel(undefined);
+    if (!run) {
+      this.host.hidden = true;
+      return this.setModel(undefined);
+    }
     run.onChange = () => this.render();
     this.render();
   }

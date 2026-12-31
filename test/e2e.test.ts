@@ -1975,7 +1975,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(await answer()).toBe('{\n  "id": 12345678901234567890,\n  "recu": {\n    "titre": "Été"\n  }\n}');
     expect(await groups()).toEqual(['main.go api.http*', '~api.http*']);
     expect(await page.evaluate(() => (window as any).__triskell.editors.groups.indexOf((window as any).__triskell.editors.focused))).toBe(0);
-    await pane.locator('.view-lines:has-text("titre")').waitFor();
+    await pane.locator('.view-lines:has-text("id")').waitFor();
     // Couleurs : méthode, en-tête et JSON du contenu.
     const kinds = await page.evaluate(() => {
       const { monaco, editors } = (window as any).__triskell;
@@ -2086,7 +2086,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await cursor(page, 17);
     await page.keyboard.press('Control+Enter');
     await until(() => hung === 1, 'dernier appel en attente');
-    expect(await steps()).toEqual(['pass POST /connexion', 'pass GET /articles', 'loading GET /lent*']);
+    await ctx.expect.poll(steps).toEqual(['pass POST /connexion', 'pass GET /articles', 'loading GET /lent*']);
     await pane.locator('button:has-text("Annuler")').click();
     await pane.locator('.error-text:has-text("annulée")').waitFor();
     await until(() => hung === 0, 'connexion coupée');
@@ -2921,6 +2921,8 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     // L'identifiant ouvre le commit et ce qu'il a changé dans ce fichier, à la ligne d'origine ; la ligne modifiée n'en a pas.
     const first = git('rev-list', '--max-parents=0', 'HEAD').slice(0, 7);
     await until(async () => [...new Set(await page.locator('.blame-commit').allTextContents())].join() === first, 'identifiants');
+    // Petite fenêtre, comme sous Linux : la première ligne marquée peut être à moitié sortie par le haut.
+    await page.evaluate(() => (window as any).__triskell.editors.editor.setScrollTop(0));
     await page.locator('.blame-commit').first().click();
     await page.waitForSelector(`.tab.active:has-text("app.py (${first})")`);
     await page.locator('.git-pinned .commit-detail:has-text("départ")').waitFor();
@@ -4122,7 +4124,8 @@ else csv([['requete'], [sql]]);
     const { page, errors, shot, app, home } = await launch(ctx, root);
     const soon = <T>(read: () => Promise<T>) => ctx.expect.poll(read, { timeout: 10_000 });
     const menu = async (label: string) => {
-      await page.locator('.editor-group.focused .view-line').first().click({ button: 'right' });
+      // Sur le texte : Monaco n'ouvre pas de menu sur le nom de l'auteur, que le milieu de la ligne atteint dans une petite fenêtre.
+      await page.locator('.editor-group.focused .view-line').first().click({ button: 'right', position: { x: 10, y: 8 } });
       await page.waitForTimeout(400);
       await page.click(`.monaco-menu .action-label:has-text("${label}")`);
     };
