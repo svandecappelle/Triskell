@@ -1,0 +1,102 @@
+# Site (GitHub Pages) et wiki, produits depuis docs/. Une demande de fusion les construit sans rien publier.
+name: Documentation
+
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**', '.github/workflows/documentation.yml']
+  pull_request:
+    paths: ['docs/**', '.github/workflows/documentation.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Une publication commencée va au bout ; seule la dernière en attente la suit.
+concurrency:
+  group: documentation-${{ github.ref }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  construire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Tout l'historique : chaque page donne la date de sa dernière modification.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: npm ci
+        working-directory: docs
+      - name: Construire le site
+        run: npm run build
+        working-directory: docs
+      - name: Construire le wiki
+        run: node .vitepress/wiki.mjs "$RUNNER_TEMP/wiki"
+        working-directory: docs
+      - name: Garder le site
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: docs/.vitepress/dist
+
+  site:
+    needs: construire
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.envoi.outputs.page_url }}
+    steps:
+      - name: Publier le site
+        id: envoi
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  wiki:
+    needs: construire
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Mettre le wiki à jour
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+          wiki="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.wiki.git"
+          # GitHub ne crée le dépôt du wiki qu'avec sa première page, écrite à la main.
+          if ! git ls-remote "$wiki" > /dev/null 2>&1; then
+            echo "::warning::Wiki non publié : créez sa première page sur $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/wiki, puis relancez ce workflow"
+            exit 0
+          fi
+          git clone --depth 1 "$wiki" "$RUNNER_TEMP/wiki"
+          node docs/.vitepress/wiki.mjs "$RUNNER_TEMP/wiki"
+          cd "$RUNNER_TEMP/wiki"
+          git add --all
+          if git diff --cached --quiet; then
+            echo "Wiki déjà à jour"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --quiet -m "Documentation du commit ${GITHUB_SHA::7}"
+          git push --quiet origin HEAD

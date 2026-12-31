@@ -48,6 +48,22 @@ tr`Valider ${count} fichier(s)`
 
 `{0|file|files}` agrees with the first value. The messages of the Go helper are in `resources/go/messages.go`. `test/i18n.test.ts` fails if a text is not translated, if a translation is no longer used, or if French is written outside `tr`. To try another system language, set `TRISKELL_LOCALE=fr` or `TRISKELL_LOCALE=en`.
 
+## Documentation
+
+The pages of `docs/fr` and `docs/en` produce the [site](https://svandecappelle.github.io/Triskell/) and the [wiki](https://github.com/svandecappelle/Triskell/wiki). To see the site while writing:
+
+```sh
+cd docs
+npm ci
+npm run dev
+```
+
+`npm run build` builds it, and fails if a link leads to no page. `npm run wiki -- <folder>` writes the wiki pages and also checks the anchors.
+
+- A new page has the same file name in both languages, a `title` and a `description` in its header, and a line in the contents of `index.md`: the menus of the site and of the wiki come from it.
+- `.github/workflows/documentation.yml` builds everything for each pull request that touches `docs/`, and publishes from `main`.
+- The wiki is not edited online: the next publication would replace the change. A page added by hand, under another name, stays there.
+
 ## Icons
 
 Triskell's icon is in `build/icon.svg`, and in `build/icon-petit.svg` up to 48 px. After a change, `npm run icons` rebuilds all sizes. The Go and Python logos and the Perl camel are trademarks of their owners.
