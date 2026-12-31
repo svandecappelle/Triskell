@@ -163,6 +163,21 @@ button.group:hover { background: var(--hover); }
 .merge-none { border-bottom: 2px solid var(--warning); }
 .monaco-editor .merge-take { cursor: pointer; color: var(--accent); border-radius: 4px; display: flex !important; align-items: center; justify-content: center; }
 .monaco-editor .merge-take:hover { background: var(--accent); color: var(--accent-text); }
+/* Réponse HTTP : l'éditeur montre le contenu, et la liste les en-têtes. */
+.http-steps { max-height: 35%; flex-shrink: 0; overflow: auto; padding: 4px 0; border-bottom: 1px solid var(--line); background: var(--side); }
+.http-steps .row > span:not(.codicon) { flex: 1; } .http-steps .row.selected { background: var(--selection); } .http-steps .waiting { color: var(--muted); }
+.http-steps small, .check small { color: var(--muted); font-variant-numeric: tabular-nums; } .http .m-pass { color: var(--ok); }
+.http-bar button.wrong { color: var(--error); } .http-bar button.chosen.wrong { border-color: var(--error); }
+.row.check { flex-wrap: wrap; white-space: normal; padding-block: 3px; } .check > span:not(.codicon) { flex: 1; min-width: 60%; font-family: 'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace; font-size: .92em; overflow-wrap: anywhere; } .check small { flex-basis: 100%; padding-left: 22px; overflow-wrap: anywhere; }
+.http { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+.http-bar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; min-height: 35px; border-bottom: 1px solid var(--line); background: var(--side); white-space: nowrap; }
+.http-bar button { padding: 2px 8px; flex-shrink: 0; } .http-bar button.chosen { border-color: var(--accent); color: var(--accent); }
+.http-status { color: var(--error); } .http-status:is(.s1, .s2) { color: var(--ok); } .http-status.s3 { color: var(--accent); } .http-status.s4 { color: var(--warning); }
+.http-figures { color: var(--muted); font-variant-numeric: tabular-nums; } .http-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; user-select: text; }
+.http-note { padding: 4px 10px; border-bottom: 1px solid var(--line); color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
+.http-details { flex: 1; min-height: 0; overflow: auto; padding: 4px 0 16px; user-select: text; } .http-details .hint { overflow-wrap: anywhere; }
+.http-details h3 { margin: 12px 12px 4px; font-size: 1em; } .http-details dl { display: grid; grid-template-columns: fit-content(40%) 1fr; gap: 2px 14px; margin: 0 12px; }
+.http-details dt { color: var(--muted); overflow-wrap: anywhere; } .http-details dd { margin: 0; overflow-wrap: anywhere; font-family: 'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace; font-size: .92em; }
 /* Aperçu Markdown : sa taille de texte est celle de l'éditeur. */
 .markdown { flex: 1; min-height: 0; overflow: auto; position: relative; padding: 16px 28px 32px; background: var(--bg); line-height: 1.6; user-select: text; overflow-wrap: break-word; }
 .markdown > article { max-width: 900px; margin: 0 auto; } .markdown > article > :first-child { margin-top: 0; }

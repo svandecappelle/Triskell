@@ -6,7 +6,8 @@ import { parseConflicts } from '../shared/conflicts';
 import type { Edit } from '../shared/search';
 import type { Session } from '../shared/types';
 import { api, basename, chosenLanguages, folderOf, isAbsolute, isUntitled, languageOf, onWindows, pathOf, settingsOf, titleOf, untitled, withSlashes, workspace } from './context';
-import { type Doc, Group, isMarkdown, isReadOnly, previewKey, type Tab } from './editor-group';
+import { type Doc, Group, isMarkdown, isReadOnly, previewKey, responseKey, type Tab } from './editor-group';
+import type { HttpRun } from './http';
 import { disposeMerge, type Merge } from './merge';
 import { ask, attempt, cleanError, h, resizable, toast } from './ui';
 
@@ -58,6 +59,7 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
         shell: { type: 'string', description: 'Shell des terminaux du poste : « bash », « pwsh » ou un chemin. Vide : celui du compte, ou PowerShell sous Windows.' },
         containers: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], examples: ['podman', 'docker', 'sudo -n docker'], description: 'Programme des conteneurs, avec ses options. Vide : Docker, ou Podman s’il est seul installé.' },
         databases: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], examples: ['psql -h localhost -U moi'] }, description: 'Bases de l’onglet SQL, par nom : la commande psql qui s’y connecte, sans la base ni le mot de passe (~/.pgpass)' },
+        httpVariables: { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean'] }, description: 'Variables des fichiers .http et .hurl, par nom ; celles du fichier passent avant' },
         tools: { type: 'object' }, lsp: { type: 'object' }, perlInclude: { type: 'array', items: { type: 'string' } }, launch: { type: 'array' }, tasks: { type: 'array' },
         testCommands: { ...testCommands(true), description: 'Commande qui remplace le lanceur de tests. Paramètres : {File}, {Dir}, {TestName}, {FunctionName}, et selon le cas {Port} ou {Profile}' },
         testTemplates: { type: 'object', additionalProperties: testCommands(false), description: 'Modèles proposés par l’assistant des commandes de test, par nom' },
@@ -165,7 +167,7 @@ export class EditorArea {
     const group = this.groups[side];
     if (!group) return;
     this.focus(group);
-    (group.active?.diff ? group.diffEditor : group.active?.preview ? group.preview.element : group.editor).focus();
+    (group.active?.diff ? group.diffEditor : group.active?.preview ? group.preview.element : group.active?.response ? group.response : group.editor).focus();
   }
 
   private layout(): void {
@@ -213,7 +215,7 @@ export class EditorArea {
     if (!tab) return;
     if (!tab.doc) {
       if (this.isSplit || from.tabs.length > 1) return this.moveAside(tab, from);
-      return toast(`Ouvrez un autre fichier pour placer ${tab.preview ? 'cet aperçu' : 'cette comparaison'} à côté`);
+      return toast(`Ouvrez un autre fichier pour placer ${tab.preview ? 'cet aperçu' : tab.response ? 'cette réponse' : 'cette comparaison'} à côté`);
     }
     from.saveView();
     const to = this.other();
@@ -305,6 +307,32 @@ export class EditorArea {
     const beside = this.groups.find((g) => g !== from);
     if (beside) this.focus(beside);
     await this.open(path);
+  }
+
+  // ---- requêtes HTTP ----
+  /** Montre une réponse de l'autre côté ; la suivante du même fichier prend sa place. Le côté utilisé ne change pas. */
+  showResponse(path: string, response: HttpRun): void {
+    const key = responseKey(path);
+    const group = this.groups.find((g) => g.tabs.some((t) => t.key === key)) ?? this.other();
+    const tab = group.add({ key, path, response });
+    const old = tab.response;
+    tab.response = response;
+    group.show(tab);
+    if (old !== response) old?.dispose();
+    if (group === this.current) this.focusSide(this.groups.indexOf(group));
+  }
+
+  /** Montre une ligne du fichier d'où vient une réponse, là où il est déjà ouvert de préférence. */
+  revealSource(path: string, line: number): void {
+    const group = this.groups.find((g) => g.tabs.some((t) => t.doc && t.path === path));
+    if (group) this.showTab(group.tabs.find((t) => t.doc && t.path === path)!, group);
+    else if (isUntitled(path)) return;
+    void attempt(() => this.open(path, { line }));
+  }
+
+  /** Chemin du fichier ouvert dont voici le texte. */
+  pathOfModel(model: monaco.editor.ITextModel): string | undefined {
+    return [...this.docs.values()].find((d) => d.model === model)?.path;
   }
 
   // ---- documents ----
@@ -752,6 +780,7 @@ export class EditorArea {
     tab.diff?.original.dispose();
     tab.diff?.modified.dispose();
     disposeMerge(tab.merge);
+    tab.response?.dispose();
     this.settle();
     this.changed();
   }
@@ -782,9 +811,11 @@ export class EditorArea {
 
   closeAll(): void {
     for (const g of this.groups) {
+      const responses = g.tabs.map((t) => t.response);
       g.active = undefined;
       g.tabs = [];
       g.show(undefined);
+      for (const r of responses) r?.dispose();
     }
     this.settle();
     this.docs.clear();
@@ -822,6 +853,7 @@ export class EditorArea {
       if (focused) g.editor.focus();
       disposeMerge(tab.merge);
     }
+    for (const tab of this.groups.flatMap((g) => g.tabs).filter((t) => t.response && t.path === doc.path)) Object.assign(tab, { path, key: responseKey(path) });
     this.release(doc);
     return next;
   }

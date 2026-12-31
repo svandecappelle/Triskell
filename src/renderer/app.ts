@@ -11,6 +11,7 @@ import { Annotations } from './annotations';
 import { CoverageMarks } from './coverage';
 import { GitView } from './git';
 import { GoGenerator } from './go-generate';
+import { HttpClient } from './http';
 import { Keymaps } from './keymap';
 import { LanguageClients } from './lsp';
 import { LoadView } from './load';
@@ -43,6 +44,7 @@ const debug = new DebugView(editors);
 const tests = new TestsView();
 const testLenses = new TestLenses(editors, tests);
 const goGenerator = new GoGenerator(editors);
+const http = new HttpClient(editors);
 const tools = new ToolsView();
 const panel = new Panel();
 const session = new SessionKeeper(editors);
@@ -434,6 +436,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'generate.test': { label: 'Go : générer un test de la fonction', run: () => goGenerator.test() },
   'generate.implement': { label: 'Go : implémenter une interface…', run: () => goGenerator.implement() },
   'run.file': { label: 'Exécuter le fichier', keys: 'ctrl+f5', run: runFile },
+  'http.send': { label: 'HTTP : envoyer la requête sous le curseur, ou les appels .hurl jusqu’à elle (Ctrl+Entrée)', run: () => http.sendAtCursor() },
   'task.run': { label: 'Lancer une tâche du projet (make, linter, script)…', keys: 'ctrl+shift+b', run: runTask },
   'debug.start': { label: 'Déboguer / continuer', keys: 'f5', run: () => debug.startOrContinue() },
   'debug.stop': { label: 'Arrêter le débogage', keys: 'shift+f5', run: () => debug.stop() },

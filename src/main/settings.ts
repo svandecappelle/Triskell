@@ -20,6 +20,7 @@ export const DEFAULTS: Settings = {
   },
   containers: '',
   databases: {},
+  httpVariables: {},
   perlInclude: ['lib', 'local/lib/perl5'],
   launch: [],
   tasks: [],
