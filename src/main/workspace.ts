@@ -145,6 +145,7 @@ export function createWorkspace(host: WorkspaceHost) {
     // ---- fichiers ----
     listDir: (path: string) => files.listDir(path),
     readFile: (path: string) => files.readText(path),
+    editorConfig: (path: string) => files.editorConfig(path),
     /** Un fichier Markdown choisit ses images : il n'en fait lire aucune hors des dossiers ouverts. */
     readImage(path: string): Promise<string> {
       const p = resolve(path);

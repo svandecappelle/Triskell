@@ -33,7 +33,8 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [x] **38. Fichiers Latin-1 et Windows-1252** : ouverts et enregistrés dans leur encodage, y compris pour la recherche, Git et le renommage Perl.
 - [ ] **39. Débogage : s’attacher à un programme déjà lancé**, par exemple un service dans un conteneur ou sur le serveur SSH.
 - [ ] **40. Débogage : points d’arrêt plus riches** : message sans arrêt, arrêt au N-ième passage, arrêt sur exception au choix.
-- [ ] **41. `.editorconfig`** : suivre l’indentation et les fins de ligne demandées par le projet.
+- [x] **41. `.editorconfig`** : indentation et fins de ligne demandées par le projet.
+  - [ ] plus tard, si besoin : `charset`, espaces en fin de ligne et dernière ligne
 - [ ] **43. Mettre en forme la sélection seulement**, pour ne pas reformater un vieux fichier en entier.
 - [ ] **45. Vue SQL : SQLite et MySQL**, en plus de PostgreSQL.
 

@@ -30,6 +30,28 @@ Triskell guesses the language from the file name, or from its first line (`#!/us
 - Colors, completion and errors change immediately. In Go, Python and Perl, running, debugging and setting breakpoints follow this choice too.
 - The choice applies to this file only and comes back with the folder's session. **Automatic detection** cancels it.
 
+## Indentation and line endings
+
+Triskell guesses the indentation from the file's text, with `tabSize` from the [settings](../reference/settings.md) as the default, and keeps its line endings. An [`.editorconfig`](https://editorconfig.org) file in the project takes precedence:
+
+```ini
+root = true
+
+[*]
+indent_style = space
+indent_size = 4
+end_of_line = lf
+
+[*.{pl,pm}]
+indent_size = 2
+```
+
+- Supported keys: `indent_style`, `indent_size`, `tab_width` and `end_of_line` (`lf` or `crlf`). Others, such as `charset` or `trim_trailing_whitespace`, are ignored.
+- **Line endings**: opening a file changes nothing. Saving it converts all its lines if they differ from what is requested.
+- **Go** keeps its tabs, like `gofmt`; only their width on screen follows.
+- `.editorconfig` files in the folders above count too, up to the one with `root = true`. A change applies at once to open files, if it is made in an open folder.
+- **Format** uses ruff, perltidy or gofmt, which have their own configuration.
+
 ## File encoding
 
 A file opens in UTF-8 or, if it is not valid UTF-8, in Windows-1252, which includes Latin-1 (ISO-8859-1). It is saved in the same encoding, and whatever you did not touch stays identical byte for byte. Search, replace, Git and Perl renaming follow.

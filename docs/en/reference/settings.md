@@ -34,7 +34,7 @@ What the project redefines wins; the rest comes from the global settings. Object
 | Key | Default | Purpose |
 |---|---|---|
 | `fontSize` | `14` | text size |
-| `tabSize` | `4` | width of a tab |
+| `tabSize` | `4` | width of a tab; the project's [`.editorconfig`](../editor/files-and-tabs.md#indentation-and-line-endings) takes precedence |
 | `language` | `"auto"` | [interface language](#interface-language): `auto`, `en` or `fr`; global settings only |
 | `theme` | `"auto"` | `auto` (light or dark, like the system), a built-in theme or a key of `themes`: see [Themes](themes.md) |
 | `themes` | `{}` | your themes |
