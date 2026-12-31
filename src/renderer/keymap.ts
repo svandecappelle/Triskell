@@ -118,7 +118,7 @@ export class Keymaps {
   private async pickTab(): Promise<void> {
     const group = this.editors.focused;
     const others = [...group.tabs].sort((a, b) => Number(a === group.active) - Number(b === group.active));
-    const choice = await pick('Onglet', others.map((t) => ({ label: t.preview ? tabTitle(t) : basename(t.path), detail: t.diff?.title ?? shownPath(t.path), value: t.key })));
+    const choice = await pick('Onglet', others.map((t) => ({ label: t.preview || t.response ? tabTitle(t) : basename(t.path), detail: t.diff?.title ?? shownPath(t.path), value: t.key })));
     const tab = group.tabs.find((t) => t.key === choice);
     if (tab) this.editors.showTab(tab, group);
   }

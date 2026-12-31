@@ -1934,6 +1934,177 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(second.errors).toEqual([]);
   });
 
+  test('requêtes HTTP : envoi, réponse à côté, en-têtes, erreur, annulation, nouveau fichier', async (ctx) => {
+    const seen: string[] = [];
+    let hung = 0;
+    const server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (d) => (body += d)).on('end', () => {
+        seen.push(`${req.method} ${req.url} ${body}`);
+        if (req.url === '/lent') return void (hung++, res.on('close', () => hung--));
+        res.writeHead(req.url === '/absent' ? 404 : 200, { 'Content-Type': 'application/json', 'X-Essai': 'oui' });
+        res.end(req.method === 'HEAD' ? undefined : `{"id":12345678901234567890,"recu":${body || 'null'}}`);
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    ctx.onTestFinished(() => void (server.closeAllConnections(), server.close()));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const text = [`@base = ${base}`, '', '### Créer', 'POST {{base}}/articles', 'Content-Type: application/json', '', '{"titre": "Été"}', '', '### Absent', 'GET {{base}}/absent', '', '### Lent', 'GET {{base}}/lent', '', '### Faux', 'GET {{inconnue}}/x', ''].join('\n');
+    const root = slash(small({ 'api.http': text, 'main.go': 'package main\n' }));
+    const { page, errors, shot } = await launch(ctx, root);
+    const groups = () => page.evaluate(() => (window as any).__triskell.editors.groups.map((g: any) => g.tabs.map((t: any) => `${t.response ? '~' : ''}${t.path.split('/').pop()}${t === g.active ? '*' : ''}`).join(' ')) as string[]);
+    const pane = page.locator('.http:not([hidden])');
+    const answer = () => page.evaluate(() => (window as any).__triskell.editors.groups.map((g: any) => g.active?.response).find(Boolean)?.shown.model?.getValue() as string | undefined);
+    /** Revient au fichier : cliquer dans la réponse donne la main à son côté. */
+    const at = async (line: number, column?: number) => {
+      await page.evaluate(() => (window as any).__triskell.editors.focusSide(0));
+      await cursor(page, line, column);
+    };
+    const send = (n: number) => page.locator('.codelens-decoration a', { hasText: 'Envoyer' }).nth(n).click();
+
+    // Un autre langage n'a pas de bouton, et la commande dit quoi faire.
+    await openFile(page, 'main.go');
+    await page.evaluate(() => (window as any).__triskell.runCommand('http.send'));
+    await page.waitForSelector('.toast:has-text("fichier .http ou .hurl")');
+    await openFile(page, 'api.http');
+    await ctx.expect.poll(() => page.locator('.codelens-decoration a', { hasText: 'Envoyer' }).count()).toBe(4);
+
+    // Réponse à droite, JSON aligné et nombre intact ; on continue à écrire à gauche.
+    await send(0);
+    await pane.locator('.http-status:has-text("200 OK")').waitFor();
+    expect(await answer()).toBe('{\n  "id": 12345678901234567890,\n  "recu": {\n    "titre": "Été"\n  }\n}');
+    expect(await groups()).toEqual(['main.go api.http*', '~api.http*']);
+    expect(await page.evaluate(() => (window as any).__triskell.editors.groups.indexOf((window as any).__triskell.editors.focused))).toBe(0);
+    await pane.locator('.view-lines:has-text("titre")').waitFor();
+    // Couleurs : méthode, en-tête et JSON du contenu.
+    const kinds = await page.evaluate(() => {
+      const { monaco, editors } = (window as any).__triskell;
+      const lines = monaco.editor.tokenize(editors.editor.getValue(), 'http');
+      return [lines[3][0].type, lines[4][0].type, lines[8][0].type, lines[9][0].type];
+    });
+    expect(kinds).toEqual(['keyword.http', 'type.http', 'keyword.http', 'keyword.http']);
+    await shot('http-sombre');
+    await pane.locator('button:has-text("En-têtes")').click();
+    expect(await pane.locator('.http-details').innerText()).toMatch(/X-Essai\s+oui[\s\S]*Requête envoyée[\s\S]*Content-Type\s+application\/json/);
+    await shot('http-en-tetes');
+
+    // Ctrl+Entrée envoie la requête du curseur, texte non enregistré compris, dans le même onglet.
+    await at(10, 26);
+    await page.keyboard.type('?a=1');
+    await page.keyboard.press('Control+Enter');
+    await until(() => seen.some((s) => s.startsWith('GET /absent')), 'requête du curseur');
+    expect(seen.at(-1)).toBe('GET /absent?a=1 ');
+    await pane.locator('.http-url:has-text("/absent?a=1")').waitFor();
+    expect(await groups()).toEqual(['main.go api.http*', '~api.http*']);
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.getValue().split('\n').length)).toBe(text.split('\n').length);
+
+    // Annuler coupe la connexion ; fermer l'onglet aussi.
+    await at(13);
+    await page.keyboard.press('Control+Enter');
+    await until(() => hung === 1, 'requête en attente');
+    await pane.locator('button:has-text("Annuler")').click();
+    await pane.locator('.error-text:has-text("annulée")').waitFor();
+    await until(() => hung === 0, 'connexion coupée');
+    await at(13);
+    await page.keyboard.press('Control+Enter');
+    await until(() => hung === 1, 'seconde attente');
+    await page.click('.tab:has-text("Réponse : api.http") [title="Fermer"]');
+    await until(() => hung === 0, 'connexion coupée par la fermeture');
+    expect(await groups()).toEqual(['main.go api.http*']);
+
+    // Une erreur s'affiche dans le volet.
+    await at(16);
+    await page.keyboard.press('Control+Enter');
+    await pane.locator('.error-text:has-text("Variable inconnue : « inconnue »")').waitFor();
+
+    // Nouveau fichier : le langage choisi suffit.
+    await page.keyboard.press('Control+n');
+    await page.waitForSelector('.tab.active:has-text("Nouveau fichier")');
+    await page.keyboard.type(`${base}/neuf`);
+    await page.evaluate(() => (window as any).__triskell.editors.setLanguage('http'));
+    await page.keyboard.press('Control+Enter');
+    await until(() => seen.includes('GET /neuf '), 'requête d’un nouveau fichier');
+    await page.waitForSelector('.tab.active:has-text("Réponse : Nouveau fichier")');
+    expect(errors).toEqual([]);
+  });
+
+  test('fichier .hurl : appels enchaînés, étapes, vérifications, arrêt au premier échec, annulation', async (ctx) => {
+    const seen: string[] = [];
+    let hung = 0;
+    const server = createServer((req, res) => {
+      seen.push(`${req.method} ${req.url} ${req.headers.authorization ?? ''}`.trim());
+      if (req.url === '/lent') return void (hung++, res.on('close', () => hung--));
+      res.writeHead(req.url === '/connexion' || req.headers.authorization === 'Bearer j-1' ? 200 : 401, { 'Content-Type': 'application/json' });
+      res.end(req.url === '/connexion' ? '{"jeton":"j-1"}' : '{"articles":[1,2]}');
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    ctx.onTestFinished(() => void (server.closeAllConnections(), server.close()));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const text = [
+      '# Connexion', 'POST {{base}}/connexion', '{"nom": "moi"}', 'HTTP 200', '[Captures]', 'jeton: jsonpath "$.jeton"', '',
+      '# Articles', 'GET {{base}}/articles', 'Authorization: Bearer {{jeton}}', 'HTTP 200', '[Asserts]', 'jsonpath "$.articles" count == 2', 'jsonpath "$.articles" contains 3', '',
+      '# Fin', 'GET {{base}}/lent', '',
+    ].join('\n');
+    const root = slash(small({ 'api.hurl': text }));
+    mkdirSync(join(root, '.triskell'));
+    writeFileSync(join(root, '.triskell/settings.json'), JSON.stringify({ httpVariables: { base } }));
+    const { page, errors, shot } = await launch(ctx, root);
+    const pane = page.locator('.http:not([hidden])');
+    const steps = () => pane.locator('.http-steps .row').evaluateAll((rows) => rows.map((r) => `${/codicon-(pass|error|loading|circle-large-outline)/.exec(r.innerHTML)?.[1]} ${r.querySelector('span:not(.codicon)')!.textContent!.replace(/http:\/\/[\d.:]+/, '')}${r.classList.contains('selected') ? '*' : ''}`));
+    const lens = (label: string) => page.locator('.codelens-decoration a', { hasText: label });
+
+    await openFile(page, 'api.hurl');
+    await ctx.expect.poll(() => lens('Lancer').count()).toBe(4);
+    // Tout lancer s'arrête à la vérification fausse, montrée d'elle-même.
+    await lens('Tout lancer').click();
+    await pane.locator('button:has-text("Vérifications 2/3")').waitFor();
+    expect(await steps()).toEqual(['pass POST /connexion', 'error GET /articles*', 'circle-large-outline GET {{base}}/lent']);
+    expect(seen).toEqual(['POST /connexion', 'GET /articles Bearer j-1']);
+    expect(await pane.locator('.check').allInnerTexts()).toEqual([expect.stringContaining('statut 200'), expect.stringContaining('count == 2'), expect.stringMatching(/contains 3\s*reçu : \[1,2\]/)]);
+    await shot('hurl-sombre');
+    // Une vérification mène à sa ligne.
+    await pane.locator('.check', { hasText: 'contains 3' }).click();
+    await ctx.expect.poll(() => page.evaluate(() => (window as any).__triskell.editors.editor.getPosition()?.lineNumber)).toBe(14);
+    // Une autre étape : sa réponse, puis les valeurs retenues.
+    await pane.locator('.http-steps .row').first().click();
+    await pane.locator('.view-lines:has-text("j-1")').waitFor();
+    await pane.locator('button:has-text("Vérifications 1/1")').click();
+    expect(await pane.locator('.http-details').innerText()).toMatch(/Valeurs retenues\s+jeton\s+j-1/);
+    const kinds = await page.evaluate(() => {
+      const { monaco, editors } = (window as any).__triskell;
+      const lines = monaco.editor.tokenize(editors.groups[0].editor.getValue(), 'hurl');
+      return [lines[0][0].type, lines[1][0].type, lines[3][0].type, lines[4][0].type, lines[5][0].type, lines[9][0].type];
+    });
+    expect(kinds).toEqual(['comment.hurl', 'keyword.hurl', 'keyword.hurl', 'keyword.hurl', 'type.hurl', 'type.hurl']);
+
+    // Corrigé sans enregistrer : la suite part, et s'annule.
+    await page.evaluate(() => {
+      const { editors } = (window as any).__triskell;
+      editors.focusSide(0);
+      editors.editor.setValue(editors.editor.getValue().replace('contains 3', 'contains 1'));
+    });
+    await cursor(page, 17);
+    await page.keyboard.press('Control+Enter');
+    await until(() => hung === 1, 'dernier appel en attente');
+    expect(await steps()).toEqual(['pass POST /connexion', 'pass GET /articles', 'loading GET /lent*']);
+    await pane.locator('button:has-text("Annuler")').click();
+    await pane.locator('.error-text:has-text("annulée")').waitFor();
+    await until(() => hung === 0, 'connexion coupée');
+
+    // Le curseur dans le premier appel ne lance que lui ; une erreur de lecture le dit sans rien envoyer.
+    seen.length = 0;
+    await page.evaluate(() => (window as any).__triskell.editors.focusSide(0));
+    await cursor(page, 3);
+    await page.keyboard.press('Control+Enter');
+    await ctx.expect.poll(steps).toEqual(['pass POST /connexion*']);
+    await page.evaluate(() => (window as any).__triskell.editors.editor.setValue('GET http://127.0.0.1/\n[Rien]\n'));
+    await cursor(page, 1);
+    await page.keyboard.press('Control+Enter');
+    await pane.locator('.error-text:has-text("Ligne 2 : section inconnue")').waitFor();
+    expect(seen).toEqual(['POST /connexion']);
+    expect(errors).toEqual([]);
+  });
+
   test('aperçu Markdown : un fichier hostile n’exécute rien, ne charge rien et ne déguise pas l’interface', async (ctx) => {
     const run = (n: number) => `window.pirate=${n}`;
     const hostile = [

@@ -12,6 +12,7 @@ const events: Record<keyof MainEvents, true> = {
   'test-event': true,
   load: true,
   'install-log': true,
+  'hurl-step': true,
   'remote-progress': true,
   'remote-ask': true,
   'remote-lost': true,

@@ -112,6 +112,7 @@ Pour ne plus chercher : `"updates": false` dans les réglages globaux ; ceux d'u
 | Ctrl+F5 / F5 | exécuter / déboguer le fichier actif |
 | Ctrl+Maj+B | lancer une tâche du projet |
 | Ctrl+Maj+M | aperçu Markdown |
+| Ctrl+Entrée | dans un fichier `.http`, envoyer la requête sous le curseur ; dans un fichier `.hurl`, lancer les appels jusqu'à lui |
 | Ctrl+F10 | lancer le test sous le curseur |
 | F9, F10, F11, Maj+F11 | point d'arrêt, pas à pas, entrer, sortir |
 | Ctrl+`+`, Ctrl+`-`, Ctrl+0, Ctrl+molette | taille du texte de la zone active : éditeur, barre latérale (arbre des fichiers) ou panneau inférieur (terminal). La molette agit sur la zone survolée |
@@ -195,6 +196,65 @@ Triskell devine le langage d'après le nom du fichier, ou sa première ligne (`#
 - **Images** : celles du projet s'affichent (10 Mo au plus), aussi dans un dossier ouvert par SSH. Celles du web ne sont pas téléchargées : un repère prend leur place, et un clic les ouvre dans le navigateur.
 - **Liens** : le web s'ouvre dans le navigateur, un autre fichier Markdown dans l'aperçu, le reste dans l'éditeur. Un lien qui sort du projet n'est pas suivi.
 - Rien de ce que contient le fichier ne s'exécute : scripts, styles, formulaires et cadres sont retirés.
+
+## Requêtes HTTP
+
+Un fichier `.http` ou `.rest` contient des appels, séparés par `###`. **Envoyer**, au-dessus de chacun, ou **Ctrl+Entrée** l'envoie ; la réponse s'affiche de l'autre côté de l'éditeur, dans un onglet que la suivante réutilise. Le format est celui de l'extension REST Client de VS Code et des IDE JetBrains.
+
+```http
+@base = http://localhost:8080
+
+### Lister les articles
+GET {{base}}/articles
+    ?page=2
+    &tri=date
+Authorization: Bearer {{$processEnv API_TOKEN}}
+
+### En créer un
+POST {{base}}/articles
+Content-Type: application/json
+
+{ "id": "{{$uuid}}", "titre": "Essai" }
+```
+
+- **Réponse** : statut, durée, taille, contenu coloré (JSON aligné, sans changer un nombre), en-têtes reçus et envoyés. Les 5 premiers Mo sont montrés ; un contenu binaire ne l'est pas.
+- **Variables** : `@nom = valeur` vaut pour tout le fichier. Triskell calcule `{{$uuid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}` et `{{$randomInt 1 100}}`. `{{$processEnv NOM}}` lit une variable d'environnement : un jeton n'a pas à être écrit dans le dépôt.
+- **Fichiers** : une ligne `< ./photo.png` dans le contenu y met ce fichier, aussi dans un envoi `multipart/form-data`. Il doit être dans un dossier ouvert.
+- **Redirections** : elles sont suivies, sans donner `Authorization` ni `Cookie` à un autre site. `# @no-redirect` avant la requête montre la redirection elle-même.
+- **Sans délai maximal** : le service peut être arrêté sur un point d'arrêt. **Annuler** coupe la connexion et garde ce qui est arrivé.
+- **Dossier distant** : la requête part du serveur. `localhost` y désigne donc le serveur, sans port à rediriger.
+
+### Appels enchaînés
+
+Un fichier `.hurl` suit le format de [Hurl](https://hurl.dev) : chaque appel peut reprendre une valeur d'une réponse précédente, et vérifier la sienne. Rien n'est à installer, et `hurl --test` lance le même fichier dans une CI.
+
+```hurl
+POST {{base}}/connexion
+{ "nom": "essai", "mot_de_passe": "{{mot_de_passe}}" }
+HTTP 200
+[Captures]
+jeton: jsonpath "$.jeton" redact
+
+GET {{base}}/articles
+Authorization: Bearer {{jeton}}
+HTTP 200
+[Asserts]
+jsonpath "$.articles" count > 0
+header "Content-Type" contains "json"
+```
+
+- **Lancer** : **Tout lancer**, au-dessus du premier appel, ou **Lancer jusqu'ici** et **Ctrl+Entrée**, qui partent du début du fichier et s'arrêtent à l'appel choisi. Le premier échec arrête la suite.
+- **Réponse** : la liste des appels est en haut du volet ; un clic montre sa réponse, ses en-têtes et ses **Vérifications**, avec ce qui a été reçu. Un clic sur une vérification mène à sa ligne. `redact` masque une valeur retenue, mais pas la réponse d'où elle vient.
+- **Cookies** : gardés d'un appel à l'autre, oubliés à la fin du lancement.
+- **Variables** : celles de `[Captures]`, de `variable: nom=valeur` dans `[Options]`, du réglage `httpVariables`, ou de l'environnement (`HURL_VARIABLE_mot_de_passe`), pour ce qui ne doit pas être écrit dans le dépôt.
+- **Options** : `location` (les redirections ne sont pas suivies sans elle), `max-redirs`, `retry`, `retry-interval`, `delay`, `max-time`, `skip`, `user`, `header`, `insecure` (certificat auto-signé).
+- Ce que Triskell ne sait pas lire est refusé avec son numéro de ligne, avant tout envoi.
+
+Le réglage `httpVariables` vaut aussi pour les fichiers `.http`, où `@nom = valeur` passe avant lui :
+
+```json
+"httpVariables": { "base": "http://localhost:8080" }
+```
 
 ## Dossier distant par SSH
 
@@ -547,6 +607,7 @@ Sans réglage, `.venv` ou `venv` à la racine du projet est utilisé pour Python
 ## Confiance
 
 Serveurs de langage, Git, tests et débogueur peuvent exécuter du code du projet (`perl -c` lance les blocs `BEGIN`).
+Une requête d'un fichier `.http` ou `.hurl` peut envoyer des fichiers du projet et des variables d'environnement.
 Triskell demande donc l'accord à la première ouverture d'un dossier ; sinon il se limite à l'édition.
 
 ## Développer
@@ -593,6 +654,8 @@ Dans le code, les chemins s'écrivent toujours avec `/` : passer par `src/main/p
 
 - Tâches : les fichiers inclus par un `Makefile` (`include`) ne sont pas lus ; un chemin avec des espaces n'est cliquable que dans une trace Python.
 - Fichiers UTF-8 uniquement.
+- Requêtes HTTP : pas d'environnements (`http-client.env.json`), de scripts `{% … %}` ni de proxy. Reprendre une valeur d'une réponse, ou accepter un certificat auto-signé ou d'entreprise, demande un fichier `.hurl`.
+- Fichiers `.hurl` : ni `xpath`, ni `certificate`, ni options de proxy, de certificat client ou de sortie ; `repeat` non plus.
 - SSH : serveurs Linux seulement. Sans Node.js 22 sur place, il faut un x86-64 avec glibc 2.28 ou plus récent (Debian 10, RHEL 8, Ubuntu 20.04). Pas de redirection de port automatique : utiliser le bouton **Ports** ou, sous Linux, `LocalForward` dans `~/.ssh/config`.
 - Perl : les expressions s'évaluent dans la fonction en haut de la pile ; un point d'arrêt ajouté pendant l'exécution prend effet à l'arrêt suivant ; pas de lecture de l'entrée standard en débogage.
 - Go sans gopls : corrections rapides limitées aux imports ; les paquets d'une dépendance absente du poste ne sont pas proposés ; un paquet ne se renomme pas ; les fichiers réservés à une autre plateforme sont signalés, pas modifiés.

@@ -2,6 +2,7 @@
 import * as monaco from 'monaco-editor';
 import { folderOf, isUntitled, languageOf, shownPath, titleOf } from './context';
 import type { EditorArea } from './editor';
+import { HttpPane, type HttpRun } from './http';
 import { MarkdownPreview } from './markdown';
 import { type Merge, MergePanes } from './merge';
 import { attempt, contextMenu, h, icon, iconButton } from './ui';
@@ -26,13 +27,16 @@ export interface Tab {
   /** Aperçu mis en forme de ce fichier Markdown ; `at` : son défilement, ou l'ancre à montrer. */
   preview?: Doc;
   at?: number | string;
+  /** Réponse à la dernière requête envoyée depuis ce fichier .http, ou aux appels d'un fichier .hurl. */
+  response?: HttpRun;
   /** Curseur et défilement, propres à chaque côté. */
   view?: monaco.editor.ICodeEditorViewState | null;
 }
 
 export const isMarkdown = (doc: Doc) => doc.model.getLanguageId() === 'markdown';
 export const previewKey = (path: string) => `aperçu:${path}`;
-export const tabTitle = (t: Tab) => t.diff?.title ?? (t.preview ? `Aperçu : ${titleOf(t.path)}` : `${titleOf(t.path)}${t.merge ? ' (conflit)' : ''}`);
+export const responseKey = (path: string) => `réponse:${path}`;
+export const tabTitle = (t: Tab) => t.diff?.title ?? (t.preview ? `Aperçu : ${titleOf(t.path)}` : t.response ? `Réponse : ${titleOf(t.path)}` : `${titleOf(t.path)}${t.merge ? ' (conflit)' : ''}`);
 
 export class Group {
   readonly element: HTMLElement;
@@ -40,6 +44,7 @@ export class Group {
   readonly diffEditor: monaco.editor.IStandaloneDiffEditor;
   readonly panes: MergePanes;
   readonly preview = new MarkdownPreview();
+  readonly response = new HttpPane();
   tabs: Tab[] = [];
   active?: Tab;
   private readonly tabBar = h('div', { class: 'tabs', role: 'tablist' });
@@ -73,7 +78,7 @@ export class Group {
     this.diffEditor = monaco.editor.createDiffEditor(this.diffHost, { ...options, readOnly: true, originalEditable: false });
     this.bpDecorations = this.editor.createDecorationsCollection();
     this.currentLine = this.editor.createDecorationsCollection();
-    this.element = h('div', { class: 'editor-group' }, h('div', { class: 'tab-row' }, this.tabBar, this.splitButton), this.diffBar, this.panes.element, this.diffHost, this.preview.element, this.empty);
+    this.element = h('div', { class: 'editor-group' }, h('div', { class: 'tab-row' }, this.tabBar, this.splitButton), this.diffBar, this.panes.element, this.diffHost, this.preview.element, this.response.element, this.empty);
     this.preview.onWeb = (url) => area.onOpenUrl(url);
     this.preview.onFile = (path, anchor) => void attempt(() => area.followLink(this, path, anchor));
     this.editor.onDidChangeModelLanguage(() => this.renderTools());
@@ -154,6 +159,7 @@ export class Group {
     this.diffEditor.updateOptions(options);
     this.panes.setFont(options);
     this.preview.setFont(options);
+    this.response.setFont(options);
   }
 
   /** Fichier affiché ; `null` pour une comparaison ou un nouveau fichier, qui n'ont pas de chemin. */
@@ -192,6 +198,7 @@ export class Group {
     }
     this.panes.show(tab?.merge);
     this.preview.show(tab?.preview, tab?.at);
+    this.response.show(tab?.response);
     this.renderTools();
     this.renderTabs();
     this.renderBreakpoints();
@@ -213,6 +220,7 @@ export class Group {
       this.editor.setModel(null);
       this.diffEditor.setModel(null);
       this.preview.show(undefined);
+      this.response.show(undefined);
       if (showNext) this.show(this.tabs[Math.min(i, this.tabs.length - 1)]);
     } else this.renderTabs();
   }
@@ -257,6 +265,7 @@ export class Group {
         },
           t.doc?.readOnly && icon('lock'),
           t.preview && icon('open-preview'),
+          t.response && icon('globe'),
           h('span', {}, tabTitle(t)),
           h('span', { class: 'dot', title: 'Non enregistré' }),
           iconButton('close', 'Fermer', () => void this.area.requestClose(t, this)),

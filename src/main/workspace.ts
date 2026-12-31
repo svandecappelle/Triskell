@@ -6,6 +6,10 @@ import { containerDo, containerLogs, containers, containerShell, engine } from '
 import { debugPlan, type DebugRequest, expand, goAttach, perlIncludes, preflight } from './debug';
 import * as files from './files';
 import * as git from './git';
+import { sendHttp } from './http';
+import { runHurl } from './hurl';
+import { type HttpAnswer, parseHttp, requestAt } from '../shared/http';
+import { parseHurl } from '../shared/hurl';
 import type { SearchOptions, SearchResult } from '../shared/search';
 import { chain, commandLine, enter, withEnv } from '../shared/shell';
 import { quote } from '../shared/text';
@@ -55,6 +59,8 @@ export function createWorkspace(host: WorkspaceHost) {
   /** Liste des fichiers, pour les liens des terminaux ; relue après un changement sur le disque. */
   let fileList: Promise<string[]> | undefined;
   const processes = new Processes(emit);
+  /** Requêtes HTTP en cours, par numéro donné par l'interface. */
+  const requests = new Map<number, AbortController>();
 
   /** Les dossiers ouverts, le principal d'abord. */
   const everywhere = () => {
@@ -91,6 +97,16 @@ export function createWorkspace(host: WorkspaceHost) {
     throw new Error('Écriture refusée : fichier hors des dossiers ouverts');
   };
 
+  /** Fichier envoyé par une requête : un lien ne le fait pas sortir des dossiers ouverts. */
+  const bodyFile = (from: string, name: string) => {
+    if (!from) throw new Error(`Enregistrez d’abord le fichier de requêtes : « ${name} » se cherche à côté de lui`);
+    const path = resolve(dirname(from), name);
+    if (!existsSync(path)) throw new Error(`Fichier introuvable : ${name}`);
+    const real = realpath(path);
+    if (!everywhere().some((f) => files.isInside(f.root, real))) throw new Error(`Envoi refusé : « ${name} » est hors des dossiers ouverts`);
+    return real;
+  };
+
   const ownRoots = () => everywhere().filter((p) => p.trusted).map((p) => p.root);
 
   async function goHelper<T>(path: string, unsaved: Record<string, string>, use: (analyzer: Analyzer, open: Map<string, string>) => Promise<T>): Promise<T> {
@@ -102,6 +118,17 @@ export function createWorkspace(host: WorkspaceHost) {
     const open = new Map(Object.entries(unsaved).filter(([f]) => f.endsWith('.go')));
     if (!open.has(path)) open.set(path, readFileSync(path, 'utf8'));
     return use(new Analyzer(go, join(resourcesDir(), 'go')), open);
+  }
+
+  /** Travail qu'arrête httpCancel. */
+  async function stoppable<T>(id: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const controller = new AbortController();
+    requests.set(id, controller);
+    try {
+      return await work(controller.signal);
+    } finally {
+      requests.delete(id);
+    }
   }
 
   /** Appelables par l'interface. `at` est le dossier ouvert concerné. */
@@ -242,6 +269,28 @@ export function createWorkspace(host: WorkspaceHost) {
     dbQuery: (server: string, db: string, sql: string) => (trustedRoot(), dbQuery(dbAccess(), server, db, sql)),
     dbShell: (server: string, db: string) => dbShell(dbAccess(), trustedRoot(), server, db),
 
+    // ---- requêtes HTTP ----
+    /** Envoie la requête écrite à cette ligne du texte. `path` : son fichier, d'où partent les « < chemin » ; vide s'il n'est pas enregistré. */
+    async httpSend(id: number, path: string, text: string, line: number, at?: string): Promise<HttpAnswer> {
+      trusted(at);
+      const all = parseHttp(text);
+      const request = requestAt(all, line);
+      if (!request) throw new Error('Aucune requête à cet endroit du fichier');
+      // Sans prototype : « {{constructor}} » reste une variable inconnue.
+      const variables: Record<string, string> = Object.assign(Object.create(null), Object.fromEntries(Object.entries(settings(at).httpVariables).map(([k, v]) => [k, String(v)])), all.variables);
+      return stoppable(id, (signal) => sendHttp(request, { ...all, variables }, (name) => bodyFile(path, name), signal));
+    },
+    /** Lance les `count` premiers appels d'un fichier .hurl, en s'arrêtant au premier échec. Chacun est annoncé par « hurl-step ». */
+    async hurlRun(id: number, path: string, text: string, count: number, at?: string): Promise<void> {
+      trusted(at);
+      const { entries, error } = parseHurl(text);
+      if (error) throw new Error(error);
+      await stoppable(id, (signal) => runHurl(entries.slice(0, count), { variables: settings(at).httpVariables, file: (name) => bodyFile(path, name), signal, onStep: (index, step) => emit('hurl-step', { id, index, step }) }));
+      emit('hurl-step', { id, index: -1 });
+    },
+    /** Une réponse déjà commencée est rendue telle quelle. */
+    httpCancel: (id: number) => requests.get(id)?.abort(),
+
     // ---- conteneurs ----
     containers: () => (trustedRoot(), containers(containerEngine(), ...ownRoots())),
     containerDo: (id: string, action: ContainerAction) => (trustedRoot(), containerDo(containerEngine(), id, action)),
@@ -342,6 +391,7 @@ export function createWorkspace(host: WorkspaceHost) {
     close(): void {
       for (const p of [...projects]) control.removeFolder(p.root);
       processes.stopAll();
+      for (const r of requests.values()) r.abort();
       terms.clear();
     },
     /** Vérifie qu'un terminal peut s'ouvrir. Sur un serveur, renvoie le script à lancer dans la session SSH. */

@@ -1,3 +1,4 @@
+import type { HurlStep } from './hurl';
 import type { Keymap } from './keymap';
 import type { LoadSample } from './load';
 import type { CustomTheme } from './themes';
@@ -73,6 +74,8 @@ export interface Settings {
   containers: string | string[];
   /** Bases de l'onglet SQL hors conteneur, ou d'un accès particulier : commande psql par nom. */
   databases: Record<string, string | string[]>;
+  /** Variables des fichiers .http et .hurl, par nom. */
+  httpVariables: Record<string, string | number | boolean>;
   perlInclude: string[];
   launch: LaunchConfig[];
   tasks: TaskConfig[];
@@ -349,6 +352,8 @@ export interface MainEvents {
   'term-exit': { id: number; code: number; signal: number };
   'test-event': TestEvent;
   'install-log': string;
+  /** Un appel d'un fichier .hurl commence, ou se termine ; sans `step`, il n'y en aura plus d'autre. `id` : celui donné à hurlRun, dont la réponse peut arriver avant les derniers événements. */
+  'hurl-step': { id: number; index: number; step?: HurlStep };
   /** Charge, mesurée toutes les deux secondes. */
   load: LoadSample;
   /** Étape de la connexion à un serveur ; vide quand elle est finie. */

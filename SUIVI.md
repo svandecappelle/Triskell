@@ -22,7 +22,9 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
   - [x] étape 2 : Git avec un dépôt par dossier (vue, marge, blame, historique)
   - [x] étape 3 : complétion, Problèmes, tests, tâches, terminal, débogage et réglages de chaque projet ; serveurs de langage lancés au premier fichier ouvert
   - [ ] plus tard, si besoin : mélanger dossiers du poste et dossiers SSH
-- [ ] **18. Requêtes HTTP** : appels écrits dans un fichier `.http`, réponse affichée à côté.
+- [x] **18. Requêtes HTTP** : appels écrits dans un fichier `.http`, réponse affichée à côté.
+  - [x] fichiers `.hurl` : appels enchaînés, valeurs reprises d'une réponse à l'autre, vérifications
+  - [ ] plus tard, si besoin : environnements (dev, recette) à choisir dans une liste ; `xpath` dans les `.hurl`
 - [x] **22. Charge de Triskell** : processeur et mémoire, sur le poste et sur le serveur SSH, en barres ou sur quinze minutes.
 - [ ] **23. Historique local des fichiers** : retrouver une version enregistrée plus tôt, même sans commit.
 - [ ] **24. Lecteur de journaux** : suivre un fichier, local ou distant, avec filtre par niveau et JSON mis en forme.
