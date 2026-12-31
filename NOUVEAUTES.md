@@ -1,6 +1,4 @@
-- Requêtes HTTP : appels écrits dans un fichier .http, réponse affichée à côté, y compris par SSH 
-- Fichiers .hurl : appels enchaînés, valeurs reprises d’une réponse à l’autre et vérifications 
-- Git : recherche dans l’historique, comparaison de branches et de commits, comparaisons toujours à jour 
-- Éditeur : versions d’un fichier, colonne des auteurs avec l’identifiant du commit cliquable, « Afficher dans l’explorateur » au clic droit 
-- Commandes de test : {FunctionName}, la fonction seule 
-- Windows : tâches Perl lancées avec le Perl de l’utilisateur
+- Interface en anglais ou en français, au choix dans Affichage > Langue de l’interface… 
+- par défaut, celle du système 
+- Langue suivie partout : menus, messages, serveur SSH, vérifications et code Go généré 
+- Documentation en français et en anglais : https://svandecappelle.github.io/Triskell/
