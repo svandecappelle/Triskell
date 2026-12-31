@@ -1,0 +1,108 @@
+# Tests de chaque demande de fusion, sans construire de paquets : c'est version.yml qui s'en charge.
+# Étapes et versions des outils sont celles de version.yml : les changer aux deux endroits.
+name: Tests
+
+on:
+  pull_request:
+    # La documentation a son propre contrôle : documentation.yml.
+    paths-ignore: ['docs/**', '.github/workflows/documentation.yml', 'README.md', 'SUIVI.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un nouvel envoi remplace les tests du précédent.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NODE: '24'
+
+jobs:
+  # Trois machines à la fois : le résultat arrive avec la plus lente, et un échec n'arrête pas les autres.
+  linux:
+    name: Linux, ${{ matrix.partie }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { partie: unitaires, tests: --exclude test/e2e.test.ts }
+          - { partie: application, tests: test/e2e.test.ts -t application --retry=1 --maxConcurrency=2 }
+          - { partie: SSH, tests: test/e2e.test.ts -t SSH --retry=1 --maxConcurrency=2 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26'
+          cache: false
+      - name: Installer
+        run: |
+          npm ci
+          node node_modules/electron/install.js
+      - name: Types
+        if: matrix.partie == 'unitaires'
+        run: npm run typecheck
+      - name: Outils des tests
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq openssh-server zsh python3-venv
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools/bin"
+          /usr/bin/python3 -m venv "$tools/python"
+          "$tools/python/bin/python" -m pip install -q pytest==9.2.0 debugpy==1.8.23 ruff==0.17.8
+          GOBIN="$tools/bin" go install github.com/go-delve/delve/cmd/dlv@v1.26.1
+          echo "TRISKELL_TOOLS=$tools" >> "$GITHUB_ENV"
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p captures
+          npm run build
+          npx vitest run ${{ matrix.tests }}
+        env:
+          TRISKELL_SHOTS: captures
+      - name: Captures des échecs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: captures-${{ matrix.partie }}
+          path: captures/echec-*.png
+          if-no-files-found: ignore
+          retention-days: 3
+
+  windows:
+    name: Windows, unitaires
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE }}
+      - run: npm ci
+      - name: Outils des tests
+        run: |
+          tools="$RUNNER_TEMP/tools"
+          python -m venv "$tools/python"
+          "$tools/python/Scripts/python" -m pip install -q pytest==9.2.0 debugpy==1.8.23 ruff==0.17.8
+          echo "TRISKELL_TOOLS=$tools" >> "$GITHUB_ENV"
+      - name: Tests
+        run: |
+          # Le Perl de Git, premier dans le PATH de bash, ne sait pas lancer prove.bat.
+          export PATH="/c/Strawberry/perl/bin:$PATH"
+          npm run build
+          npx vitest run --exclude test/e2e.test.ts

@@ -16,6 +16,12 @@ npm run dist      # packages for the current system: .deb and AppImage, or Windo
 npm run dist:all  # on Linux: both
 ```
 
+## Pull request tests
+
+On every pull request, GitHub (`.github/workflows/tests.yml`) checks types and runs all the tests on Linux, and the unit tests on Windows. A new push stops the tests of the previous one. If an application test fails, its screenshots are attached to the result for three days.
+
+A pull request that only touches `docs/`, `README.md` or `SUIVI.md` does not run these tests. To run them on a branch without a pull request: **Actions > Tests > Run workflow**.
+
 ## Packages
 
 `npm run dist -- linux win --dir` chooses the systems; `--dir` stops at the application folder, which is faster. Linux also builds the Windows package: a `.zip`, plus an installer if Wine is present. Windows only builds its own, and then downloads from nodejs.org the Node.js meant for SSH servers; without a network, the server will need Node.js 22. macOS is not supported.

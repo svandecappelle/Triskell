@@ -77,7 +77,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
   - [x] vrai Windows : fenêtre et installateur, terminaux (PowerShell, Git Bash), charge, corbeille, Delve, SSH avec le client OpenSSH de Windows
   - [x] SSH vers un vrai serveur : latence, rebond, mot de passe, code à usage unique
   - [ ] raccourcis sur un clavier AZERTY : Ctrl+`*`, Ctrl+1, Ctrl+2
-- [ ] **37. Tests à chaque pull request** : ils ne tournent aujourd’hui qu’avec le bouton « Version » ; reprendre l’essentiel de `version.yml`.
+- [x] **37. Tests à chaque pull request** : types et tests sous Linux, tests unitaires sous Windows (`.github/workflows/tests.yml`).
 - [ ] **46. Signer l’installateur Windows**, pour éviter l’avertissement au premier lancement. *Un certificat est souvent payant.*
 - [ ] **47. Publier sur winget**, et peut-être sur Flathub.
 - [ ] **48. `package.json`** : remplacer les adresses `example.invalid` de `homepage` et de `maintainer`.

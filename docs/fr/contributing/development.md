@@ -16,6 +16,12 @@ npm run dist      # paquets du système où l'on est : .deb et AppImage, ou inst
 npm run dist:all  # sous Linux : les deux
 ```
 
+## Tests des demandes de fusion
+
+À chaque demande de fusion, GitHub (`.github/workflows/tests.yml`) vérifie les types et lance tous les tests sous Linux, et les tests unitaires sous Windows. Un nouvel envoi arrête les tests du précédent. Si un test de l'application échoue, ses captures d'écran sont jointes au résultat pendant trois jours.
+
+Une demande qui ne touche que `docs/`, `README.md` ou `SUIVI.md` ne lance pas ces tests. Pour les lancer sur une branche sans demande de fusion : **Actions > Tests > Run workflow**.
+
 ## Paquets
 
 `npm run dist -- linux win --dir` choisit les systèmes ; `--dir` s'arrête au dossier de l'application, plus rapide. Linux construit aussi le paquet Windows : un `.zip`, plus un installateur si Wine est présent. Windows ne construit que le sien, et télécharge alors sur nodejs.org le Node.js destiné aux serveurs SSH ; sans réseau, il faudra Node.js 22 sur le serveur. macOS n'est pas pris en charge.
