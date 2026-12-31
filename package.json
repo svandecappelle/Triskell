@@ -92,7 +92,7 @@
         "AppImage"
       ],
       "category": "Development",
-      "maintainer": "Triskell <triskell@example.invalid>",
+      "maintainer": "Triskell <svandecappelle@users.noreply.github.com>",
       "synopsis": "IDE pour Go, Python et Perl",
       "executableName": "triskell",
       "files": [
@@ -122,5 +122,5 @@
     }
   },
   "desktopName": "triskell.desktop",
-  "homepage": "https://example.invalid/triskell"
+  "homepage": "https://svandecappelle.github.io/Triskell/"
 }
