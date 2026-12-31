@@ -1,4 +1,3 @@
-- Interface en anglais ou en français, au choix dans Affichage > Langue de l’interface… 
-- par défaut, celle du système 
-- Langue suivie partout : menus, messages, serveur SSH, vérifications et code Go généré 
-- Documentation en français et en anglais : https://svandecappelle.github.io/Triskell/
+- Windows : l'installateur s'affiche pendant la mise à jour, avec une barre animée, puis rouvre Triskell 
+- Visible à partir de la mise à jour qui suivra la 0.6.1 : celle-ci est encore lancée en silence par la version installée 
+- La fenêtre de mise à jour prévient que Triskell se fermera pendant l'installation
