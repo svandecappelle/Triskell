@@ -24,8 +24,9 @@ async function launch(ctx: TestContext, root: string, options: { trusted?: boole
   if (!options.home) writeFileSync(join(home, 'state.json'), JSON.stringify({ trusted: options.trusted === false ? [] : [root], recent: [] }));
   const app: ElectronApplication = await _electron.launch({
     executablePath: packaged ?? join(repo, 'node_modules', 'electron', 'dist', 'electron'),
-    // --no-sandbox : uniquement ici, sur un projet créé par le test.
-    args: ['--no-sandbox', '--ozone-platform=headless', ...(packaged ? [] : [repo]), ...(options.folder === false ? [] : [root])],
+    // --no-sandbox : uniquement ici, sur un projet créé par le test. Sous Windows, cette option fige l'affichage
+    // plusieurs secondes au démarrage : les boîtes de l'éditeur, comme celle de F2, ne s'ouvrent pas.
+    args: [...(process.platform === 'win32' ? [] : ['--no-sandbox', '--ozone-platform=headless']), ...(packaged ? [] : [repo]), ...(options.folder === false ? [] : [root])],
     env: { ...process.env, TRISKELL_USER_DATA: home, XDG_CONFIG_HOME: join(home, 'config'), TRISKELL_NO_SHELL_ENV: '1', SHELL: '/bin/bash', ...(options.env?.APPIMAGE ? { XDG_DATA_HOME: join(home, 'donnees') } : {}), ...options.env } as Record<string, string>,
   });
   // Répond aux boîtes de dialogue natives par le premier bouton, ou « Édition seule ».
@@ -1629,7 +1630,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.keyboard.press('Backspace');
     await choose('Windows');
     await until(() => readFileSync(path).equals(before), 'de nouveau en Windows-1252');
-    expect(await encoding()).toBe('Windows-1252');
+    await until(async () => (await encoding()) === 'Windows-1252', 'encodage affiché');
 
     // Renommage dans un fichier fermé, lui aussi en Latin-1.
     await ready(page, 'triskell-perl');
@@ -1743,7 +1744,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.waitForSelector('.bp');
     await page.keyboard.press('F9');
     await page.keyboard.press('Control+F5');
-    await until(() => page.evaluate(() => [...document.querySelectorAll('.term .xterm-rows > div')].some((d) => d.textContent!.trim() === 'sortie-outil')), 'fichier lancé');
+    await until(() => page.evaluate(() => [...document.querySelectorAll('.term .xterm-rows > div')].some((d) => d.textContent!.trim() === 'sortie-outil')), 'fichier lancé', 30_000); // PowerShell est parfois long à démarrer
 
     // Un autre langage : plus aucun problème de Python, même pour un « .py ».
     // Le clavier est dans le terminal, où Ctrl+P appartient au shell.
