@@ -1,0 +1,59 @@
+---
+title: "Develop Triskell"
+description: "Build, test and package Triskell, and find your way around its code."
+---
+
+# Develop Triskell
+
+To run Triskell from source, see [Install Triskell](../getting-started/installation.md).
+
+## Commands
+
+```sh
+npm run typecheck
+npm test          # Delve and debugpy tests are skipped if the tool is missing
+npm run dist      # packages for the current system: .deb and AppImage, or Windows installer, in release/
+npm run dist:all  # on Linux: both
+```
+
+## Packages
+
+`npm run dist -- linux win --dir` chooses the systems; `--dir` stops at the application folder, which is faster. Linux also builds the Windows package: a `.zip`, plus an installer if Wine is present. Windows only builds its own, and then downloads from nodejs.org the Node.js meant for SSH servers; without a network, the server will need Node.js 22. macOS is not supported.
+
+`node scripts/smoke.mjs <program>` checks that a package starts. To release a version, see [Release a version](releasing.md).
+
+## Code layout
+
+In the code, paths are always written with `/`: go through `src/main/paths.ts`, `spawn.ts` and `which.ts` rather than `node:path` and `node:child_process`.
+
+- `src/main`: files, Git, tests, tools, processes
+- `src/agent`: the part sent to a server to open a folder over SSH; `src/main/workspace.ts` is common to both
+- `src/renderer`: interface; `lsp.ts` connects the servers to Monaco
+- `src/shared`: LSP and DAP protocols
+- `src/shared/i18n.ts` and `en.ts`: interface language, see below
+- `src/go-lsp` and `resources/go`: Go analysis without gopls
+- `src/go-lint`: golangci-lint in "Problems"
+- `src/perl-lsp`: Perl references and renaming
+- `src/perl-dap`: Perl debugger
+
+## Translations
+
+Texts are written in French in the code, inside `` tr`…` ``. Their English version is in `src/shared/en.ts`, under the French text, where `{0}`, `{1}`… stand for the values:
+
+```ts
+tr`Valider ${count} fichier(s)`
+// en.ts
+'Valider {0} fichier(s)': 'Commit {0} {0|file|files}',
+```
+
+`{0|file|files}` agrees with the first value. The messages of the Go helper are in `resources/go/messages.go`. `test/i18n.test.ts` fails if a text is not translated, if a translation is no longer used, or if French is written outside `tr`. To try another system language, set `TRISKELL_LOCALE=fr` or `TRISKELL_LOCALE=en`.
+
+## Icons
+
+Triskell's icon is in `build/icon.svg`, and in `build/icon-petit.svg` up to 48 px. After a change, `npm run icons` rebuilds all sizes. The Go and Python logos and the Perl camel are trademarks of their owners.
+
+## Third-party components
+
+File icons: [seti-ui](https://github.com/jesseweed/seti-ui) (MIT). Markdown preview: [marked](https://github.com/markedjs/marked) (MIT) and [DOMPurify](https://github.com/cure53/DOMPurify) (Apache 2.0 or MPL 2.0).
+
+Triskell is distributed under the MIT license: see [LICENSE](https://github.com/svandecappelle/Triskell/blob/main/LICENSE). The components it bundles keep their own.

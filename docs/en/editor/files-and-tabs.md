@@ -1,0 +1,37 @@
+---
+title: "Files and tabs"
+description: "Create a file, find recent ones, split the editor, choose a file's language and restore your session."
+---
+
+# Files and tabs
+
+## New file
+
+**Ctrl+N**, a double-click in the empty part of the tab bar, or the explorer immediately opens a "New file" tab to write in. The name is only asked for when you save (Ctrl+S): a path in the project, whose missing folders are created. An existing file is never overwritten.
+
+Until then, the text is kept in the session, outside the project, and comes back after closing or a crash. Running a task or a test only saves files that already have a name. Colors, completion and errors depend on the file extension, so they arrive after saving.
+
+## Recent folders and files
+
+**File** menu, "Recent folders" and "Recent files", including those on SSH servers. A file from another folder opens that folder first; unsaved text from the previous one is kept with its session.
+
+## Split editor
+
+- **Ctrl+`\`** (or Ctrl+`*`) shows the file on both sides; Ctrl+1 and Ctrl+2 move from one side to the other.
+- Right-click in the code > **Show in the explorer**: finds the file in the tree, even if the side bar is hidden or its folders are collapsed. Also in the command palette.
+- Drag a tab from one side to the other, or onto the right half of the editor to split it. Right-clicking a tab or a file also offers to open it on the other side.
+- A file open on both sides is still one file: text, undo and saving are shared. A side with no tab closes.
+- Right-clicking a tab also offers to close all tabs, all but this one, those to the left or those to the right, on the same side of the editor. If there is unsaved text, a single question covers them all; **Cancel** closes none.
+
+## Language of a file
+
+Triskell guesses the language from the file name, or from its first line (`#!/usr/bin/perl`). To choose another one, click its name in the status bar, or use **Edit > File language**.
+
+- Colors, completion and errors change immediately. In Go, Python and Perl, running, debugging and setting breakpoints follow this choice too.
+- The choice applies to this file only and comes back with the folder's session. **Automatic detection** cancels it.
+
+## Restoring a session
+
+When you reopen a folder, you get back its tabs, the cursor position, breakpoints and unsaved text, even after a crash.
+If no folder is given at startup, the last trusted folder is reopened.
+Sessions are stored in `~/.config/Triskell/sessions`, readable by you only.
