@@ -228,3 +228,24 @@ test.skipIf(!PERL)('tests : relance pendant un lancement, exemple Go sans sortie
   await runner.run([{ id: 'x', language: 'go', target: root, name: 'ExampleAdd' }]);
   expect(events.at(-1)!.state).toBe('skipped');
 });
+
+test('tests arrêtés : un résultat déjà connu reste, les autres redeviennent inconnus', async () => {
+  const root = tempDir('triskell-arret-');
+  writeFileSync(join(root, 'go.mod'), 'module exemple.fr/arret\n\ngo 1.24\n');
+  writeFileSync(join(root, 'a_test.go'), 'package arret\n\nimport (\n\t"testing"\n\t"time"\n)\n\nfunc TestVite(t *testing.T) {}\nfunc TestLent(t *testing.T) { time.Sleep(time.Minute) }\nfunc TestJamais(t *testing.T) {}\n');
+  const last = new Map<string, string | undefined>();
+  const runner: TestRunner = new TestRunner(root, settings, join(__dirname, '..', 'resources'), (e) => {
+    const name = e.id.split('\0')[2];
+    last.set(name, e.state);
+    // Le premier a réussi, mais « go test » tourne encore.
+    if (name === 'TestLent' && last.get('TestVite') === 'passed') runner.stop();
+  });
+  const items = (await runner.discover()).items;
+  const expected = { TestVite: 'passed', TestLent: 'unknown', TestJamais: 'unknown' };
+  await runner.run(items.filter((i) => i.name));
+  expect(Object.fromEntries(last)).toEqual(expected);
+  // Le paquet entier : lui non plus n'a pas fini.
+  last.clear();
+  await runner.run(items);
+  expect(Object.fromEntries(last)).toEqual({ '': 'unknown', ...expected });
+}, 120_000);

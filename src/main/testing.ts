@@ -30,7 +30,10 @@ export class TestRunner {
   ) {}
 
   private readonly running = new Set<string>();
+  private signal?: AbortSignal;
   private emit(event: TestEvent): void {
+    // Arrêté, un programme peut encore annoncer des échecs, qui n'en sont pas.
+    if (this.signal?.aborted && event.state !== 'unknown') return;
     if (event.state === 'running') this.running.add(event.id);
     else this.running.delete(event.id);
     this.send(event);
@@ -138,6 +141,7 @@ export class TestRunner {
   }
 
   private async execute(items: TestItem[], coverage: 'some' | 'all' | undefined, signal: AbortSignal): Promise<CoverageReport | undefined> {
+    this.signal = signal;
     const cover = coverage && new Coverage(this.root);
     const groups = Map.groupBy(items, (i) => testId(i.language, i.target));
     for (const group of groups.values()) {
@@ -156,7 +160,8 @@ export class TestRunner {
       } catch (e) {
         for (const i of group) this.emit({ id: i.id, state: 'failed', output: (e as Error).message });
       }
-      if (signal.aborted) for (const i of group) this.emit({ id: i.id, state: 'unknown' });
+      // Un test déjà fini garde son résultat, même si le programme qui l'a lancé tournait encore.
+      if (signal.aborted) for (const id of [...this.running]) this.emit({ id, state: 'unknown' });
     }
     // Interrompue, la mesure serait trompeuse.
     if (cover && !signal.aborted) return cover.report(items, coverage === 'all' ? await allFiles(this.root) : undefined);
