@@ -206,6 +206,8 @@ button.group:hover { background: var(--hover); }
 .bp::before { content: ''; position: absolute; left: 5px; top: 50%; width: 10px; height: 10px; margin-top: -5px; border-radius: 50%; background: #d8474b; }
 .bp-hint::before { opacity: .4; }
 .bp-condition::before { border-radius: 2px; transform: rotate(45deg); }
+.bp-log::before { border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.exception { display: flex; gap: 6px; align-items: center; padding: 3px 10px; }
 .bp-unverified::before { background: none; border: 2px solid #d8474b; }
 .debug-line { background: color-mix(in srgb, var(--warning) 22%, transparent); }
 .debug-arrow::after { content: ''; position: absolute; left: 6px; top: 50%; margin-top: -5px; border: 5px solid transparent; border-left: 8px solid var(--warning); border-right: 0; }

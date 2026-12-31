@@ -5,10 +5,53 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { join, tmpdir, WINDOWS } from '../main/paths';
 import { spawn, stopTree } from '../main/spawn';
 import helper from './helper.pl';
+import { EXCEPTIONS, type Breakpoint, HIT_CONDITION } from '../shared/dap';
 import { tr } from '../shared/i18n';
 
 const PROMPT = / {2}DB<+\d+>+ $/;
 const quote = (s: string) => `'${s.replace(/[\\']/g, '\\$&').replace(/\r?\n/g, ' ')}'`;
+
+/** Découpe « i vaut {$i} » en textes et expressions ; les accolades d'une expression vont par paires. */
+function messageParts(message: string): { text?: string; expression?: string }[] {
+  const parts: { text?: string; expression?: string }[] = [];
+  let text = '';
+  for (let i = 0; i < message.length; i++) {
+    if (message[i] !== '{') {
+      text += message[i];
+      continue;
+    }
+    let end = i;
+    for (let depth = 0; end < message.length; end++) {
+      if (message[end] === '{') depth++;
+      else if (message[end] === '}' && !--depth) break;
+    }
+    const expression = message.slice(i + 1, end).trim();
+    if (end === message.length || !expression) {
+      text += message[i];
+      continue;
+    }
+    if (text) parts.push({ text });
+    text = '';
+    parts.push({ expression });
+    i = end;
+  }
+  if (text) parts.push({ text });
+  return parts;
+}
+
+/** Expression Perl, vraie s'il faut s'arrêter ; vide : toujours. La condition est lue d'abord : seuls les passages où elle est vraie comptent. */
+function rule({ condition, hitCondition, logMessage }: Breakpoint): string {
+  const tests: string[] = [];
+  if (condition) tests.push(hitCondition || logMessage ? `(do { ${condition} })` : condition);
+  const [, op, count] = HIT_CONDITION.exec(hitCondition ?? '') ?? [];
+  if (count) tests.push(`Triskell::DB::hit(${quote(op ?? '==')}, ${count}, ${quote(condition ?? '')})`);
+  if (logMessage) {
+    // Chaque expression à part : une seule erreur n'efface pas le message.
+    const parts = messageParts(logMessage).map((p) => (p.expression ? `Triskell::DB::shown([eval ${quote(p.expression)}], $@)` : quote(p.text!)));
+    tests.push(`Triskell::DB::note(${parts.join(', ')})`);
+  }
+  return tests.join(' && ');
+}
 
 export class PerlAdapter {
   private seq = 0;
@@ -21,8 +64,12 @@ export class PerlAdapter {
   private queue: Promise<unknown> = Promise.resolve();
   private stopped = false;
   private ended = false;
-  private wanted = new Map<string, { line: number; condition?: string }[]>();
+  private wanted = new Map<string, Breakpoint[]>();
   private dirty = new Set<string>();
+  /** Exceptions à transmettre au prochain arrêt. */
+  private exceptions?: string;
+  /** Message de l'exception qui vient d'arrêter le programme. */
+  private died?: string;
   private configured!: () => void;
   private readonly configurationDone = new Promise<void>((r) => (this.configured = r));
   private pausing = false;
@@ -50,10 +97,17 @@ export class PerlAdapter {
   }
 
   private readonly commands = {
-    initialize: () => ({ supportsConfigurationDoneRequest: true, supportsConditionalBreakpoints: true, supportsEvaluateForHovers: true }),
+    initialize: () => ({
+      supportsConfigurationDoneRequest: true, supportsConditionalBreakpoints: true, supportsHitConditionalBreakpoints: true, supportsLogPoints: true, supportsEvaluateForHovers: true,
+      exceptionBreakpointFilters: EXCEPTIONS.perl.map((f) => ({ filter: f.id, label: f.label, default: f.default })),
+    }),
     launch: (a: any) => this.launch(a),
     setBreakpoints: (a: any) => this.setBreakpoints(a),
-    setExceptionBreakpoints: () => ({}),
+    setExceptionBreakpoints: async (a: any) => {
+      this.exceptions = ['die', 'uncaught'].find((f) => a.filters?.includes(f)) ?? '';
+      if (this.stopped) await this.sendExceptions();
+      return {};
+    },
     configurationDone: () => this.configured(),
     threads: () => ({ threads: [{ id: 1, name: 'main' }] }),
     stackTrace: async () => {
@@ -66,6 +120,8 @@ export class PerlAdapter {
           line: f.line,
           column: 1,
           source: { path: f.file, name: f.file.split('/').pop() },
+          // « croak » : l'erreur est chez l'appelant.
+          presentationHint: /\/Carp(\/Heavy)?\.pm$/.test(f.file) ? 'subtle' : undefined,
         })),
       };
     },
@@ -143,13 +199,19 @@ const loaded = await this.command(`print {$DB::OUT} do($ENV{TRISKELL_HELPER}) ? 
   /** perl -d s'arrête avant la première instruction : un point d'arrêt posé là serait sinon manqué. */
   private async atBreakpoint(): Promise<boolean> {
     const [top] = await this.query('Triskell::DB::stack()');
-    return (this.wanted.get(top.file) ?? []).some((b) => b.line === top.line && !b.condition);
+    const found = (this.wanted.get(top.file) ?? []).find((b) => b.line === top.line);
+    if (!found) return false;
+    const test = rule(found);
+    // Une condition illisible n'arrête pas, comme ailleurs dans le programme.
+    return !test || (await this.query(`Triskell::DB::reply(Triskell::DB::num((${test}) ? 1 : 0))`).catch(() => 0)) === 1;
   }
 
   private onData(data: string): void {
     this.buffer += data;
     this.buffer = this.buffer.replace(/\x03([^\x02]*)\x02/g, (_, json) => {
-      const { path, lines } = JSON.parse(json);
+      const { path, lines = [], log, died } = JSON.parse(json);
+      if (log !== undefined) this.event('output', { category: 'console', output: `${log}\n` });
+      if (died !== undefined) this.died = died;
       for (const line of lines) this.event('breakpoint', { reason: 'changed', breakpoint: { verified: true, line, source: { path } } });
       return '';
     });
@@ -200,14 +262,16 @@ const loaded = await this.command(`print {$DB::OUT} do($ENV{TRISKELL_HELPER}) ? 
         if (this.ended) return;
         this.stopped = true;
         for (const file of [...this.dirty]) await this.sendBreakpoints(file).catch(() => {});
-        this.announce(this.pausing ? 'pause' : command === 'c' ? 'breakpoint' : 'step');
+        await this.sendExceptions().catch(() => {});
+        this.announce(this.died !== undefined ? 'exception' : this.pausing ? 'pause' : command === 'c' ? 'breakpoint' : 'step', this.died);
+        this.died = undefined;
         this.pausing = false;
       });
     });
   }
 
-  private announce(reason: string): void {
-    this.event('stopped', { reason, threadId: 1, allThreadsStopped: true });
+  private announce(reason: string, text?: string): void {
+    this.event('stopped', { reason, text, threadId: 1, allThreadsStopped: true });
   }
 
   private async setBreakpoints(a: any): Promise<unknown> {
@@ -222,10 +286,17 @@ const loaded = await this.command(`print {$DB::OUT} do($ENV{TRISKELL_HELPER}) ? 
     return { breakpoints: a.breakpoints.map((b: any, i: number) => ({ verified: lines[i] > 0, line: lines[i] || b.line })) };
   }
 
+  private async sendExceptions(): Promise<void> {
+    const { exceptions } = this;
+    if (exceptions === undefined) return;
+    this.exceptions = undefined;
+    await this.query(`Triskell::DB::exceptions(${quote(exceptions)})`);
+  }
+
   private async sendBreakpoints(file: string): Promise<number[]> {
     this.dirty.delete(file);
     const list = this.wanted.get(file) ?? [];
-    const args = list.map((b) => `[${b.line},${quote(b.condition ?? '')}]`);
+    const args = list.map((b) => `[${b.line},${quote(rule(b))}]`);
     const lines: number[] = await this.query(`Triskell::DB::set(${[quote(file), ...args].join(',')})`);
     list.forEach((b, i) => (b.line = lines[i] || b.line));
     return lines;

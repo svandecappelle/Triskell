@@ -1,6 +1,6 @@
 import * as monaco from 'monaco-editor';
 import { KEYMAPS } from '../shared/keymap';
-import type { Breakpoints } from '../shared/dap';
+import { type BreakpointRule, type Breakpoints, type ChosenExceptions, HIT_CONDITION } from '../shared/dap';
 import { BUILTIN, COLOR_KEYS, SECRET_THEME, SYNTAX_KEYS } from '../shared/themes';
 import { parseConflicts } from '../shared/conflicts';
 import type { FileStyle } from '../shared/editorconfig';
@@ -11,7 +11,7 @@ import { api, basename, chosenLanguages, folderOf, isAbsolute, isUntitled, langu
 import { type Doc, Group, isMarkdown, isReadOnly, previewKey, responseKey, type Tab } from './editor-group';
 import type { HttpRun } from './http';
 import { disposeMerge, type Merge } from './merge';
-import { ask, attempt, cleanError, h, resizable, toast } from './ui';
+import { ask, attempt, cleanError, h, pick, resizable, toast } from './ui';
 import { LOCALES, tr } from '../shared/i18n';
 
 (self as any).MonacoEnvironment = { getWorker: (_: string, label: string) => new Worker(label === 'json' ? 'json.worker.js' : 'editor.worker.js') };
@@ -81,6 +81,7 @@ export interface Position {
 export class EditorArea {
   readonly element = h('main', { class: 'editor-area' });
   readonly breakpoints: Breakpoints = new Map();
+  readonly exceptions: ChosenExceptions = new Map();
   stoppedAt?: { path: string; line: number };
   dragged?: { tab: Tab; from: Group };
   onActive: (path: string | null) => void = () => {};
@@ -568,7 +569,8 @@ export class EditorArea {
       })),
       active: shown(this.groups[0]),
       split: this.isSplit ? { active: shown(this.groups[1]), focused: this.current === this.groups[1], ratio: this.ratio } : undefined,
-      breakpoints: [...this.breakpoints].flatMap(([path, list]) => list.map(({ line, condition }) => ({ path, line, condition }))),
+      breakpoints: [...this.breakpoints].flatMap(([path, list]) => list.map(({ line, condition, hitCondition, logMessage }) => ({ path, line, condition, hitCondition, logMessage }))),
+      exceptions: Object.fromEntries(this.exceptions),
       languages: Object.fromEntries(chosenLanguages),
     };
   }
@@ -577,7 +579,8 @@ export class EditorArea {
   async restore(session: Session): Promise<string[]> {
     const recovered: string[] = [];
     for (const [path, id] of Object.entries(session.languages ?? {})) chosenLanguages.set(path, id);
-    for (const { path, line, condition } of session.breakpoints) this.breakpoints.set(path, [...(this.breakpoints.get(path) ?? []), { line, condition }]);
+    for (const { path, ...breakpoint } of session.breakpoints) this.breakpoints.set(path, [...(this.breakpoints.get(path) ?? []), breakpoint]);
+    for (const [language, chosen] of Object.entries(session.exceptions ?? {})) this.exceptions.set(language, chosen);
     const [left] = this.groups;
     if (session.split) this.ratio = session.split.ratio;
     for (const { path, side, view, unsaved, folder, preview, encoding } of session.tabs) {
@@ -894,6 +897,7 @@ export class EditorArea {
     this.docs.clear();
     for (const m of monaco.editor.getModels()) m.dispose();
     this.breakpoints.clear();
+    this.exceptions.clear();
     chosenLanguages.clear();
     this.changed();
   }
@@ -980,15 +984,36 @@ export class EditorArea {
     this.onBreakpoints(path);
   }
 
-  async editCondition(line: number): Promise<void> {
+  /** Règle d'un point d'arrêt, créé au besoin : condition, passages comptés, message. */
+  async editBreakpoint(line: number): Promise<void> {
     const path = this.path;
     if (!path || !languageOf(path)) return;
+    const old = this.breakpoints.get(path)?.find((b) => b.line === line);
+    const always = 'always';
+    const choice = await pick(tr`Point d’arrêt, ligne ${line}`, [
+      { value: 'condition', label: tr`S’arrêter si…`, detail: old?.condition },
+      { value: 'hitCondition', label: tr`S’arrêter au N-ième passage…`, detail: old?.hitCondition },
+      { value: 'logMessage', label: tr`Écrire un message, sans s’arrêter…`, detail: old?.logMessage },
+      ...(old?.condition || old?.hitCondition || old?.logMessage ? [{ value: always, label: tr`Toujours s’arrêter` }] : []),
+    ]) as keyof BreakpointRule | typeof always | null;
+    if (!choice) return;
+    let rule: BreakpointRule = { condition: undefined, hitCondition: undefined, logMessage: undefined };
+    if (choice !== always) {
+      const label = {
+        condition: tr`Condition d’arrêt (vide : toujours)`,
+        hitCondition: tr`Passage : 3 (le troisième), >=3 (dès le troisième), %3 (un sur trois) ; vide : tous`,
+        logMessage: tr`Message ; {expression} montre une valeur. Vide : s’arrêter`,
+      }[choice];
+      const typed = (await ask(label, old?.[choice]))?.trim();
+      if (typed === undefined) return;
+      if (choice === 'hitCondition' && typed && !HIT_CONDITION.test(typed)) return toast(tr`« ${typed} » n’est pas un nombre de passages : écrivez par exemple 3, >=3 ou %3`, 'error');
+      rule = { [choice]: typed || undefined };
+    }
+    // Le point d'arrêt a pu bouger ou partir pendant la saisie.
     const list = this.breakpoints.get(path) ?? [];
-    const bp = list.find((b) => b.line === line);
-    const condition = await ask(tr`Condition d’arrêt (vide : toujours)`, bp?.condition);
-    if (condition === null) return;
-    if (bp) bp.condition = condition || undefined;
-    else list.push({ line, condition: condition || undefined });
+    const bp = old && list.includes(old) ? old : list.find((b) => b.line === line);
+    if (bp) Object.assign(bp, rule);
+    else list.push({ line, ...rule });
     this.breakpoints.set(path, list);
     this.renderBreakpoints();
     this.onBreakpoints(path);

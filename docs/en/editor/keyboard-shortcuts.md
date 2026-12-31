@@ -31,4 +31,4 @@ For Neovim or Emacs shortcuts, see [Neovim and Emacs](neovim-emacs.md).
 | F9, F10, F11, Shift+F11 | breakpoint, step over, step into, step out |
 | Ctrl+`+`, Ctrl+`-`, Ctrl+0, Ctrl+wheel | text size of the active area: editor, side bar (file tree) or bottom panel (terminal). The wheel acts on the area under the pointer |
 | Click on a line number, or to its left | breakpoint (also: F9 or right-click in the code) |
-| Shift+click to the left of the number | conditional breakpoint |
+| Shift+click or right-click to the left of the number | condition, Nth hit or message of the breakpoint |

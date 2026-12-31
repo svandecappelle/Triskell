@@ -7,6 +7,7 @@ import { MarkdownPreview } from './markdown';
 import { type Merge, MergePanes } from './merge';
 import { keepQuickFix } from './quick-fix';
 import { attempt, contextMenu, h, icon, iconButton } from './ui';
+import { describeRule } from '../shared/dap';
 import type { FileStyle } from '../shared/editorconfig';
 import type { Encoding } from '../shared/encoding';
 import { tr } from '../shared/i18n';
@@ -111,7 +112,7 @@ export class Group {
       pressed = onNumber(e) && e.event.leftButton && !e.event.shiftKey ? e.target.position!.lineNumber : 0;
       if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN || !e.target.position) return;
       const line = e.target.position.lineNumber;
-      if (e.event.shiftKey || e.event.rightButton) void area.editCondition(line);
+      if (e.event.shiftKey || e.event.rightButton) void area.editBreakpoint(line);
       else area.toggleBreakpoint(line);
     });
     // Repère pâle au survol : la marge se clique.
@@ -120,7 +121,7 @@ export class Group {
     const showHint = (line: number) => {
       if (line === hinted) return;
       hinted = line;
-      hint.set(line ? [{ range: new monaco.Range(line, 1, line, 1), options: { glyphMarginClassName: 'bp bp-hint', glyphMarginHoverMessage: { value: tr`Cliquer : point d’arrêt (F9). Maj+clic : avec une condition` } } }] : []);
+      hint.set(line ? [{ range: new monaco.Range(line, 1, line, 1), options: { glyphMarginClassName: 'bp bp-hint', glyphMarginHoverMessage: { value: tr`Cliquer : point d’arrêt (F9). Maj+clic : condition, passages ou message` } } }] : []);
     };
     this.editor.onMouseMove((e) => {
       const line = onNumber(e) || (e.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN && this.path && languageOf(this.path)) ? (e.target.position?.lineNumber ?? 0) : 0;
@@ -131,7 +132,7 @@ export class Group {
     const action = (id: string, label: string, order: number, run: (line: number) => unknown) =>
       this.editor.addAction({ id, label, contextMenuGroupId: '8_debug', contextMenuOrder: order, precondition: 'editorLangId == go || editorLangId == python || editorLangId == perl', run: (e) => void run(e.getPosition()!.lineNumber) });
     action('triskell.breakpoint', tr`Ajouter ou retirer un point d’arrêt (F9)`, 1, (line) => area.toggleBreakpoint(line));
-    action('triskell.condition', tr`Point d’arrêt avec condition…`, 2, (line) => area.editCondition(line));
+    action('triskell.condition', tr`Point d’arrêt : condition, passages, message…`, 2, (line) => area.editBreakpoint(line));
     this.editor.addAction({ id: 'triskell.reveal', label: tr`Afficher dans l’explorateur`, contextMenuGroupId: 'navigation', contextMenuOrder: 10, run: () => area.onReveal() });
     const generate = (what: 'test' | 'implement', label: string, order: number) =>
       this.editor.addAction({ id: `triskell.go.${what}`, label, contextMenuGroupId: '1_modification', contextMenuOrder: order, precondition: 'editorLangId == go', run: () => area.onGenerate(what) });
@@ -342,8 +343,9 @@ export class Group {
       list.map((b) => ({
         range: new monaco.Range(b.line, 1, b.line, 1),
         options: {
-          glyphMarginClassName: `bp ${b.condition ? 'bp-condition' : ''} ${b.verified === false ? 'bp-unverified' : ''}`,
-          glyphMarginHoverMessage: { value: b.condition ? tr`Arrêt si : \`${b.condition}\`` : tr`Point d’arrêt (Maj+clic : condition)` },
+          glyphMarginClassName: `bp ${b.logMessage ? 'bp-log' : describeRule(b) ? 'bp-condition' : ''} ${b.verified === false ? 'bp-unverified' : ''}`,
+          // En bloc de code : une condition n'est pas du Markdown.
+          glyphMarginHoverMessage: { value: describeRule(b) ? `\`\`\`text\n${describeRule(b)}\n\`\`\`` : tr`Point d’arrêt (Maj+clic : condition, passages ou message)` },
           stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
         },
       })),

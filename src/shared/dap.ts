@@ -2,12 +2,53 @@
 import type { DebugProtocol as P } from '@vscode/debugprotocol';
 import { locale, tr } from './i18n';
 
-export interface Breakpoint {
-  line: number;
+/** Ce qui décide d'un arrêt ; vide : toujours. */
+export interface BreakpointRule {
   condition?: string;
+  /** Passages retenus : « 3 » (le troisième seulement), « >=3 », « %3 » (un sur trois). */
+  hitCondition?: string;
+  /** Écrit ce message au lieu de s'arrêter ; {expression} y est remplacé par sa valeur. */
+  logMessage?: string;
+}
+export interface Breakpoint extends BreakpointRule {
+  line: number;
   verified?: boolean;
 }
 export type Breakpoints = Map<string, Breakpoint[]>;
+
+/** Seules écritures comprises à la fois par Delve, debugpy et l'adaptateur Perl. */
+export const HIT_CONDITION = /^(==|>=|<=|>|<|%)?\s*([1-9]\d*)$/;
+
+/** Règle en quelques mots ; vide pour un point d'arrêt simple. */
+export const describeRule = ({ condition, hitCondition, logMessage }: BreakpointRule): string =>
+  [condition && tr`si ${condition}`, hitCondition && tr`passage ${hitCondition}`, logMessage && tr`écrit « ${logMessage} »`].filter(Boolean).join(' · ');
+
+export interface ExceptionFilter {
+  id: string;
+  label: string;
+  /** Actif tant que l'utilisateur n'a rien choisi. */
+  default: boolean;
+}
+/** Exceptions sur lesquelles s'arrêter, par langage ; les identifiants sont ceux des adaptateurs. */
+export const EXCEPTIONS: Record<string, ExceptionFilter[]> = {
+  go: [
+    { id: 'unrecovered-panic', label: tr`Panic non rattrapé`, default: true },
+    { id: 'runtime-fatal-throw', label: tr`Erreur fatale de Go`, default: true },
+  ],
+  python: [
+    { id: 'raised', label: tr`Toutes, même rattrapées`, default: false },
+    { id: 'userUnhandled', label: tr`Non rattrapées par votre code`, default: false },
+    { id: 'uncaught', label: tr`Celles qui arrêtent le programme`, default: true },
+  ],
+  perl: [
+    { id: 'die', label: tr`Toutes, même rattrapées`, default: false },
+    { id: 'uncaught', label: tr`Celles qui arrêtent le programme`, default: true },
+  ],
+};
+/** Choix de l'utilisateur, par langage ; absent : ceux par défaut. */
+export type ChosenExceptions = Map<string, string[]>;
+export const chosenExceptions = (chosen: ChosenExceptions, language: string): string[] =>
+  chosen.get(language) ?? (EXCEPTIONS[language] ?? []).filter((f) => f.default).map((f) => f.id);
 export type DebugState = 'starting' | 'running' | 'stopped' | 'ended';
 
 export interface DebugEvents {
@@ -24,6 +65,7 @@ export class DapClient {
   private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   private capabilities: P.Capabilities = {};
   private configured = false;
+  private adapter = '';
 
   constructor(
     private readonly send: (msg: unknown) => void,
@@ -31,6 +73,7 @@ export class DapClient {
     private readonly events: DebugEvents,
     /** Écrit un chemin de l'adaptateur comme Triskell le fait. */
     private readonly path: (path: string) => string = (p) => p,
+    private readonly exceptions: ChosenExceptions = new Map(),
   ) {}
 
   request<T = any>(command: string, args?: unknown): Promise<T> {
@@ -43,6 +86,7 @@ export class DapClient {
   }
 
   async start(adapterID: string, launch: Record<string, unknown>): Promise<void> {
+    this.adapter = adapterID;
     this.capabilities =
       (await this.request<P.Capabilities>('initialize', {
         clientID: 'triskell',
@@ -78,9 +122,8 @@ export class DapClient {
     switch (event) {
       case 'initialized': {
         for (const file of this.breakpoints.keys()) await this.syncBreakpoints(file, true).catch((e) => this.events.output(tr`Points d’arrêt refusés (${file}) : ${e.message}\n`, 'stderr'));
-        const filters = (this.capabilities.exceptionBreakpointFilters ?? []).filter((f) => f.default).map((f) => f.filter);
-        await this.request('setExceptionBreakpoints', { filters }).catch(() => {});
         this.configured = true;
+        await this.syncExceptions().catch(() => {});
         await this.request('configurationDone').catch(() => {});
         break;
       }
@@ -122,17 +165,27 @@ export class DapClient {
     }
   }
 
+  /** Applique le choix des exceptions, aussi en cours de session. */
+  async syncExceptions(): Promise<void> {
+    if (!this.configured) return;
+    const wanted = chosenExceptions(this.exceptions, this.adapter);
+    const offered = (this.capabilities.exceptionBreakpointFilters ?? []).map((f) => f.filter);
+    await this.request('setExceptionBreakpoints', { filters: offered.filter((f) => wanted.includes(f)) });
+  }
+
   async syncBreakpoints(file: string, initial = false): Promise<void> {
     if (!initial && !this.configured) return;
     const list = this.breakpoints.get(file) ?? [];
     const body = await this.request<P.SetBreakpointsResponse['body']>('setBreakpoints', {
       source: { path: file, name: file.split('/').pop() },
-      breakpoints: list.map(({ line, condition }) => ({ line, condition })),
+      breakpoints: list.map(({ line, condition, hitCondition, logMessage }) => ({ line, condition, hitCondition, logMessage })),
       lines: list.map((b) => b.line),
     });
     body.breakpoints.forEach((result, i) => {
       const bp = list[i];
       if (!bp) return;
+      // Message refusé, par exemple : l'adaptateur dit pourquoi.
+      if (!result.verified && result.message && bp.verified !== false) this.events.output(tr`Point d’arrêt ${file.split('/').pop()!}:${bp.line} : ${result.message}\n`, 'stderr');
       bp.verified = result.verified;
       if (result.line) bp.line = result.line;
     });

@@ -31,4 +31,4 @@ Pour les raccourcis Neovim ou Emacs, voir [Neovim et Emacs](neovim-emacs.md).
 | F9, F10, F11, Maj+F11 | point d'arrêt, pas à pas, entrer, sortir |
 | Ctrl+`+`, Ctrl+`-`, Ctrl+0, Ctrl+molette | taille du texte de la zone active : éditeur, barre latérale (arbre des fichiers) ou panneau inférieur (terminal). La molette agit sur la zone survolée |
 | Clic sur un numéro de ligne, ou à sa gauche | point d'arrêt (aussi : F9 ou clic droit dans le code) |
-| Maj+clic à gauche du numéro | point d'arrêt conditionnel |
+| Maj+clic ou clic droit à gauche du numéro | condition, N-ième passage ou message du point d'arrêt |

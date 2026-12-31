@@ -4,7 +4,7 @@ import { dirname, join, WINDOWS } from '../src/main/paths';
 import { beforeAll, expect, test as base, type TestContext } from 'vitest';
 import { debugPlan, type DebugRequest, preflight } from '../src/main/debug';
 import { Processes } from '../src/main/processes';
-import { type Breakpoints, DapClient, type DebugState } from '../src/shared/dap';
+import { type Breakpoints, chosenExceptions, type ChosenExceptions, DapClient, type DebugState, describeRule, HIT_CONDITION } from '../src/shared/dap';
 import { DEBUG_PYTHON, has, PERL, project, PYTEST_PATH, script, settings, sh, sleep, until } from './fixture';
 
 // Sessions indépendantes : lancées ensemble, chacune arrête ses propres processus.
@@ -21,13 +21,13 @@ beforeAll(() => {
   sh(root, 'go', 'test', '-c', '-gcflags=all=-N -l', '-o', out, '.');
 }, 180_000);
 
-async function session(ctx: TestContext, root: string, req: Omit<DebugRequest, 'name'>, breakpoints: Breakpoints) {
+async function session(ctx: TestContext, root: string, req: Omit<DebugRequest, 'name'>, breakpoints: Breakpoints, exceptions?: ChosenExceptions) {
   const plan = debugPlan(root, { ...settings(), tools: { python: DEBUG_PYTHON ?? '' } }, { name: 'test', ...req });
   // Hors Electron, les adaptateurs internes tournent sous Node, et viennent de dist/.
   if (req.language === 'perl') plan.spec.args = [join(__dirname, '..', 'dist', 'perl-dap.js')];
   const early: any[] = [];
   let client: DapClient | undefined;
-  const log = { output: '', states: [] as DebugState[], stops: 0, reason: '', top: { line: 0, name: '', id: 0, file: '' }, frames: [] as any[] };
+  const log = { output: '', states: [] as DebugState[], stops: 0, reason: '', text: '' as string | undefined, top: { line: 0, name: '', id: 0, file: '' }, frames: [] as any[] };
   const processes = new Processes((event, p) => {
     if (process.env.TRACE && event !== 'proc-exit') console.log('<', JSON.stringify(p).slice(0, 400));
     if (event === 'proc-message') client ? void client.receive(p.msg) : early.push(p.msg);
@@ -37,15 +37,16 @@ async function session(ctx: TestContext, root: string, req: Omit<DebugRequest, '
   const id = await processes.start(plan.spec);
   client = new DapClient((m) => (process.env.TRACE && console.log('>', JSON.stringify(m).slice(0, 400)), processes.send(id, m)), breakpoints, {
     state: (s) => log.states.push(s),
-    stopped: (frames, reason) => {
+    stopped: (frames, reason, text) => {
       log.frames = frames;
       log.top = { line: frames[0].line, name: frames[0].name, id: frames[0].id, file: frames[0].source?.path ?? '' };
       log.reason = reason;
+      log.text = text;
       log.stops++;
     },
     output: (t) => (log.output += t),
     breakpoints: () => {},
-  });
+  }, undefined, exceptions);
   early.forEach((m) => void client!.receive(m));
   const c = client;
   const started = c.start(plan.adapter, plan.launch);
@@ -60,8 +61,168 @@ async function session(ctx: TestContext, root: string, req: Omit<DebugRequest, '
     const list = await c.variables((await c.scopes(frame))[scope].variablesReference);
     return Object.fromEntries(list.map((v) => [v.name, v]));
   };
-  return { c, log, stop, vars, started, ended: () => until(() => c.state === 'ended', 'fin de session') };
+  /** Continue jusqu'à la fin ; rend ce que `note` dit de chaque arrêt, par défaut sa ligne. */
+  const play = async (note: () => unknown = () => log.top.line) => {
+    const seen: unknown[] = [];
+    while (true) {
+      await until(() => {
+        if (failure) throw failure;
+        return c.state === 'ended' || log.stops > seen.length;
+      }, `arrêt ou fin, après ${JSON.stringify(seen)}`);
+      if (log.stops === seen.length) return seen;
+      seen.push(await note());
+      await c.resume('continue');
+    }
+  };
+  return { c, log, stop, vars, started, play, ended: () => until(() => c.state === 'ended', 'fin de session') };
 }
+
+test('points d’arrêt : passages acceptés, résumé, exceptions par défaut', () => {
+  for (const ok of ['3', '==3', '>=3', '> 3', '<=3', '<3', '%3']) expect(HIT_CONDITION.test(ok), ok).toBe(true);
+  for (const no of ['', '0', 'trois', '-1', '!=3', '3 fois', '=3', '%0']) expect(HIT_CONDITION.test(no), no).toBe(false);
+  expect(describeRule({})).toBe('');
+  expect(describeRule({ condition: 'n > 1', hitCondition: '%3', logMessage: 'n={n}' })).toBe('si n > 1 · passage %3 · écrit « n={n} »');
+  expect(chosenExceptions(new Map(), 'perl')).toEqual(['uncaught']);
+  // Aucune cochée n'est pas « pas encore choisi ».
+  expect(chosenExceptions(new Map([['perl', []]]), 'perl')).toEqual([]);
+  expect(chosenExceptions(new Map(), 'inconnu')).toEqual([]);
+});
+
+test('client DAP : règles transmises, exceptions que l’adaptateur propose, refus expliqué une fois', async () => {
+  const sent: any[] = [];
+  let output = '';
+  const exceptions: ChosenExceptions = new Map([['python', ['raised', 'uncaught']]]);
+  const breakpoints: Breakpoints = new Map([['/a/x.py', [{ line: 2, condition: 'n', hitCondition: '3', logMessage: 'm' }, { line: 5 }]]]);
+  const client: DapClient = new DapClient((m: any) => {
+    sent.push(m);
+    const body = m.command === 'initialize' ? { exceptionBreakpointFilters: [{ filter: 'uncaught', label: '' }, { filter: 'autre', label: '', default: true }] }
+      : m.command === 'setBreakpoints' ? { breakpoints: [{ verified: false, message: 'message illisible' }, { verified: true, line: 6 }] } : {};
+    queueMicrotask(() => void client.receive({ type: 'response', request_seq: m.seq, success: true, body }));
+  }, breakpoints, { state: () => {}, stopped: () => {}, output: (t) => (output += t), breakpoints: () => {} }, undefined, exceptions);
+  const filters = () => sent.filter((m) => m.command === 'setExceptionBreakpoints').map((m) => m.arguments.filters);
+  // Avant que l'adaptateur soit prêt, rien ne part.
+  await client.syncExceptions();
+  expect(sent).toEqual([]);
+  await client.start('python', { request: 'launch' });
+  await client.receive({ type: 'event', event: 'initialized' });
+  expect(sent.find((m) => m.command === 'setBreakpoints').arguments.breakpoints).toEqual([{ line: 2, condition: 'n', hitCondition: '3', logMessage: 'm' }, { line: 5 }]);
+  expect(filters()).toEqual([['uncaught']]);
+  exceptions.set('python', []);
+  await client.syncExceptions();
+  expect(filters()).toEqual([['uncaught'], []]);
+  await client.syncBreakpoints('/a/x.py');
+  expect(output.match(/x\.py:2 : message illisible/g)).toHaveLength(1);
+  expect(breakpoints.get('/a/x.py')!.map((b) => [b.line, b.verified])).toEqual([[2, false], [6, true]]);
+  client.close();
+});
+
+testIf(PERL)('Perl : passages comptés, messages sans arrêt, première ligne comprise', async (ctx) => {
+  const { writeFileSync } = await import('node:fs');
+  const root = project();
+  const file = join(root, 'tours.pl');
+  writeFileSync(file, 'use strict;\nuse warnings;\nmy @liste = (4, 5);\nfor my $i (1 .. 8) {\n    my $r = $i * 2;\n    print "tour $i\\n";\n}\nprint "fin\\n";\n');
+  const run = (list: Breakpoints extends Map<string, infer L> ? L : never) => session(ctx, root, { language: 'perl', program: 'tours.pl' }, new Map([[file, list]]));
+  const a = await run([{ line: 5, hitCondition: '3' }, { line: 6, hitCondition: '%4' }, { line: 8, hitCondition: '2' }]);
+  expect(await a.play(async () => `${a.log.top.line} i=${(await a.vars()).$i.value}`)).toEqual(['5 i=3', '6 i=4', '6 i=8']);
+  // Seuls comptent les passages où la condition est vraie, même si les points d'arrêt sont renvoyés en route.
+  const b = await run([{ line: 6, condition: '$i > 2', hitCondition: '>=5' }, { line: 5, condition: '$i == 4' }]);
+  expect(await b.play(async () => {
+    await b.c.syncBreakpoints(file);
+    return `${b.log.top.line} i=${(await b.vars()).$i.value}`;
+  })).toEqual(['5 i=4', '6 i=7', '6 i=8']);
+  // La première ligne, où perl s'arrête de lui-même, suit les mêmes règles.
+  const c = await run([
+    { line: 3, logMessage: 'première {1 + 1}' },
+    { line: 5, condition: '$i == 2', logMessage: "l'appel {$i} : {@liste} {\\@liste} {undef} {{a => 1}->{a}} \\ accolade }" },
+    { line: 6, hitCondition: '8', logMessage: 'faute {die "aïe"} puis {$r}' },
+  ]);
+  expect(await c.play()).toEqual([]);
+  expect(c.log.output).toContain('première 2\n');
+  expect(c.log.output).toContain("l'appel 2 : 4 5 (2 éléments) undef 1 \\ accolade }\n");
+  expect(c.log.output.match(/l'appel/g)).toHaveLength(1);
+  expect(c.log.output).toContain('faute <aïe> puis 16\n');
+  const d = await run([{ line: 3, hitCondition: '2' }]);
+  expect(await d.play()).toEqual([]);
+});
+
+testIf(PERL)('Perl : arrêt sur les exceptions, toutes, fatales ou aucune, changé en route', async (ctx) => {
+  const { writeFileSync } = await import('node:fs');
+  const root = project();
+  const file = join(root, 'erreurs.pl');
+  writeFileSync(file, 'use strict;\nuse warnings;\nuse Carp;\nsub g {\n    my $ici = "la";\n    die "attrapee\\n";\n}\nsub h { croak "croquee" }\neval { g() };\neval { h() };\nprint "suite\\n";\nmy $z = 0;\nmy $k = 1 / $z;\n');
+  const run = (chosen?: string[], list: { line: number }[] = []) =>
+    session(ctx, root, { language: 'perl', program: 'erreurs.pl' }, new Map([[file, list]]), new Map(chosen ? [['perl', chosen]] : []));
+  const all = await run(['die']);
+  await all.stop(1);
+  expect(all.log).toMatchObject({ reason: 'exception', text: 'attrapee', top: { name: 'main::g', line: 6, file } });
+  expect((await all.vars()).$ici.value).toBe("'la'");
+  expect((await all.c.evaluate('"$ici !"', 1)).result).toBe("'la !'");
+  // Une erreur dans une expression n'arrête rien de plus.
+  await expect(all.c.evaluate('die "console"', 1)).rejects.toThrow('console');
+  await all.c.resume('continue');
+  await all.stop(2);
+  expect(all.log.text).toMatch(/^croquee at /);
+  // « croak » vient de Carp : la ligne montrée est celle qui l'appelle.
+  expect(all.log.frames.find((f) => f.presentationHint !== 'subtle')).toMatchObject({ name: 'main::h', line: 8 });
+  await all.c.resume('continue');
+  await all.stop(3);
+  expect(all.log).toMatchObject({ text: expect.stringMatching(/^Illegal division by zero/), top: { line: 13 } });
+  await all.c.resume('continue');
+  await all.ended();
+  // Par défaut : seulement celle qui arrête le programme.
+  const fatal = await run();
+  expect(await fatal.play(() => `${fatal.log.reason} ${fatal.log.top.line}`)).toEqual(['exception 13']);
+  const none = await run([]);
+  expect(await none.play()).toEqual([]);
+  expect(none.log.output).toContain('Illegal division by zero');
+  const exceptions: ChosenExceptions = new Map([['perl', ['die', 'uncaught']]]);
+  const changed = await session(ctx, root, { language: 'perl', program: 'erreurs.pl' }, new Map([[file, [{ line: 11 }]]]), exceptions);
+  expect(await changed.play(async () => {
+    if (changed.log.top.line === 11) {
+      exceptions.set('perl', []);
+      await changed.c.syncExceptions();
+    }
+    return changed.log.reason;
+  })).toEqual(['exception', 'exception', 'breakpoint']);
+});
+
+testIf(has('debugpy') && DEBUG_PYTHON)('Python : passages comptés, messages, exceptions au choix', async (ctx) => {
+  const { writeFileSync } = await import('node:fs');
+  const root = project();
+  const file = join(root, 'tours.py');
+  writeFileSync(file, 'for i in range(1, 9):\n    r = i * 2\n    print("tour", i)\ntry:\n    raise ValueError("attrapee")\nexcept ValueError:\n    pass\nraise KeyError("fin")\n');
+  const run = (chosen: string[] | undefined, list: Breakpoints extends Map<string, infer L> ? L : never) =>
+    session(ctx, root, { language: 'python', program: file }, new Map([[file, list]]), new Map(chosen ? [['python', chosen]] : []));
+  const [a, b] = await Promise.all([
+    run([], [{ line: 2, hitCondition: '3' }, { line: 3, hitCondition: '%4' }, { line: 7, logMessage: 'i vaut {i}, r vaut {r}' }]),
+    run(['raised'], []),
+  ]);
+  const [stops, raised] = await Promise.all([
+    a.play(async () => `${a.log.top.line} i=${(await a.vars()).i.value}`),
+    b.play(() => `${b.log.reason} ${b.log.top.line} ${b.log.text}`),
+  ]);
+  expect(stops).toEqual(['2 i=3', '3 i=4', '3 i=8']);
+  expect(a.log.output).toContain('i vaut 8, r vaut 16');
+  expect(raised[0]).toMatch(/^exception 5 .*ValueError/);
+  expect(raised.at(-1)).toMatch(/^exception 8 .*KeyError/);
+  const fatal = await run(undefined, []);
+  expect((await fatal.play()).every((line) => line === 8)).toBe(true);
+  expect(fatal.log.stops).toBeGreaterThan(0);
+});
+
+testIf(has('dlv'))('Go : passages comptés, message, panic au choix (Delve)', async (ctx) => {
+  const { writeFileSync } = await import('node:fs');
+  const root = project();
+  const file = join(root, 'main.go');
+  writeFileSync(file, 'package main\n\nimport "fmt"\n\nfunc main() {\n\tfor i := 1; i < 9; i++ {\n\t\tr := i * 2\n\t\tfmt.Println("tour", i, r)\n\t}\n\tvar m map[string]int\n\tm["a"] = 1\n}\n');
+  const run = (chosen: string[] | undefined, list: Breakpoints extends Map<string, infer L> ? L : never) =>
+    session(ctx, root, { language: 'go', program: file }, new Map([[file, list]]), new Map(chosen ? [['go', chosen]] : []));
+  const a = await run([], [{ line: 7, hitCondition: '3' }, { line: 8, condition: 'i > 6', logMessage: 'i vaut {i}' }]);
+  expect(await a.play(async () => `${a.log.top.line} i=${(await a.vars()).i.value}`)).toEqual(['7 i=3']);
+  expect(a.log.output.match(/i vaut \d/g)).toEqual(['i vaut 7', 'i vaut 8']);
+  const b = await run(undefined, []);
+  expect(await b.play(() => b.log.reason)).toEqual(['exception']);
+});
 
 testIf(PERL)('Perl : module chargé tard, condition, variables, pile, pas à pas, évaluation', async (ctx) => {
   const root = project();
