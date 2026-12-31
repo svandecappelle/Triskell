@@ -6,6 +6,7 @@ import { headingId, linkTarget } from '../shared/markdown';
 import { api, basename, folderOf, isUntitled, shownPath } from './context';
 import type { Doc } from './editor-group';
 import { cleanError, h, icon } from './ui';
+import { tr } from '../shared/i18n';
 
 const MAX_TEXT = 1_000_000;
 /** Au-delà, un bloc de code reste sans couleurs. */
@@ -80,7 +81,7 @@ interface Picture {
 
 export class MarkdownPreview {
   private readonly body = h('article', {});
-  readonly element = h('div', { class: 'markdown', tabIndex: 0, hidden: true, role: 'document', ariaLabel: 'Aperçu Markdown' }, this.body);
+  readonly element = h('div', { class: 'markdown', tabIndex: 0, hidden: true, role: 'document', ariaLabel: tr`Aperçu Markdown` }, this.body);
   onWeb: (url: string) => void = () => {};
   onFile: (path: string, anchor?: string) => void = () => {};
   private doc?: Doc;
@@ -158,7 +159,7 @@ export class MarkdownPreview {
       const content = await this.build(doc);
       if (doc === this.doc) this.body.replaceChildren(content);
     } catch (e) {
-      if (doc === this.doc) this.body.replaceChildren(h('p', { class: 'error-text' }, `Aperçu impossible : ${cleanError(e)}`));
+      if (doc === this.doc) this.body.replaceChildren(h('p', { class: 'error-text' }, tr`Aperçu impossible : ${cleanError(e)}`));
     }
     if (doc === this.doc) {
       const { pending } = this;
@@ -177,7 +178,7 @@ export class MarkdownPreview {
 
   private async build(doc: Doc): Promise<DocumentFragment> {
     const text = doc.model.getValue();
-    if (text.length > MAX_TEXT) throw new Error('fichier trop long (plus d’un million de caractères)');
+    if (text.length > MAX_TEXT) throw new Error(tr`fichier trop long (plus d’un million de caractères)`);
     const content = toFragment(text);
     for (const link of content.querySelectorAll('a[href]')) {
       const target = this.target(link.getAttribute('href')!);
@@ -198,9 +199,9 @@ export class MarkdownPreview {
     if (/^data:image\//i.test(source)) return;
     img.removeAttribute('src');
     const target = this.target(source);
-    if (target?.kind === 'web') return img.replaceWith(missing(img, 'Image du web, non chargée', target.url));
+    if (target?.kind === 'web') return img.replaceWith(missing(img, tr`Image du web, non chargée`, target.url));
     if (target?.kind !== 'file' || !folderOf(target.path)) {
-      return img.replaceWith(missing(img, isUntitled(this.doc!.path) ? 'Enregistrez le fichier pour voir ses images' : 'Image hors du projet, non chargée'));
+      return img.replaceWith(missing(img, isUntitled(this.doc!.path) ? tr`Enregistrez le fichier pour voir ses images` : tr`Image hors du projet, non chargée`));
     }
     const { path } = target;
     used.add(path);
@@ -209,7 +210,7 @@ export class MarkdownPreview {
       const added: Picture = {
         loading: api.readImage(path).then((url) => void (added.url = url), (e) => {
           const reason = cleanError(e);
-          added.error = `${reason.startsWith('ENOENT') ? 'Image introuvable' : reason} : ${shownPath(path)}`;
+          added.error = tr`${reason.startsWith('ENOENT') ? tr`Image introuvable` : reason} : ${shownPath(path)}`;
         }),
       };
       this.pictures.set(path, (picture = added));

@@ -5,6 +5,7 @@ import { entryAt, type HurlEntry, type HurlStep, parseHurl } from '../shared/hur
 import { activeFolder, api, folderOf, isUntitled, on, pathOf } from './context';
 import type { EditorArea } from './editor';
 import { cleanError, h, icon, toast } from './ui';
+import { oneDecimal, tr } from '../shared/i18n';
 
 const VARIABLE: monaco.languages.IMonarchLanguageRule = [/\{\{.*?\}\}/, 'variable'];
 const NEXT: monaco.languages.IMonarchLanguageRule = [/^###.*$/, 'keyword', '@popall'];
@@ -147,19 +148,19 @@ export class HttpRun {
   }
 }
 
-const bytes = (n: number) => (n < 1000 ? `${n} o` : n < 1e6 ? `${(n / 1000).toFixed(1).replace('.', ',')} ko` : `${(n / 1e6).toFixed(1).replace('.', ',')} Mo`);
-const duration = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1).replace('.', ',')} s`);
+const bytes = (n: number) => (n < 1000 ? tr`${n} o` : n < 1e6 ? tr`${oneDecimal(n / 1000)} ko` : tr`${oneDecimal(n / 1e6)} Mo`);
+const duration = (ms: number) => (ms < 1000 ? `${ms} ms` : `${oneDecimal(ms / 1000)} s`);
 
 /** Volet d'un côté de l'éditeur qui montre une réponse. */
 export class HttpPane {
   /** Ligne du fichier à montrer. */
   onLine: (line: number) => void = () => {};
-  private readonly steps = h('div', { class: 'http-steps', role: 'listbox', ariaLabel: 'Appels' });
+  private readonly steps = h('div', { class: 'http-steps', role: 'listbox', ariaLabel: tr`Appels` });
   private readonly bar = h('div', { class: 'http-bar' });
   private readonly note = h('div', { class: 'http-note' });
   private readonly host = h('div', { class: 'editor-host monaco-component', hidden: true });
   private readonly details = h('div', { class: 'http-details', tabIndex: 0 });
-  readonly element = h('div', { class: 'http', hidden: true, role: 'document', ariaLabel: 'Réponse HTTP' }, this.steps, this.bar, this.note, this.host, this.details);
+  readonly element = h('div', { class: 'http', hidden: true, role: 'document', ariaLabel: tr`Réponse HTTP` }, this.steps, this.bar, this.note, this.host, this.details);
   private editor?: monaco.editor.IStandaloneCodeEditor;
   private font: monaco.editor.IEditorOptions = {};
   private run?: HttpRun;
@@ -223,18 +224,18 @@ export class HttpPane {
       a && h('strong', { class: statusClass(a.status) }, `${a.status} ${a.reason}`.trim()),
       a && h('span', { class: 'http-figures' }, `${duration(a.ms)} · ${bytes(a.size)}`),
       h('span', { class: 'http-url', title: `${a?.method ?? x.method} ${a?.url ?? x.url}` }, `${a?.method ?? x.method} ${a?.url ?? x.url}`),
-      checks && choice(checks.checks.length ? `Vérifications ${checks.checks.length - wrong}/${checks.checks.length}` : 'Valeurs', 'checks', wrong ? 'wrong' : ''),
-      a && choice('Contenu', 'body'),
-      a && choice('En-têtes', 'headers'),
-      !run.ended && h('button', { onclick: run.stop }, 'Annuler'),
+      checks && choice(checks.checks.length ? tr`Vérifications ${checks.checks.length - wrong}/${checks.checks.length}` : tr`Valeurs`, 'checks', wrong ? 'wrong' : ''),
+      a && choice(tr`Contenu`, 'body'),
+      a && choice(tr`En-têtes`, 'headers'),
+      !run.ended && h('button', { onclick: run.stop }, tr`Annuler`),
     ].filter((e) => !!e));
     const { redirects = [], incomplete } = a ?? {};
     const notes = [
       // Le volet montre déjà l'erreur quand il n'y a pas de réponse.
       a && x.error,
-      redirects.length && `Après ${redirects.length} redirection${redirects.length > 1 ? 's' : ''}, depuis ${redirects[0].url}`,
-      incomplete && !x.error && `Réponse incomplète : ${incomplete}`,
-      step && step.tries > 1 && `${step.tries} essais`,
+      redirects.length && tr`Après ${redirects.length} redirection${redirects.length > 1 ? 's' : ''}, depuis ${redirects[0].url}`,
+      incomplete && !x.error && tr`Réponse incomplète : ${incomplete}`,
+      step && step.tries > 1 && tr`${step.tries} essais`,
     ].filter((n) => !!n);
     this.note.hidden = !notes.length;
     this.note.classList.toggle('error-text', !!a && !!x.error);
@@ -261,7 +262,7 @@ export class HttpPane {
       const [name, kind] = x.step?.skipped ? ['debug-step-over', ''] : x.state === 'waiting' ? ['circle-large-outline', ''] : x.state === 'running' ? ['loading', 'codicon-modifier-spin'] : x.failed ? ['error', 'm-error'] : ['pass', 'm-pass'];
       const pick = () => run.choose(x);
       return h('div', { class: `row ${x === shown ? 'selected' : ''} ${x.state === 'waiting' ? 'waiting' : ''}`, role: 'option', ariaSelected: String(x === shown), tabIndex: 0, title: `${x.method} ${x.url}`, onclick: pick, onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && pick() },
-        icon(name, kind), h('span', {}, `${x.method} ${x.url}`), h('small', {}, x.step?.skipped ? 'passé' : x.state === 'waiting' ? (ended ? 'non lancé' : '') : x.answer ? `${x.answer.status} · ${duration(x.answer.ms)}` : ''));
+        icon(name, kind), h('span', {}, `${x.method} ${x.url}`), h('small', {}, x.step?.skipped ? tr`passé` : x.state === 'waiting' ? (ended ? tr`non lancé` : '') : x.answer ? `${x.answer.status} · ${duration(x.answer.ms)}` : ''));
     }));
     this.steps.scrollTop = top;
     this.steps.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
@@ -269,22 +270,22 @@ export class HttpPane {
 
   private describeChecks({ checks, captures }: HurlStep): HTMLElement[] {
     return [
-      ...checks.map((c) => h('div', { class: 'row check', tabIndex: 0, title: 'Voir la ligne', onclick: () => this.onLine(c.line), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && this.onLine(c.line) },
+      ...checks.map((c) => h('div', { class: 'row check', tabIndex: 0, title: tr`Voir la ligne`, onclick: () => this.onLine(c.line), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && this.onLine(c.line) },
         icon(c.ok ? 'pass' : 'error', c.ok ? 'm-pass' : 'm-error'), h('span', {}, c.text), c.detail && h('small', {}, c.detail))),
-      ...(captures.length ? list('Valeurs retenues', captures) : []),
+      ...(captures.length ? list(tr`Valeurs retenues`, captures) : []),
     ];
   }
 
   private describe({ answer, error, state, step }: HttpExchange, headers: boolean): HTMLElement[] {
-    if (step?.skipped) return [h('p', { class: 'hint' }, 'Appel passé : « skip: true ».')];
-    if (state === 'waiting') return [h('p', { class: 'hint' }, this.run!.ended ? 'Cet appel n’a pas été lancé.' : 'Cet appel attend les précédents.')];
-    if (state === 'running') return [h('p', { class: 'hint' }, icon('loading', 'codicon-modifier-spin'), ' En attente de la réponse…')];
+    if (step?.skipped) return [h('p', { class: 'hint' }, tr`Appel passé : « skip: true ».`)];
+    if (state === 'waiting') return [h('p', { class: 'hint' }, this.run!.ended ? tr`Cet appel n’a pas été lancé.` : tr`Cet appel attend les précédents.`)];
+    if (state === 'running') return [h('p', { class: 'hint' }, icon('loading', 'codicon-modifier-spin'), tr` En attente de la réponse…`)];
     if (!answer) return [h('p', { class: 'hint error-text' }, error)];
-    if (!headers) return [h('p', { class: 'hint' }, answer.size ? `Contenu binaire (${headerOf(answer.headers, 'content-type') ?? 'type inconnu'}), non affiché.` : 'Réponse sans contenu.')];
+    if (!headers) return [h('p', { class: 'hint' }, answer.size ? tr`Contenu binaire (${headerOf(answer.headers, 'content-type') ?? tr`type inconnu`}), non affiché.` : tr`Réponse sans contenu.`)];
     return [
-      ...list('Réponse', answer.headers),
-      ...(answer.redirects.length ? list('Redirections', answer.redirects.map((r) => [String(r.status), r.url])) : []),
-      ...list('Requête envoyée', answer.sent),
+      ...list(tr`Réponse`, answer.headers),
+      ...(answer.redirects.length ? list(tr`Redirections`, answer.redirects.map((r) => [String(r.status), r.url])) : []),
+      ...list(tr`Requête envoyée`, answer.sent),
     ];
   }
 }
@@ -315,18 +316,18 @@ export class HttpClient {
     const provide = (language: string, lenses: (model: monaco.editor.ITextModel) => monaco.languages.CodeLens[]) => monaco.languages.registerCodeLensProvider(selector(language), {
       provideCodeLenses: (model) => ({ lenses: this.folder(model)?.trusted ? lenses(model) : [], dispose: () => {} }),
     });
-    provide('http', (model) => parseHttp(model.getValue()).requests.map(({ line }) => lens(model, line, '$(play) Envoyer', 'Envoyer cette requête (Ctrl+Entrée)')));
+    provide('http', (model) => parseHttp(model.getValue()).requests.map(({ line }) => lens(model, line, tr`$(play) Envoyer`, tr`Envoyer cette requête (Ctrl+Entrée)`)));
     provide('hurl', (model) => {
       const { entries } = parseHurl(model.getValue());
       return entries.flatMap(({ line }, i) => [
-        ...(!i && entries.length > 1 ? [lens(model, line, '$(run-all) Tout lancer', 'Lancer tous les appels du fichier, jusqu’au premier échec', entries.length)] : []),
-        lens(model, line, i ? '$(play) Lancer jusqu’ici' : '$(play) Lancer', i ? 'Lancer les appels du début du fichier à celui-ci (Ctrl+Entrée)' : 'Lancer cet appel seul (Ctrl+Entrée)', i + 1),
+        ...(!i && entries.length > 1 ? [lens(model, line, tr`$(run-all) Tout lancer`, tr`Lancer tous les appels du fichier, jusqu’au premier échec`, entries.length)] : []),
+        lens(model, line, i ? tr`$(play) Lancer jusqu’ici` : tr`$(play) Lancer`, i ? tr`Lancer les appels du début du fichier à celui-ci (Ctrl+Entrée)` : tr`Lancer cet appel seul (Ctrl+Entrée)`, i + 1),
       ]);
     });
     editors.eachGroup((group) => {
       group.response.onLine = (line) => editors.revealSource(group.active!.path, line);
       group.editor.addAction({
-        id: 'triskell.http.send', label: 'Envoyer la requête HTTP', contextMenuGroupId: 'navigation', contextMenuOrder: 0, precondition: 'editorLangId == http || editorLangId == hurl',
+        id: 'triskell.http.send', label: tr`Envoyer la requête HTTP`, contextMenuGroupId: 'navigation', contextMenuOrder: 0, precondition: 'editorLangId == http || editorLangId == hurl',
         keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter], run: () => this.sendAtCursor(),
       });
     });
@@ -341,7 +342,7 @@ export class HttpClient {
   sendAtCursor(): void {
     const { editor, focused } = this.editors;
     const model = editor.getModel();
-    if (!focused.active?.doc || !isHttp(model)) return toast('Ouvrez d’abord un fichier .http ou .hurl');
+    if (!focused.active?.doc || !isHttp(model)) return toast(tr`Ouvrez d’abord un fichier .http ou .hurl`);
     this.start(model!, editor.getPosition()?.lineNumber ?? 1);
   }
 
@@ -364,7 +365,7 @@ export class HttpClient {
     if (model.getLanguageId() === 'hurl') {
       const file = parseHurl(text);
       const last = count ?? file.entries.indexOf(entryAt(file, line)!) + 1;
-      if (!last && !file.error) return toast('Aucune requête sous le curseur');
+      if (!last && !file.error) return toast(tr`Aucune requête sous le curseur`);
       const entries: Pick<HurlEntry, 'method' | 'address'>[] = file.error ? [{ method: '', address: '' }] : file.entries.slice(0, last);
       const run = new HttpRun(entries.map((e) => Object.assign(new HttpExchange(e.method, e.address), { state: 'waiting' as const })), !file.error, stop);
       this.running.set(id, run);
@@ -373,7 +374,7 @@ export class HttpClient {
       return;
     }
     const request = requestAt(parseHttp(text), line);
-    if (!request) return toast('Aucune requête sous le curseur');
+    if (!request) return toast(tr`Aucune requête sous le curseur`);
     const exchange = new HttpExchange(request.method, request.url);
     const run = new HttpRun([exchange], false, stop);
     this.editors.showResponse(path, run);

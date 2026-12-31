@@ -4,6 +4,7 @@ import type { DbOverview, DbResult, DbServer, DbTable, Task } from '../shared/ty
 import { commandWords, docker, type Engine, inspect, namedAfter, programTask } from './docker';
 import { exec } from './exec';
 import { slash } from './paths';
+import { tr } from '../shared/i18n';
 
 const PAGE = 200;
 const MAX_ROWS = 1000;
@@ -29,8 +30,8 @@ export interface DbAccess {
 function configured({ commands }: DbAccess, server: string): string[] | undefined {
   if (!Object.hasOwn(commands, server)) return undefined;
   const argv = commandWords(commands[server], `databases.${server}`);
-  if (!argv.length) throw new Error(`Réglages : « databases.${server} » est vide`);
-  if (argv.some((a) => /^postgres(ql)?:\/\//.test(a))) throw new Error(`Réglages : dans « databases.${server} », remplacez l’adresse par les options -h, -p et -U de psql`);
+  if (!argv.length) throw new Error(tr`Réglages : « databases.${server} » est vide`);
+  if (argv.some((a) => /^postgres(ql)?:\/\//.test(a))) throw new Error(tr`Réglages : dans « databases.${server} », remplacez l’adresse par les options -h, -p et -U de psql`);
   return argv;
 }
 
@@ -58,7 +59,7 @@ export async function dbServers(access: DbAccess, ...roots: string[]): Promise<D
 /** `FETCH_COUNT` : sinon psql garde tout le résultat en mémoire avant d'écrire. */
 async function query(access: DbAccess, server: string, db: string, sql: string): Promise<{ columns: string[]; rows: (string | null)[][] }> {
   const command = configured(access, server);
-  if (!command && !/^[a-z\d][\w.-]*$/i.test(server)) throw new Error(`Conteneur invalide : ${server}`);
+  if (!command && !/^[a-z\d][\w.-]*$/i.test(server)) throw new Error(tr`Conteneur invalide : ${server}`);
   const stop = new AbortController();
   let size = 0;
   const watch = (text: string) => {
@@ -68,11 +69,11 @@ async function query(access: DbAccess, server: string, db: string, sql: string):
   // Une commande des réglages peut passer par « podman exec » ou « ssh », qui perdent l'environnement : la session est réglée en SQL.
   const r = command
     ? await exec(command[0], [...command.slice(1), '-X', '-w', ...options, '-c', Object.entries(SESSION).map(([k, v]) => `set ${k} = ${v}`).join('; '), '-c', sql], { signal: stop.signal, onStdout: watch, env: { PGCLIENTENCODING: 'UTF8', PGCONNECT_TIMEOUT: '5' } }).catch((e) => {
-      if (e.code === 'ENOENT') throw new Error(`« ${command[0]} », demandé par le réglage « databases.${server} », est introuvable sur cette machine`);
+      if (e.code === 'ENOENT') throw new Error(tr`« ${command[0]} », demandé par le réglage « databases.${server} », est introuvable sur cette machine`);
       throw e;
     })
     : await docker(access.engine, ['exec', '-i', server, 'sh', '-c', PSQL, 'sh', READ_ONLY, ...options, '-c', sql], stop.signal, watch);
-  if (stop.signal.aborted) throw new Error('Résultat trop volumineux : ajoutez LIMIT, ou choisissez moins de colonnes');
+  if (stop.signal.aborted) throw new Error(tr`Résultat trop volumineux : ajoutez LIMIT, ou choisissez moins de colonnes`);
   if (r.code) throw new Error(explain(r.stderr));
   const [columns = [], ...rows] = parseCsv(r.stdout);
   return { columns, rows: rows.map((row) => row.map((v) => (v === NULL ? null : v))) };
@@ -80,11 +81,11 @@ async function query(access: DbAccess, server: string, db: string, sql: string):
 
 function explain(error: string): string {
   const text = error.trim().replace(/^(psql: error: |ERROR: +)/, '');
-  if (/lock timeout/.test(text)) return 'Table verrouillée par une transaction en cours : elle sera lisible quand le test l’aura terminée.';
-  if (/read-only transaction/.test(text)) return `Cette vue est en lecture seule : pour modifier la base, ouvrez psql.\n${text}`;
-  if (/statement timeout/.test(text)) return 'Requête arrêtée après 10 secondes.';
-  if (/no password supplied/.test(text)) return `Mot de passe absent : mettez-le dans le fichier de psql, ~/.pgpass.\n${text}`;
-  return text || 'psql n’a pas répondu';
+  if (/lock timeout/.test(text)) return tr`Table verrouillée par une transaction en cours : elle sera lisible quand le test l’aura terminée.`;
+  if (/read-only transaction/.test(text)) return tr`Cette vue est en lecture seule : pour modifier la base, ouvrez psql.\n${text}`;
+  if (/statement timeout/.test(text)) return tr`Requête arrêtée après 10 secondes.`;
+  if (/no password supplied/.test(text)) return tr`Mot de passe absent : mettez-le dans le fichier de psql, ~/.pgpass.\n${text}`;
+  return text || tr`psql n’a pas répondu`;
 }
 
 const tables = (rows: string) => `select n.nspname, c.relname, c.relkind, ${rows},
@@ -121,7 +122,7 @@ export async function dbRows(access: DbAccess, server: string, db: string, table
 /** Requête saisie : seules les premières lignes sont affichées. */
 export async function dbQuery(access: DbAccess, server: string, db: string, sql: string): Promise<DbResult> {
   // psql lirait une commande à lui, comme « \! ».
-  if (sql.trimStart().startsWith('\\')) throw new Error('Les commandes de psql, comme \\d, se tapent dans psql');
+  if (sql.trimStart().startsWith('\\')) throw new Error(tr`Les commandes de psql, comme \\d, se tapent dans psql`);
   const text = sql.replace(/[\s;]+$/, '');
   // Limitée par PostgreSQL lui-même. Un commentaire final ne doit pas cacher la parenthèse.
   const limited = /^(\s|--.*\n|\/\*[\s\S]*?\*\/)*(select|with|values|table)\b/i.test(text) ? `select * from (\n${text}\n) requete limit ${MAX_ROWS + 1}` : text;

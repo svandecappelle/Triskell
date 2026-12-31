@@ -5,6 +5,7 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { join, tmpdir, WINDOWS } from '../main/paths';
 import { spawn, stopTree } from '../main/spawn';
 import helper from './helper.pl';
+import { tr } from '../shared/i18n';
 
 const PROMPT = / {2}DB<+\d+>+ $/;
 const quote = (s: string) => `'${s.replace(/[\\']/g, '\\$&').replace(/\r?\n/g, ' ')}'`;
@@ -34,7 +35,7 @@ export class PerlAdapter {
       this.send({ seq: ++this.seq, type: 'response', request_seq: msg.seq, command: msg.command, success, body, message });
     try {
       const fn = (this.commands as Record<string, (a: any) => unknown>)[msg.command];
-      if (!fn) throw new Error(`Commande non prise en charge : ${msg.command}`);
+      if (!fn) throw new Error(tr`Commande non prise en charge : ${msg.command}`);
       const body: any = await fn(msg.arguments ?? {});
       const after = body?.after;
       respond(true, after ? undefined : body);
@@ -70,8 +71,8 @@ export class PerlAdapter {
     },
     scopes: (a: any) => ({
       scopes: [
-        { name: 'Variables lexicales', variablesReference: a.frameId, expensive: false },
-        { name: 'Globales', variablesReference: 999, expensive: true },
+        { name: tr`Variables lexicales`, variablesReference: a.frameId, expensive: false },
+        { name: tr`Globales`, variablesReference: 999, expensive: true },
       ],
     }),
     variables: async (a: any) => ({ variables: await this.variables(a.variablesReference) }),
@@ -82,7 +83,7 @@ export class PerlAdapter {
     stepOut: () => this.resume('r'),
     pause: () => {
       // perl -d ne s'interrompt que par un signal, que Windows n'a pas.
-      if (WINDOWS) throw new Error('Pause impossible en Perl sous Windows : posez un point d’arrêt, il sera pris en compte au prochain arrêt');
+      if (WINDOWS) throw new Error(tr`Pause impossible en Perl sous Windows : posez un point d’arrêt, il sera pris en compte au prochain arrêt`);
       this.pausing = true;
       this.child?.kill('SIGINT');
     },
@@ -118,17 +119,17 @@ export class PerlAdapter {
       this.event('output', { category: 'stderr', output });
     });
     const failed = new Promise<never>((_, reject) => {
-      child.on('error', (e) => reject(new Error(`Impossible de lancer Perl : ${e.message}`)));
+      child.on('error', (e) => reject(new Error(tr`Impossible de lancer Perl : ${e.message}`)));
       child.on('close', (code) => {
-        reject(new Error(errors.trim() || 'Le programme s’est arrêté au démarrage'));
+        reject(new Error(errors.trim() || tr`Le programme s’est arrêté au démarrage`));
         this.finish(code);
       });
     });
     failed.catch(() => {});
     await Promise.race([ready, failed]);
     this.stopped = true;
-const loaded = await this.command(`print {$DB::OUT} do($ENV{TRISKELL_HELPER}) ? "\\x01ok\\x02" : "Erreur : $@ $!"`);
-    if (!loaded.includes('\x01ok')) throw new Error(`Débogueur Perl indisponible. ${loaded.trim()}`);
+const loaded = await this.command(`print {$DB::OUT} do($ENV{TRISKELL_HELPER}) ? "\\x01ok\\x02" : "${tr`Erreur : `}$@ $!"`);
+    if (!loaded.includes('\x01ok')) throw new Error(tr`Débogueur Perl indisponible. ${loaded.trim()}`);
     this.event('initialized');
     await this.configurationDone;
     return {
@@ -167,8 +168,8 @@ const loaded = await this.command(`print {$DB::OUT} do($ENV{TRISKELL_HELPER}) ? 
   /** Envoie une commande au débogueur arrêté et attend l'invite suivante. */
   private command(line: string): Promise<string> {
     const run = this.queue.then(() => {
-      if (this.ended) throw new Error('Programme terminé');
-      if (!this.stopped) throw new Error('Le programme est en cours d’exécution');
+      if (this.ended) throw new Error(tr`Programme terminé`);
+      if (!this.stopped) throw new Error(tr`Le programme est en cours d’exécution`);
       const answer = this.nextPrompt();
       this.socket!.write(`${line}\n`);
       return answer;
@@ -180,12 +181,12 @@ const loaded = await this.command(`print {$DB::OUT} do($ENV{TRISKELL_HELPER}) ? 
   private async query(call: string): Promise<any> {
     const text = await this.command(call);
     const match = /\x01([^\x02]*)\x02/.exec(text);
-    if (!match) throw new Error(text.trim().split('\n')[0].replace(/ at \(eval \d+\).*/, '') || 'Pas de réponse de Perl');
+    if (!match) throw new Error(text.trim().split('\n')[0].replace(/ at \(eval \d+\).*/, '') || tr`Pas de réponse de Perl`);
     return JSON.parse(match[1]);
   }
 
   private resume(command: string): { after: () => void } {
-    if (!this.stopped) throw new Error('Le programme est déjà en cours d’exécution');
+    if (!this.stopped) throw new Error(tr`Le programme est déjà en cours d’exécution`);
     return { after: () => this.go(command) };
   }
 
@@ -215,7 +216,7 @@ const loaded = await this.command(`print {$DB::OUT} do($ENV{TRISKELL_HELPER}) ? 
     if (!this.stopped) {
       // perl5db n'écoute qu'à l'arrêt : appliqué au prochain arrêt.
       this.dirty.add(file);
-      return { breakpoints: a.breakpoints.map((b: any) => ({ verified: false, line: b.line, message: 'Actif au prochain arrêt' })) };
+      return { breakpoints: a.breakpoints.map((b: any) => ({ verified: false, line: b.line, message: tr`Actif au prochain arrêt` })) };
     }
     const lines = await this.sendBreakpoints(file);
     return { breakpoints: a.breakpoints.map((b: any, i: number) => ({ verified: lines[i] > 0, line: lines[i] || b.line })) };
@@ -255,7 +256,7 @@ const loaded = await this.command(`print {$DB::OUT} do($ENV{TRISKELL_HELPER}) ? 
   }
 
   private async evaluate(a: any): Promise<unknown> {
-    if ((a.frameId ?? 1) !== 1) throw new Error('Perl n’évalue des expressions que dans la fonction en haut de la pile');
+    if ((a.frameId ?? 1) !== 1) throw new Error(tr`Perl n’évalue des expressions que dans la fonction en haut de la pile`);
     const expression = String(a.expression).replace(/\r?\n/g, ' ').trim();
     const v = await this.query(`$Triskell::DB::r = [ do { ${expression} } ]; Triskell::DB::result($Triskell::DB::r)`);
     return { result: v.value, type: v.type, variablesReference: v.variablesReference };

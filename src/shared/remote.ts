@@ -1,4 +1,6 @@
 /** Adresse d'un dossier distant : ssh://hôte/chemin, où l'hôte est celui qu'on donnerait à ssh (utilisateur@machine:port). */
+import { tr } from './i18n';
+
 export interface RemoteFolder {
   host: string;
   path: string;
@@ -7,7 +9,7 @@ export interface RemoteFolder {
 export function forwardTarget(text: string): { target: string; host: string; port: number } {
   const [, host = 'localhost', digits] = /^(?:([a-z\d][\w.-]*):)?(\d{1,5})$/i.exec(text.trim()) ?? [];
   const port = Number(digits);
-  if (!(port > 0 && port < 65536)) throw new Error(`Port invalide : « ${text} ». Exemples : 8080, ou 172.18.0.2:8080`);
+  if (!(port > 0 && port < 65536)) throw new Error(tr`Port invalide : « ${text} ». Exemples : 8080, ou 172.18.0.2:8080`);
   return { target: host === 'localhost' ? String(port) : `${host}:${port}`, host, port };
 }
 
@@ -20,7 +22,7 @@ export function parseRemote(uri: string): RemoteFolder | null {
 /** Arguments de ssh qui désignent l'hôte. Une adresse qui commencerait par « - » serait lue comme une option. */
 export function sshTarget(host: string): string[] {
   const m = /^(?:([\w.][\w.@+\\-]*)@)?(?:([\w.][\w.-]*)|\[([\da-fA-F:.]+(?:%[\w.-]+)?)\])(?::(\d{1,5}))?$/.exec(host);
-  if (!m) throw new Error(`Adresse SSH invalide : ${host}`);
+  if (!m) throw new Error(tr`Adresse SSH invalide : ${host}`);
   const [, user, name, ipv6, port] = m;
   return [...(port ? ['-p', port] : []), `${user ? `${user}@` : ''}${name ?? ipv6}`];
 }

@@ -1,5 +1,6 @@
 /** Dossiers et fichiers récents : ce que garde state.json, et ce que montre le menu Fichier. */
 import { existsSync } from 'node:fs';
+import { tr } from '../shared/i18n';
 import { parseRemote } from '../shared/remote';
 import type { RecentTarget } from '../shared/types';
 import { basename, homedir } from './paths';
@@ -44,14 +45,14 @@ export function recentItems(state: RecentState, current: string | null, home = h
   return {
     folders: recentFolders(state).filter((p) => p !== current).map((folder) => {
       const remote = parseRemote(folder);
-      return { label: label(remote ? `${remote.path}${names(folder)} [SSH : ${remote.host}]` : short(folder) + names(folder)), target: { folder } };
+      return { label: label(remote ? tr`${remote.path}${names(folder)} [SSH : ${remote.host}]` : short(folder) + names(folder)), target: { folder } };
     }),
     files: state.recentFiles.filter((f) => available(f.folder, f.path)).map(({ folder, path }) => {
       const remote = parseRemote(folder);
       const root = remote?.path ?? folder;
       const other = others(folder).find((p) => path.startsWith(`${p}/`));
       const name = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : other ? `${basename(other)}/${path.slice(other.length + 1)}` : path;
-      const where = folder === current ? '' : ` — ${basename(root) || root}${remote ? ` [SSH : ${remote.host}]` : ''}`;
+      const where = folder === current ? '' : ` — ${basename(root) || root}${remote ? tr` [SSH : ${remote.host}]` : ''}`;
       return { label: label(name + where), target: { folder, file: path } };
     }),
   };

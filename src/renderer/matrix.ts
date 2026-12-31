@@ -1,7 +1,8 @@
 /** Le secret : un message, deux pilules, une pluie de code, puis un thème de plus. */
 import { h } from './ui';
+import { tr } from '../shared/i18n';
 
-const TEXT = 'Réveille-toi, développeur…\nLa compilation te surveille.\nSuis le lapin blanc.';
+const TEXT = tr`Réveille-toi, développeur…\nLa compilation te surveille.\nSuis le lapin blanc.`;
 const SIZE = 18;
 const FONT = `${SIZE - 2}px 'JetBrains Mono', 'DejaVu Sans Mono', monospace`;
 const still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -149,8 +150,8 @@ function choose(): Promise<boolean> {
     const { element, close } = stage('wake');
     const finish = (red: boolean) => (clearInterval(timer), close(), resolve(red));
     const text = h('p', { ariaLabel: TEXT });
-    const red = h('button', { class: 'pill red', onclick: () => finish(true) }, 'Voir le code');
-    const blue = h('button', { class: 'pill blue', onclick: () => finish(false) }, 'Revenir au travail');
+    const red = h('button', { class: 'pill red', onclick: () => finish(true) }, tr`Voir le code`);
+    const blue = h('button', { class: 'pill blue', onclick: () => finish(false) }, tr`Revenir au travail`);
     const pills = h('div', { class: 'pills', hidden: true }, red, blue);
     element.append(h('div', {}, text, pills));
     let shown = still.matches ? TEXT.length : 0;

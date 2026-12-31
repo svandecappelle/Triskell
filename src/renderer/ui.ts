@@ -1,4 +1,5 @@
 import { fuzzyScore } from '../shared/text';
+import { tr } from '../shared/i18n';
 
 type Child = Node | string | null | undefined | false;
 type Props = Record<string, any>;
@@ -39,7 +40,7 @@ const toasts = h('div', { class: 'toasts', role: 'status' });
 export function toast(message: string, kind: 'info' | 'error' = 'info', action?: { label: string; run: () => void }): void {
   if (kind === 'error') logError(message);
   if (!toasts.isConnected) document.body.append(toasts);
-  const el = h('div', { class: `toast ${kind}` }, h('span', {}, message), action && h('button', { onclick: () => (el.remove(), action.run()) }, action.label), iconButton('close', 'Fermer', () => el.remove()));
+  const el = h('div', { class: `toast ${kind}` }, h('span', {}, message), action && h('button', { onclick: () => (el.remove(), action.run()) }, action.label), iconButton('close', tr`Fermer`, () => el.remove()));
   toasts.append(el);
   setTimeout(() => el.remove(), action ? 30_000 : kind === 'error' ? 10_000 : 4000);
 }
@@ -96,14 +97,14 @@ export function pick(placeholder: string, source: PickItem[] | Promise<PickItem[
     const render = () => {
       shown = options.free && !items.length ? [] : fuzzy(input.value, items).slice(0, 100);
       // La saisie exacte reste possible quand elle ressemble à un élément.
-      if (options.free && shown.length && input.value && !items.some((i) => i.label === input.value)) shown[options.free === 'first' ? 'unshift' : 'push']({ label: input.value, detail: 'tel quel', value: input.value });
+      if (options.free && shown.length && input.value && !items.some((i) => i.label === input.value)) shown[options.free === 'first' ? 'unshift' : 'push']({ label: input.value, detail: tr`tel quel`, value: input.value });
       active = input.value ? 0 : Math.max(0, shown.findIndex((i) => i.value === options.selected));
       list.replaceChildren(
         ...shown.map((item) =>
           h('div', { class: 'pick-item', role: 'option', onmousedown: (e: MouseEvent) => (e.preventDefault(), finish(item.value)) },
             item.icon && icon(item.icon), h('span', {}, item.label), item.detail && h('small', {}, item.detail)),
         ),
-        ...(loading ? [h('p', { class: 'hint' }, 'Recherche en cours…')] : !shown.length && !options.free ? [h('p', { class: 'hint' }, 'Aucun résultat')] : []),
+        ...(loading ? [h('p', { class: 'hint' }, tr`Recherche en cours…`)] : !shown.length && !options.free ? [h('p', { class: 'hint' }, tr`Aucun résultat`)] : []),
       );
       highlight();
     };

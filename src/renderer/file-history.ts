@@ -5,6 +5,7 @@ import { basename } from './context';
 import type { EditorArea } from './editor';
 import { ago, type Repository } from './git';
 import { attempt, h, iconButton, toast } from './ui';
+import { tr } from '../shared/i18n';
 
 /** Peu de commits d'abord : la première comparaison n'attend pas la lecture de tout l'historique. */
 const PAGE = 20;
@@ -17,7 +18,7 @@ export async function compareVersions(editors: EditorArea, { git, status }: Repo
   const name = status.files.find((f) => f.path === own && f.from)?.from ?? own;
   let limit = PAGE;
   let versions: GitVersion[] = await git.gitVersionsOf(name, limit);
-  if (!versions.length) return toast('Ce fichier n’a pas encore d’historique Git');
+  if (!versions.length) return toast(tr`Ce fichier n’a pas encore d’historique Git`);
   const head = await git.gitContent('HEAD', name);
 
   const oldest = () => at === versions.length - 1 && versions.length < limit;
@@ -59,13 +60,13 @@ export async function compareVersions(editors: EditorArea, { git, status }: Repo
       button.disabled = disabled;
       return button;
     };
-    const renamed = version && version.change.from !== version.change.path ? ` · renommé depuis ${version.change.from}` : '';
-    const label = version ? `${version.hash.slice(0, 7)} · ${version.author}, ${ago(version.time)} · ${version.subject}${renamed}` : 'Vos modifications, par rapport au dernier commit';
+    const renamed = version && version.change.from !== version.change.path ? tr` · renommé depuis ${version.change.from}` : '';
+    const label = version ? `${version.hash.slice(0, 7)} · ${version.author}, ${ago(version.time)} · ${version.subject}${renamed}` : tr`Vos modifications, par rapport au dernier commit`;
     bar.replaceChildren(
-      arrow('arrow-left', 'Version plus ancienne', 1, oldest()),
-      arrow('arrow-right', 'Version plus récente', -1, at === newest),
+      arrow('arrow-left', tr`Version plus ancienne`, 1, oldest()),
+      arrow('arrow-right', tr`Version plus récente`, -1, at === newest),
       h('span', { class: 'version', title: label }, label), h('span', { class: 'spacer' }),
-      ...(version ? [h('small', {}, `${at + 1} sur ${versions.length}${versions.length < limit ? '' : '+'}`), h('button', { onclick: () => onCommit(version) }, 'Voir le commit')] : []));
+      ...(version ? [h('small', {}, tr`${at + 1} sur ${versions.length}${versions.length < limit ? '' : '+'}`), h('button', { onclick: () => onCommit(version) }, tr`Voir le commit`)] : []));
   };
   await show(at, true);
 }

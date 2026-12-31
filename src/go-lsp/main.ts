@@ -4,6 +4,7 @@ import { encodeMessage, MessageDecoder } from '../shared/framing';
 import { RpcClient } from '../shared/rpc';
 import { checkPackage, checkProject } from './check';
 import { Analyzer, type Answer, byteOffset, format, type NavigateAction } from './analyze';
+import { tr } from '../shared/i18n';
 
 const [, , go, helperSources] = process.argv;
 const rpc = new RpcClient((msg) => process.stdout.write(encodeMessage(msg)));
@@ -132,7 +133,7 @@ function answer<T>(method: string, empty: T, handler: (file: string, text: strin
         // Sans message, une complétion en panne ressemble à une complétion vide.
         if (method === 'textDocument/completion' && !told.has(message)) {
           told.add(message);
-          rpc.notify('window/showMessage', { type: 1, message: `Complétion impossible : ${message.split('\n').slice(0, 4).join('\n')}` });
+          rpc.notify('window/showMessage', { type: 1, message: tr`Complétion impossible : ${message.split('\n').slice(0, 4).join('\n')}` });
         }
       }
       throw e;
@@ -162,13 +163,13 @@ answer('textDocument/codeAction', [], async (file, text, { textDocument: { uri }
         const { start } = d.range;
         const member = new RegExp(`^${unknown}\\.([\\p{L}_][\\p{L}\\p{N}_]*)`, 'u').exec(text.split('\n')[start.line].slice(start.character))?.[1];
         const fixes = member ? await analyzer.importFixes(file, texts(), unknown, member) : [];
-        for (const f of fixes) actions.push({ title: `Importer "${f.path}"`, kind: 'quickfix', diagnostics: [d], isPreferred: fixes.length === 1, edit: edit(f.edit) });
+        for (const f of fixes) actions.push({ title: tr`Importer "${f.path}"`, kind: 'quickfix', diagnostics: [d], isPreferred: fixes.length === 1, edit: edit(f.edit) });
       }
       const unused = /^("[^"]+") imported(?: as ([^\s]+))? and not used/.exec(d.message);
       if (unused) {
         // « imported as » cite aussi le nom d'un paquet importé sans alias.
         const e = (unused[2] && (await analyzer.removeImport(file, texts(), `${unused[2]} ${unused[1]}`))) || (await analyzer.removeImport(file, texts(), unused[1]));
-        if (e) actions.push({ title: `Retirer l’import ${unused[1]}`, kind: 'quickfix', diagnostics: [d], isPreferred: true, edit: edit(e) });
+        if (e) actions.push({ title: tr`Retirer l’import ${unused[1]}`, kind: 'quickfix', diagnostics: [d], isPreferred: true, edit: edit(e) });
       }
     }
   }
@@ -178,8 +179,8 @@ answer('textDocument/codeAction', [], async (file, text, { textDocument: { uri }
       rpc.notify('window/showMessage', { type: 2, message: error.message });
       return { edit: undefined, doubts: [] };
     });
-    if (doubts.length) rpc.notify('window/showMessage', { type: 2, message: `Plusieurs paquets possibles, à choisir avec Ctrl+. sur le nom : ${doubts.join(' ; ')}` });
-    if (e) actions.push({ title: 'Organiser les imports', kind: 'source.organizeImports', edit: edit(e) });
+    if (doubts.length) rpc.notify('window/showMessage', { type: 2, message: tr`Plusieurs paquets possibles, à choisir avec Ctrl+. sur le nom : ${doubts.join(' ; ')}` });
+    if (e) actions.push({ title: tr`Organiser les imports`, kind: 'source.organizeImports', edit: edit(e) });
   }
   return actions;
 });
@@ -198,7 +199,7 @@ answer('textDocument/rename', null, async (file, text, p) => {
   const before = texts();
   const r = await navigate('rename', file, text, p);
   // Les positions ne valent que pour le texte analysé.
-  if ([...texts()].some(([f, t]) => before.has(f) && before.get(f) !== t)) throw new Error('Le texte a changé pendant le renommage : recommencez');
+  if ([...texts()].some(([f, t]) => before.has(f) && before.get(f) !== t)) throw new Error(tr`Le texte a changé pendant le renommage : recommencez`);
   const changes: Record<string, object[]> = {};
   for (const l of r.locations ?? []) (changes[uriOf(l.file)] ??= []).push({ range: l.range, newText: p.newName });
   for (const message of r.warnings ?? []) rpc.notify('window/showMessage', { type: 2, message });

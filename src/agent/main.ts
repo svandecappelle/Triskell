@@ -11,6 +11,7 @@ import { encodeLine, jsonLines } from '../shared/json-lines';
 import type { Settings } from '../shared/types';
 import { serverPorts } from './ports';
 import { trash } from './trash';
+import { tr } from '../shared/i18n';
 
 /** Sans nouvelle de l'IDE, le poste a disparu sans fermer la connexion. */
 const SILENCE = 10 * 60_000;
@@ -29,14 +30,14 @@ const { methods, control } = createWorkspace({
   runDir,
 });
 
-const meter = new LoadMeter('Agent Triskell');
+const meter = new LoadMeter(tr`Agent Triskell`);
 const home = (path: string) => path.replace(/^~(?=\/|$)/, homedir());
 const own = {
   ping: () => null,
   /** Chemin réel d'un dossier. */
   folder(path: string): string {
     const real = realpath(home(path));
-    if (!statSync(real).isDirectory()) throw new Error(`Ce n’est pas un dossier : ${path}`);
+    if (!statSync(real).isDirectory()) throw new Error(tr`Ce n’est pas un dossier : ${path}`);
     return real;
   },
   async subfolders(path: string): Promise<{ path: string; names: string[] }> {
@@ -73,7 +74,7 @@ const alive = () => {
 
 async function answer({ id, method, args }: AgentRequest): Promise<void> {
   try {
-    if (!Object.hasOwn(table, method)) throw new Error(`Méthode inconnue : ${method}`);
+    if (!Object.hasOwn(table, method)) throw new Error(tr`Méthode inconnue : ${method}`);
     // JSON change « undefined » en null dans une liste.
     send({ id, result: await table[method](...args.map((a) => a ?? undefined)) });
   } catch (e) {

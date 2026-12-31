@@ -6,6 +6,7 @@ import { isAbsolute, onWindows, withSlashes, workspace } from './context';
 import type { Group } from './editor-group';
 import { type Host, type Mode, suggesting } from './keymap';
 import { h } from './ui';
+import { tr } from '../shared/i18n';
 
 // monaco-vim ne décrit pas cette partie de son interface.
 const api = (VimMode as any).Vim;
@@ -22,7 +23,7 @@ interface Params {
 }
 type Cm = { side?: Vim; state: { vim?: { insertMode: boolean } }; editor: Group['editor'] };
 
-const NAMES: Record<string, string> = { normal: 'NORMAL', insert: 'INSERTION', replace: 'REMPLACEMENT', visual: 'VISUEL', linewise: 'VISUEL LIGNE', blockwise: 'VISUEL BLOC' };
+const NAMES: Record<string, string> = { normal: 'NORMAL', insert: tr`INSERTION`, replace: tr`REMPLACEMENT`, visual: tr`VISUEL`, linewise: tr`VISUEL LIGNE`, blockwise: tr`VISUEL BLOC` };
 
 /** Registre « + » (et « * ») : le presse-papiers du système. */
 const register = {
@@ -213,8 +214,8 @@ export class Vim implements Mode {
   private notify(text: string): void {
     clearTimeout(this.timer);
     this.note.textContent = text.trim()
-      .replace(/^Not an editor command ":(.*)"$/s, 'Commande inconnue : $1')
-      .replace(/^Invalid regex: /, 'Expression invalide : ');
+      .replace(/^Not an editor command ":(.*)"$/s, tr`Commande inconnue : $1`)
+      .replace(/^Invalid regex: /, tr`Expression invalide : `);
     this.timer = window.setTimeout(() => (this.note.textContent = ''), 6000);
   }
 

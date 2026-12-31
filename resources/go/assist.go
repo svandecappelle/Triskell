@@ -250,7 +250,7 @@ func builtinSignature(label string, active int) *signature {
 // unresolved cherche les paquets utilisés sans être importés, et l'inverse.
 func unresolved(req request) assistance {
 	if _, err := parser.ParseFile(token.NewFileSet(), "", req.Overlay[req.File], parser.SkipObjectResolution); err != nil {
-		return assistance{Error: "Le fichier contient une erreur de syntaxe : corrigez-la avant d’organiser les imports"}
+		return assistance{Error: tr("Le fichier contient une erreur de syntaxe : corrigez-la avant d’organiser les imports")}
 	}
 	s := newSession(req)
 	_, file, info := s.analyze()

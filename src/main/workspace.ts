@@ -25,6 +25,7 @@ import { locate, projectTasks, goDownload } from './tasks';
 import { commandCoverage, testTask, TestRunner } from './testing';
 import { installTool, resolveTool, toolStatus } from './tools';
 import { watchTree } from './watch';
+import { tr } from '../shared/i18n';
 
 export type Emit = <K extends keyof MainEvents>(event: K, payload: MainEvents[K]) => void;
 export interface WorkspaceHost {
@@ -64,19 +65,19 @@ export function createWorkspace(host: WorkspaceHost) {
 
   /** Les dossiers ouverts, le principal d'abord. */
   const everywhere = () => {
-    if (!projects.length) throw new Error('Aucun dossier ouvert');
+    if (!projects.length) throw new Error(tr`Aucun dossier ouvert`);
     return projects;
   };
   /** `at` : un des dossiers ouverts ; par défaut le principal. */
   const project = (at?: string) => {
     const found = at === undefined ? everywhere()[0] : everywhere().find((p) => p.root === at);
-    if (!found) throw new Error('Ce dossier n’est pas ouvert');
+    if (!found) throw new Error(tr`Ce dossier n’est pas ouvert`);
     return found;
   };
   /** Outils, Git, tests et exécution peuvent lancer du code du projet : dossier approuvé exigé. */
   const trusted = (at?: string) => {
     const found = project(at);
-    if (!found.trusted) throw new Error('Dossier non approuvé : fonction désactivée');
+    if (!found.trusted) throw new Error(tr`Dossier non approuvé : fonction désactivée`);
     return found;
   };
   const trustedRoot = (at?: string) => trusted(at).root;
@@ -94,16 +95,16 @@ export function createWorkspace(host: WorkspaceHost) {
     const real = realpath(base);
     // Le même dossier dans les deux cas : un lien ne mène pas d'un projet à l'autre.
     if (projects.some((f) => files.isInside(f.root, real) && files.isInside(f.root, p))) return p;
-    throw new Error('Écriture refusée : fichier hors des dossiers ouverts');
+    throw new Error(tr`Écriture refusée : fichier hors des dossiers ouverts`);
   };
 
   /** Fichier envoyé par une requête : un lien ne le fait pas sortir des dossiers ouverts. */
   const bodyFile = (from: string, name: string) => {
-    if (!from) throw new Error(`Enregistrez d’abord le fichier de requêtes : « ${name} » se cherche à côté de lui`);
+    if (!from) throw new Error(tr`Enregistrez d’abord le fichier de requêtes : « ${name} » se cherche à côté de lui`);
     const path = resolve(dirname(from), name);
-    if (!existsSync(path)) throw new Error(`Fichier introuvable : ${name}`);
+    if (!existsSync(path)) throw new Error(tr`Fichier introuvable : ${name}`);
     const real = realpath(path);
-    if (!everywhere().some((f) => files.isInside(f.root, real))) throw new Error(`Envoi refusé : « ${name} » est hors des dossiers ouverts`);
+    if (!everywhere().some((f) => files.isInside(f.root, real))) throw new Error(tr`Envoi refusé : « ${name} » est hors des dossiers ouverts`);
     return real;
   };
 
@@ -111,10 +112,10 @@ export function createWorkspace(host: WorkspaceHost) {
 
   async function goHelper<T>(path: string, unsaved: Record<string, string>, use: (analyzer: Analyzer, open: Map<string, string>) => Promise<T>): Promise<T> {
     const at = everywhere().find((p) => files.isInside(p.root, path));
-    if (!at) throw new Error('Ce fichier est hors des dossiers ouverts');
+    if (!at) throw new Error(tr`Ce fichier est hors des dossiers ouverts`);
     const r = trustedRoot(at.root);
     const go = resolveTool('go', settings(r), r);
-    if (!go) throw new Error(missingServers(r, settings(r)).go ?? 'Go est introuvable');
+    if (!go) throw new Error(missingServers(r, settings(r)).go ?? tr`Go est introuvable`);
     const open = new Map(Object.entries(unsaved).filter(([f]) => f.endsWith('.go')));
     if (!open.has(path)) open.set(path, readFileSync(path, 'utf8'));
     return use(new Analyzer(go, join(resourcesDir(), 'go')), open);
@@ -146,7 +147,7 @@ export function createWorkspace(host: WorkspaceHost) {
     /** Un fichier Markdown choisit ses images : il n'en fait lire aucune hors des dossiers ouverts. */
     readImage(path: string): Promise<string> {
       const p = resolve(path);
-      if (!everywhere().some((f) => files.isInside(f.root, p))) throw new Error('Image hors des dossiers ouverts');
+      if (!everywhere().some((f) => files.isInside(f.root, p))) throw new Error(tr`Image hors des dossiers ouverts`);
       return files.readImage(p);
     },
     writeFile: (path: string, text: string, expected?: number) => files.writeText(writable(path), text, expected),
@@ -176,7 +177,7 @@ export function createWorkspace(host: WorkspaceHost) {
     lspMissing: (at?: string) => missingServers(trustedRoot(at), settings(at)),
     async lspStart(id: string, at?: string): Promise<number> {
       const found = serverSpecs(trustedRoot(at), settings(at)).find((s) => s.server.id === id);
-      if (!found) throw new Error(`Serveur indisponible : ${id}`);
+      if (!found) throw new Error(tr`Serveur indisponible : ${id}`);
       return processes.start(found.spec, id);
     },
     async debugStart(req: DebugRequest, at?: string) {
@@ -275,7 +276,7 @@ export function createWorkspace(host: WorkspaceHost) {
       trusted(at);
       const all = parseHttp(text);
       const request = requestAt(all, line);
-      if (!request) throw new Error('Aucune requête à cet endroit du fichier');
+      if (!request) throw new Error(tr`Aucune requête à cet endroit du fichier`);
       // Sans prototype : « {{constructor}} » reste une variable inconnue.
       const variables: Record<string, string> = Object.assign(Object.create(null), Object.fromEntries(Object.entries(settings(at).httpVariables).map(([k, v]) => [k, String(v)])), all.variables);
       return stoppable(id, (signal) => sendHttp(request, { ...all, variables }, (name) => bodyFile(path, name), signal));
@@ -320,7 +321,7 @@ export function createWorkspace(host: WorkspaceHost) {
     gitCherryPick: async (at: string, hash: string) => git.cherryPick(await gitRoot(at), hash),
     gitRevert: async (at: string, hash: string) => git.revert(await gitRoot(at), hash),
     gitBranches: async (at: string) => git.branches(await gitRoot(at)),
-    gitCheckout: async (at: string, branch: string, remote: boolean, carry = false) => carried(await gitRoot(at), carry, `Avant de passer sur ${branch}`, (root) => (remote ? git.checkoutRemote : git.checkout)(root, branch)),
+    gitCheckout: async (at: string, branch: string, remote: boolean, carry = false) => carried(await gitRoot(at), carry, tr`Avant de passer sur ${branch}`, (root) => (remote ? git.checkoutRemote : git.checkout)(root, branch)),
     gitCreateBranch: async (at: string, branch: string, from?: string) => git.createBranch(await gitRoot(at), branch, from),
     gitRenameBranch: async (at: string, from: string, to: string) => git.renameBranch(await gitRoot(at), from, to),
     gitDeleteBranch: async (at: string, branch: string, force: boolean) => git.deleteBranch(await gitRoot(at), branch, force),
@@ -328,7 +329,7 @@ export function createWorkspace(host: WorkspaceHost) {
     gitRemotes: async (at: string) => git.remotes(await gitRoot(at)),
     gitAddRemote: async (at: string, url: string) => git.addRemote(await gitRoot(at), url),
     gitFetch: async (at: string) => git.fetch(await gitRoot(at)),
-    gitPull: async (at: string, mode?: 'ff' | 'merge' | 'rebase', carry = false) => carried(await gitRoot(at), carry, 'Avant la récupération', (root) => git.pull(root, mode)),
+    gitPull: async (at: string, mode?: 'ff' | 'merge' | 'rebase', carry = false) => carried(await gitRoot(at), carry, tr`Avant la récupération`, (root) => git.pull(root, mode)),
     gitPush: async (at: string) => git.push(await gitRoot(at)),
     gitFinish: async (at: string, action: 'continue' | 'abort') => git.finish(await gitRoot(at), action),
     gitResolve: async (at: string, path: string, side: 'current' | 'incoming') => git.resolve(await gitRoot(at), path, side),
@@ -354,7 +355,7 @@ export function createWorkspace(host: WorkspaceHost) {
   const dbAccess = () => ({ engine: containerEngine(), commands: settings(trustedRoot()).databases });
   const gitRoot = async (at: string) => {
     const s = await git.status(trustedRoot(at));
-    if (!s.repo) throw new Error('Ce dossier n’est pas un dépôt Git');
+    if (!s.repo) throw new Error(tr`Ce dossier n’est pas un dépôt Git`);
     return s.root;
   };
 
@@ -398,7 +399,7 @@ export function createWorkspace(host: WorkspaceHost) {
     termPrepare(id: number, task?: Task, at?: string): { cwd: string; script?: string } {
       const folder = trustedRoot(task?.folder ?? at);
       const cwd = task?.cwd ?? folder;
-      if (!existsSync(cwd)) throw new Error(`Dossier introuvable : ${cwd}`);
+      if (!existsSync(cwd)) throw new Error(tr`Dossier introuvable : ${cwd}`);
       if (!host.runDir) return terms.set(id, { cwd }), { cwd };
       const pidFile = join(host.runDir, `${id}.pid`);
       const script = join(host.runDir, `${id}.sh`);

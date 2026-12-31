@@ -23,6 +23,7 @@ const events: Record<keyof MainEvents, true> = {
 };
 
 contextBridge.exposeInMainWorld('triskell', {
+  locale: process.argv.find((a) => a.startsWith('--triskell-lang='))?.split('=')[1],
   call: (method: string, args: unknown[]) => ipcRenderer.invoke('call', method, args),
   on: (event: string, callback: (payload: unknown) => void) => {
     if (Object.hasOwn(events, event)) ipcRenderer.on(event, (_e, payload) => callback(payload));

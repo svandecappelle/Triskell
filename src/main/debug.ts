@@ -5,6 +5,7 @@ import type { ProcSpec } from './processes';
 import { exec } from './exec';
 import { goEnv, nodeProcess } from './servers';
 import { resolveTool } from './tools';
+import { tr } from '../shared/i18n';
 
 export interface DebugPlan {
   adapter: string;
@@ -47,7 +48,7 @@ export function debugPlan(root: string, settings: Settings, req: DebugRequest): 
   switch (req.language) {
     case 'go': {
       const dlv = resolveTool('dlv', settings, root);
-      if (!dlv) throw new Error('Delve n’est pas installé : ouvrez « Outils de langage » pour l’ajouter');
+      if (!dlv) throw new Error(tr`Delve n’est pas installé : ouvrez « Outils de langage » pour l’ajouter`);
       const go = resolveTool('go', settings, root);
       const pkg = program.endsWith('.go') ? dirname(program) : program;
       const temp = binaryDir();
@@ -59,7 +60,7 @@ export function debugPlan(root: string, settings: Settings, req: DebugRequest): 
     }
     case 'python': {
       const debugpy = resolveTool('debugpy', settings, root);
-      if (!debugpy) throw new Error('debugpy n’est pas installé : ouvrez « Outils de langage » pour l’ajouter');
+      if (!debugpy) throw new Error(tr`debugpy n’est pas installé : ouvrez « Outils de langage » pour l’ajouter`);
       const python = resolveTool('python', settings, root);
       return {
         adapter: 'python',
@@ -117,9 +118,9 @@ export async function preflight(plan: DebugPlan): Promise<void> {
   const [python] = plan.launch.python as string[];
   const r = await exec(python, ['-c', 'import ctypes'], { cwd: '/' });
   if (r.code === 0) return;
-  if (!r.stderr.includes('_ctypes')) throw new Error(`${python} ne démarre pas : ${r.stderr.trim().split('\n').pop()}`);
+  if (!r.stderr.includes('_ctypes')) throw new Error(tr`${python} ne démarre pas : ${r.stderr.trim().split('\n').pop()}`);
   throw new Error(
-    `Débogage impossible avec ${python} : ce Python a été compilé sans le module ctypes. ` +
-      'Installez libffi-dev puis recompilez-le (pyenv install --force), ou choisissez un autre interpréteur dans les réglages (tools.python).',
+    tr`Débogage impossible avec ${python} : ce Python a été compilé sans le module ctypes. ` +
+      tr`Installez libffi-dev puis recompilez-le (pyenv install --force), ou choisissez un autre interpréteur dans les réglages (tools.python).`,
   );
 }

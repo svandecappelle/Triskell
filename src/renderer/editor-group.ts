@@ -6,6 +6,7 @@ import { HttpPane, type HttpRun } from './http';
 import { MarkdownPreview } from './markdown';
 import { type Merge, MergePanes } from './merge';
 import { attempt, contextMenu, h, icon, iconButton } from './ui';
+import { tr } from '../shared/i18n';
 
 /** Fichier ouvert, partagé par tous ses onglets. */
 export interface Doc {
@@ -36,7 +37,7 @@ export interface Tab {
 export const isMarkdown = (doc: Doc) => doc.model.getLanguageId() === 'markdown';
 export const previewKey = (path: string) => `aperçu:${path}`;
 export const responseKey = (path: string) => `réponse:${path}`;
-export const tabTitle = (t: Tab) => t.diff?.title ?? (t.preview ? `Aperçu : ${titleOf(t.path)}` : t.response ? `Réponse : ${titleOf(t.path)}` : `${titleOf(t.path)}${t.merge ? ' (conflit)' : ''}`);
+export const tabTitle = (t: Tab) => t.diff?.title ?? (t.preview ? tr`Aperçu : ${titleOf(t.path)}` : t.response ? tr`Réponse : ${titleOf(t.path)}` : `${titleOf(t.path)}${t.merge ? tr` (conflit)` : ''}`);
 
 export class Group {
   readonly element: HTMLElement;
@@ -48,16 +49,16 @@ export class Group {
   tabs: Tab[] = [];
   active?: Tab;
   private readonly tabBar = h('div', { class: 'tabs', role: 'tablist' });
-  private readonly splitButton = iconButton('split-horizontal', 'Partager l’éditeur en deux (Ctrl+\\)', () => (this.area.focus(this), this.area.split()));
-  private readonly previewButton = iconButton('open-preview', 'Aperçu Markdown à côté : afficher ou fermer (Ctrl+Maj+M)', () => this.togglePreview());
-  private readonly sourceButton = iconButton('go-to-file', 'Revenir au texte Markdown (Ctrl+Maj+M)', () => this.togglePreview());
+  private readonly splitButton = iconButton('split-horizontal', tr`Partager l’éditeur en deux (Ctrl+\\)`, () => (this.area.focus(this), this.area.split()));
+  private readonly previewButton = iconButton('open-preview', tr`Aperçu Markdown à côté : afficher ou fermer (Ctrl+Maj+M)`, () => this.togglePreview());
+  private readonly sourceButton = iconButton('go-to-file', tr`Revenir au texte Markdown (Ctrl+Maj+M)`, () => this.togglePreview());
   // monaco-component : les menus de Monaco s'attachent ici, hors de .monaco-editor, et y prennent leurs couleurs.
   private readonly codeHost = h('div', { class: 'editor-host monaco-component' });
   private readonly diffBar = h('div', { class: 'diff-bar', hidden: true });
   private readonly diffHost = h('div', { class: 'editor-host monaco-component', hidden: true });
   private readonly empty = h('div', { class: 'empty' },
     h('h1', {}, 'Triskell'),
-    h('p', {}, 'Ctrl+P pour ouvrir un fichier, Ctrl+Maj+P pour toutes les commandes.'));
+    h('p', {}, tr`Ctrl+P pour ouvrir un fichier, Ctrl+Maj+P pour toutes les commandes.`));
   private readonly bpDecorations: monaco.editor.IEditorDecorationsCollection;
   private readonly currentLine: monaco.editor.IEditorDecorationsCollection;
 
@@ -111,7 +112,7 @@ export class Group {
     const showHint = (line: number) => {
       if (line === hinted) return;
       hinted = line;
-      hint.set(line ? [{ range: new monaco.Range(line, 1, line, 1), options: { glyphMarginClassName: 'bp bp-hint', glyphMarginHoverMessage: { value: 'Cliquer : point d’arrêt (F9). Maj+clic : avec une condition' } } }] : []);
+      hint.set(line ? [{ range: new monaco.Range(line, 1, line, 1), options: { glyphMarginClassName: 'bp bp-hint', glyphMarginHoverMessage: { value: tr`Cliquer : point d’arrêt (F9). Maj+clic : avec une condition` } } }] : []);
     };
     this.editor.onMouseMove((e) => {
       const line = onNumber(e) || (e.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN && this.path && languageOf(this.path)) ? (e.target.position?.lineNumber ?? 0) : 0;
@@ -121,13 +122,13 @@ export class Group {
     this.editor.onMouseDown(() => showHint(0));
     const action = (id: string, label: string, order: number, run: (line: number) => unknown) =>
       this.editor.addAction({ id, label, contextMenuGroupId: '8_debug', contextMenuOrder: order, precondition: 'editorLangId == go || editorLangId == python || editorLangId == perl', run: (e) => void run(e.getPosition()!.lineNumber) });
-    action('triskell.breakpoint', 'Ajouter ou retirer un point d’arrêt (F9)', 1, (line) => area.toggleBreakpoint(line));
-    action('triskell.condition', 'Point d’arrêt avec condition…', 2, (line) => area.editCondition(line));
-    this.editor.addAction({ id: 'triskell.reveal', label: 'Afficher dans l’explorateur', contextMenuGroupId: 'navigation', contextMenuOrder: 10, run: () => area.onReveal() });
+    action('triskell.breakpoint', tr`Ajouter ou retirer un point d’arrêt (F9)`, 1, (line) => area.toggleBreakpoint(line));
+    action('triskell.condition', tr`Point d’arrêt avec condition…`, 2, (line) => area.editCondition(line));
+    this.editor.addAction({ id: 'triskell.reveal', label: tr`Afficher dans l’explorateur`, contextMenuGroupId: 'navigation', contextMenuOrder: 10, run: () => area.onReveal() });
     const generate = (what: 'test' | 'implement', label: string, order: number) =>
       this.editor.addAction({ id: `triskell.go.${what}`, label, contextMenuGroupId: '1_modification', contextMenuOrder: order, precondition: 'editorLangId == go', run: () => area.onGenerate(what) });
-    generate('test', 'Générer un test de la fonction', 10);
-    generate('implement', 'Implémenter une interface…', 11);
+    generate('test', tr`Générer un test de la fonction`, 10);
+    generate('implement', tr`Implémenter une interface…`, 11);
     this.editor.onDidChangeModelContent(() => this.trackBreakpoints());
     this.editor.onDidChangeCursorPosition(() => {
       if (area.focused === this) area.onCursor();
@@ -251,7 +252,7 @@ export class Group {
           class: `tab ${t === this.active ? 'active' : ''} ${t.doc && this.area.isDirty(t.doc) ? 'dirty' : ''}`,
           role: 'tab',
           ariaSelected: String(t === this.active),
-          title: isUntitled(t.path) ? `${titleOf(t.path)}, pas encore enregistré` : shownPath(t.path),
+          title: isUntitled(t.path) ? tr`${titleOf(t.path)}, pas encore enregistré` : shownPath(t.path),
           draggable: true,
           onclick: () => this.show(t),
           onmousedown: (e: MouseEvent) => e.button === 1 && (e.preventDefault(), void this.area.requestClose(t, this)),
@@ -267,8 +268,8 @@ export class Group {
           t.preview && icon('open-preview'),
           t.response && icon('globe'),
           h('span', {}, tabTitle(t)),
-          h('span', { class: 'dot', title: 'Non enregistré' }),
-          iconButton('close', 'Fermer', () => void this.area.requestClose(t, this)),
+          h('span', { class: 'dot', title: tr`Non enregistré` }),
+          iconButton('close', tr`Fermer`, () => void this.area.requestClose(t, this)),
         ),
       ),
     );
@@ -282,13 +283,13 @@ export class Group {
       return this.tabs.length > 1 && gone().length ? [{ label, run: () => void this.area.requestCloseAll(gone(), this) }] : [];
     };
     contextMenu(e, [
-      ...(tab.doc ? [{ label: 'Ouvrir aussi de l’autre côté', run: () => void this.area.openAside(tab.path) }] : []),
-      ...(this.area.isSplit || this.tabs.length > 1 ? [{ label: 'Déplacer de l’autre côté', run: () => this.area.moveAside(tab, this) }] : []),
-      { label: 'Fermer', run: () => void this.area.requestClose(tab, this) },
-      ...closeAll('Fermer tous les onglets', () => true),
-      ...closeAll('Fermer tous les onglets sauf celui-ci', (i, own) => i !== own),
-      ...closeAll('Fermer tous les onglets à gauche', (i, own) => i < own),
-      ...closeAll('Fermer tous les onglets à droite', (i, own) => i > own),
+      ...(tab.doc ? [{ label: tr`Ouvrir aussi de l’autre côté`, run: () => void this.area.openAside(tab.path) }] : []),
+      ...(this.area.isSplit || this.tabs.length > 1 ? [{ label: tr`Déplacer de l’autre côté`, run: () => this.area.moveAside(tab, this) }] : []),
+      { label: tr`Fermer`, run: () => void this.area.requestClose(tab, this) },
+      ...closeAll(tr`Fermer tous les onglets`, () => true),
+      ...closeAll(tr`Fermer tous les onglets sauf celui-ci`, (i, own) => i !== own),
+      ...closeAll(tr`Fermer tous les onglets à gauche`, (i, own) => i < own),
+      ...closeAll(tr`Fermer tous les onglets à droite`, (i, own) => i > own),
     ]);
   }
 
@@ -334,7 +335,7 @@ export class Group {
         range: new monaco.Range(b.line, 1, b.line, 1),
         options: {
           glyphMarginClassName: `bp ${b.condition ? 'bp-condition' : ''} ${b.verified === false ? 'bp-unverified' : ''}`,
-          glyphMarginHoverMessage: { value: b.condition ? `Arrêt si : \`${b.condition}\`` : 'Point d’arrêt (Maj+clic : condition)' },
+          glyphMarginHoverMessage: { value: b.condition ? tr`Arrêt si : \`${b.condition}\`` : tr`Point d’arrêt (Maj+clic : condition)` },
           stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
         },
       })),

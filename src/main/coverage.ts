@@ -4,6 +4,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import type { CoverageReport, FileCoverage, Language, TestItem } from '../shared/types';
 import { isInside } from './files';
 import { basename, dirname, join, relative, slash } from './paths';
+import { tr } from '../shared/i18n';
 
 const HIT = 3;
 const PARTIAL = 2;
@@ -33,7 +34,7 @@ export class Coverage {
   }
 
   python(files: { path: string; hit: number[]; miss: number[] }[] | null): void {
-    if (!files) this.errors.add('Python : un autre outil a pris la place de la mesure, la couverture de ce lancement est écartée');
+    if (!files) this.errors.add(tr`Python : un autre outil a pris la place de la mesure, la couverture de ce lancement est écartée`);
     for (const f of files ?? []) this.add(slash(f.path), f.hit, f.miss);
   }
 

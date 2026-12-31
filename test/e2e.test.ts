@@ -17,10 +17,10 @@ import { DEBUG_PYTHON, FILES, has, PYTEST_PATH, project, sh, tempDir, until } fr
 const repo = join(__dirname, '..');
 const packaged = process.env.TRISKELL_BINARY;
 
-async function launch(ctx: TestContext, root: string, options: { trusted?: boolean; theme?: string; home?: string; folder?: boolean; env?: Record<string, string>; wait?: boolean; lint?: boolean } = {}) {
+async function launch(ctx: TestContext, root: string, options: { trusted?: boolean; theme?: string; home?: string; folder?: boolean; env?: Record<string, string>; wait?: boolean; lint?: boolean; language?: string } = {}) {
   const home = options.home ?? tempDir('triskell-home-');
   mkdirSync(join(home, 'config', 'triskell'), { recursive: true });
-  writeFileSync(join(home, 'config', 'triskell', 'settings.json'), JSON.stringify({ theme: options.theme ?? 'dark', tools: { python: DEBUG_PYTHON }, ...(options.lint ? {} : { lsp: { 'golangci-lint': false } }) }));
+  writeFileSync(join(home, 'config', 'triskell', 'settings.json'), JSON.stringify({ theme: options.theme ?? 'dark', language: options.language ?? 'fr', tools: { python: DEBUG_PYTHON }, ...(options.lint ? {} : { lsp: { 'golangci-lint': false } }) }));
   if (!options.home) writeFileSync(join(home, 'state.json'), JSON.stringify({ trusted: options.trusted === false ? [] : [root], recent: [] }));
   const app: ElectronApplication = await _electron.launch({
     executablePath: packaged ?? join(repo, 'node_modules', 'electron', 'dist', 'electron'),
@@ -1069,6 +1069,52 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await last.page.click('text="Retirer de l’espace de travail"');
     await until(async () => (await roots(last.page)).length === 0, 'retiré');
     expect([...again.errors, ...last.errors]).toEqual([]);
+  });
+
+  test('langue : anglais choisi, repris au redémarrage, « auto » selon le système', async (ctx) => {
+    const root = small({ 'a.go': 'package a\n' });
+    const first = await launch(ctx, root);
+    const run = (page: Page, id: string) => page.evaluate((c) => (window as any).__triskell.runCommand(c), id);
+    const menus = (app: ElectronApplication) => app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.map((i) => i.label));
+    const tabs = (page: Page) => page.$$eval('.activity button', (all) => all.map((b) => b.getAttribute('aria-label')));
+    expect(await menus(first.app)).toEqual(expect.arrayContaining(['Fichier', 'Affichage', 'Aide']));
+    expect(await tabs(first.page)).toContain('Explorateur');
+
+    // Rien ne change avant de redémarrer ; revenir au français retire toute question.
+    await first.app.evaluate(({ app }) => void (app.relaunch = () => void process.stdout.write('relancé\n')));
+    let out = '';
+    first.app.process().stdout!.on('data', (d) => (out += d));
+    void run(first.page, 'language.pick');
+    await first.page.click('.pick-item:has-text("English")');
+    await first.page.waitForSelector('.toast:has-text("La langue changera au prochain démarrage")');
+    const file = join(first.home, 'config', 'triskell', 'settings.json');
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ language: 'en', theme: 'dark' });
+    expect(await tabs(first.page)).toContain('Explorateur');
+    const closed = first.app.waitForEvent('close');
+    await first.page.click('.toast >> text="Redémarrer"');
+    await closed;
+    await until(() => out.includes('relancé'), 'Triskell relancé');
+    expect(first.errors).toEqual([]);
+
+    const second = await launch(ctx, root, { home: first.home, language: 'en' });
+    expect(await menus(second.app)).toEqual(expect.arrayContaining(['File', 'Edit', 'View', 'Help']));
+    expect(await tabs(second.page)).toContain('Explorer');
+    expect(await second.page.evaluate(() => document.documentElement.lang)).toBe('en');
+    await second.shot('anglais');
+    // Aucun mot français dans ce qui est affiché, vue par vue.
+    // La barre est redessinée à chaque choix.
+    for (const [i, name] of (await tabs(second.page)).entries()) {
+      await second.page.locator('.activity button').nth(i).click();
+      await second.shot(`anglais-${name}`);
+      const text = await second.page.evaluate(() => [document.body.innerText, ...[...document.querySelectorAll('[title],[aria-label],[placeholder]')].map((e) => ['title', 'aria-label', 'placeholder'].map((a) => e.getAttribute(a)).join(' '))].join('\n'));
+      expect(text.split('\n').filter((l) => /[À-ÿ«»]| (?:le|la|les|des|du|un|une) /.test(l))).toEqual([]);
+    }
+    expect(second.errors).toEqual([]);
+
+    for (const [system, menu] of [['fr-CA', 'Fichier'], ['de-DE', 'File']]) {
+      const { app } = await launch(ctx, root, { language: 'auto', env: { TRISKELL_LOCALE: system } });
+      expect(await menus(app)).toContain(menu);
+    }
   });
 
   test.skipIf(!!packaged)('mise à jour : avis, version ignorée, téléchargement, remplacement et relance', async (ctx) => {

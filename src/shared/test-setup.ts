@@ -1,6 +1,7 @@
 /** Assistant des commandes de test : ce que les réglages lancent, propositions, et réglages à écrire. */
 import { testCommand } from './test-command';
 import type { Language, Settings, TestCommand, TestPurpose } from './types';
+import { tr } from './i18n';
 
 export interface TestCommands {
   command: string;
@@ -32,7 +33,7 @@ export function templates(settings: Settings, language: Language, windows = fals
     .map(([name, t]) => ({ name, commands: currentCommands({ ...settings, testCommands: { [language]: t[language] } }, language, false) }));
   // Sous Windows, Python s'appelle « python », et sh ne trouve « prove » qu'avec son extension.
   const usual = !windows ? USUAL[language] : (Object.fromEntries(Object.entries(USUAL[language]).map(([k, v]) => [k, v.replace(/^python3 /, 'python ').replace(/^prove /, 'prove.bat ')])) as unknown as TestCommands);
-  return [...own, { name: 'Commandes habituelles', commands: usual }];
+  return [...own, { name: tr`Commandes habituelles`, commands: usual }];
 }
 
 const isObject = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object';
@@ -55,15 +56,15 @@ export function checkCommands(c: TestCommands): Partial<Record<keyof TestCommand
   const errors: Partial<Record<keyof TestCommands, string>> = {};
   const need = (key: keyof TestCommands, ...words: string[]) => {
     const missing = words.filter((w) => c[key] && !c[key].includes(w));
-    if (missing.length) errors[key] = `Il manque ${missing.join(' et ')}.`;
+    if (missing.length) errors[key] = tr`Il manque ${missing.join(tr` et `)}.`;
   };
-  if (!c.command && Object.values(c).some(Boolean)) errors.command = 'Nécessaire dès qu’une autre commande est donnée.';
-  if (c.command && !PRECISE.test(c.command)) errors.command = 'Il manque {File}, {Dir}, {TestName} ou {FunctionName} : tous les tests seraient lancés à chaque fois.';
+  if (!c.command && Object.values(c).some(Boolean)) errors.command = tr`Nécessaire dès qu’une autre commande est donnée.`;
+  if (c.command && !PRECISE.test(c.command)) errors.command = tr`Il manque {File}, {Dir}, {TestName} ou {FunctionName} : tous les tests seraient lancés à chaque fois.`;
   need('debug', '{Port}');
   need('coverage', '{Profile}');
   need('coverageAll', '{Profile}');
-  if (c.coverageAll && !c.coverage) errors.coverage = 'Nécessaire avec la couverture de tous les tests.';
-  for (const key of ['all', 'coverageAll'] as const) if (PRECISE.test(c[key])) errors[key] = 'Lance tout : {File}, {Dir}, {TestName} et {FunctionName} n’ont pas de sens ici.';
+  if (c.coverageAll && !c.coverage) errors.coverage = tr`Nécessaire avec la couverture de tous les tests.`;
+  for (const key of ['all', 'coverageAll'] as const) if (PRECISE.test(c[key])) errors[key] = tr`Lance tout : {File}, {Dir}, {TestName} et {FunctionName} n’ont pas de sens ici.`;
   return errors;
 }
 
@@ -76,13 +77,13 @@ export function writeCommands(config: Config, remote: boolean, c: TestCommands):
   if (separate(config, remote)) return { ...(config as object), remote: c.command ? fill((config as { remote: unknown }).remote) : false } as Config;
   if (!c.command) {
     // Des commandes propres au serveur : les effacer depuis le poste les perdrait sans le dire.
-    if (separate(config, true) && (config as { remote: unknown }).remote) throw new Error('Le serveur a ses propres commandes (« remote ») : modifiez les réglages à la main');
+    if (separate(config, true) && (config as { remote: unknown }).remote) throw new Error(tr`Le serveur a ses propres commandes (« remote ») : modifiez les réglages à la main`);
     return undefined;
   }
   return fill(config) as Config;
 }
 
-export const BUILT_IN = 'lanceur intégré';
+export const BUILT_IN = tr`lanceur intégré`;
 /** Ce qui sera lancé : le programme de la commande, sans ses variables, ou le lanceur intégré. */
 export function runnerName(settings: Settings, language: Language, remote: boolean, purpose: TestPurpose = 'run'): string {
   const command = testCommand(settings, language, remote, purpose)?.command;

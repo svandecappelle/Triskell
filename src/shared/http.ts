@@ -1,4 +1,6 @@
 /** Requêtes écrites dans un fichier .http : le format commun à l'extension REST Client de VS Code et aux IDE JetBrains. */
+import { tr } from './i18n';
+
 
 export interface HttpRequest {
   /** Ligne de la méthode et de l'adresse, à partir de 1. */
@@ -81,8 +83,8 @@ function parseOne(lines: string[], start: number, end: number, variables: Record
 
   const line = i + 1;
   let error: string | undefined;
-  const wrong = (at: number, reason: string) => (error ??= `Ligne ${at + 1} : ${reason}`);
-  const unsupported = 'les scripts « {% … %} » ne sont pas pris en charge';
+  const wrong = (at: number, reason: string) => (error ??= tr`Ligne ${at + 1} : ${reason}`);
+  const unsupported = tr`les scripts « {% … %} » ne sont pas pris en charge`;
   if (SCRIPT.test(lines[i])) wrong(i, unsupported);
   const first = lines[i].trim().replace(/\s+HTTP\/[\d.]+$/i, '');
   const [, method = 'GET', address = first] = /^([a-z]+)\s+(\S.*)$/i.exec(first) ?? [];
@@ -95,7 +97,7 @@ function parseOne(lines: string[], start: number, end: number, variables: Record
     if (comment(lines[i])) continue;
     const header = HEADER.exec(lines[i]);
     if (header) headers.push([header[1], header[2]]);
-    else wrong(i, 'en-tête attendu, sous la forme « Nom: valeur », ou une ligne vide avant le contenu');
+    else wrong(i, tr`en-tête attendu, sous la forme « Nom: valeur », ou une ligne vide avant le contenu`);
   }
   const content = lines.slice(i + 1, end);
   const script = content.findIndex((l) => SCRIPT.test(l));
@@ -109,13 +111,13 @@ export const requestAt = (file: HttpFile, line: number): HttpRequest | undefined
 /** Remplace les « {{nom}} ». `special` donne la valeur des noms en « $ », ou undefined s'il ne les connaît pas. */
 export function fill(text: string, variables: Record<string, string>, special: (name: string) => string | undefined, within: string[] = []): string {
   return text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_all, name: string) => {
-    if (within.includes(name)) throw new Error(`La variable « ${name} » se contient elle-même`);
+    if (within.includes(name)) throw new Error(tr`La variable « ${name} » se contient elle-même`);
     if (name.startsWith('$')) {
       const value = special(name);
-      if (value === undefined) throw new Error(`« {{${name}}} » n’est pas pris en charge`);
+      if (value === undefined) throw new Error(tr`« {{${name}}} » n’est pas pris en charge`);
       return value;
     }
-    if (variables[name] === undefined) throw new Error(`Variable inconnue : « ${name} ». Définissez-la dans le fichier : @${name} = valeur`);
+    if (variables[name] === undefined) throw new Error(tr`Variable inconnue : « ${name} ». Définissez-la dans le fichier : @${name} = valeur`);
     return fill(variables[name], variables, special, [...within, name]);
   });
 }

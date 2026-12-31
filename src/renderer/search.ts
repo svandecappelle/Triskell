@@ -3,6 +3,7 @@ import { expand, type FileHits, fingerprint, type Hit, replaceHits, type SearchO
 import { api, shownPath } from './context';
 import type { EditorArea } from './editor';
 import { attempt, cleanError, h, iconButton, toast } from './ui';
+import { tr } from '../shared/i18n';
 
 interface Change {
   path: string;
@@ -14,15 +15,15 @@ const MAX_UNDO = 20;
 export class SearchView {
   readonly element: HTMLElement;
   onOpen: (path: string, hit: Hit) => void = () => {};
-  private readonly input = h('input', { type: 'search', placeholder: 'Rechercher dans le projet', ariaLabel: 'Rechercher dans le projet', spellcheck: false });
-  private readonly replacement = h('input', { type: 'text', placeholder: 'Remplacer par', ariaLabel: 'Remplacer par', spellcheck: false, oninput: () => this.render() });
-  private readonly files = h('input', { type: 'text', placeholder: 'Fichiers : *.go, !*_test.go, src/', ariaLabel: 'Fichiers à inclure ou à exclure', spellcheck: false });
+  private readonly input = h('input', { type: 'search', placeholder: tr`Rechercher dans le projet`, ariaLabel: tr`Rechercher dans le projet`, spellcheck: false });
+  private readonly replacement = h('input', { type: 'text', placeholder: tr`Remplacer par`, ariaLabel: tr`Remplacer par`, spellcheck: false, oninput: () => this.render() });
+  private readonly files = h('input', { type: 'text', placeholder: tr`Fichiers : *.go, !*_test.go, src/`, ariaLabel: tr`Fichiers à inclure ou à exclure`, spellcheck: false });
   private readonly regex = h('input', { type: 'checkbox' });
   private readonly matchCase = h('input', { type: 'checkbox' });
   private readonly wholeWord = h('input', { type: 'checkbox' });
   private readonly ignored = h('input', { type: 'checkbox' });
   private readonly replaceAll = h('button', { type: 'button', class: 'primary', onclick: () => void this.confirmAll() });
-  private readonly undoButton = h('button', { type: 'button', onclick: () => void this.undo() }, 'Annuler le dernier');
+  private readonly undoButton = h('button', { type: 'button', onclick: () => void this.undo() }, tr`Annuler le dernier`);
   private readonly replaceBar = h('div', { class: 'replace-bar' }, this.replaceAll, this.undoButton);
   private readonly results = h('div', { class: 'tree' });
   private readonly summary = h('p', { class: 'hint', role: 'status' });
@@ -37,11 +38,11 @@ export class SearchView {
 
   constructor(private readonly editors: EditorArea) {
     this.element = h('section', { class: 'view search' },
-      h('header', {}, h('h2', {}, 'Recherche'), iconButton('replace-all', 'Afficher ou masquer le remplacement', () => this.setReplacing(!this.replacing))),
+      h('header', {}, h('h2', {}, tr`Recherche`), iconButton('replace-all', tr`Afficher ou masquer le remplacement`, () => this.setReplacing(!this.replacing))),
       h('form', { class: 'form', onsubmit: (e: Event) => (e.preventDefault(), void this.search()) },
         this.input, this.replacement, this.files,
         h('div', { class: 'checks' },
-          h('label', {}, this.matchCase, 'Respecter la casse'), h('label', {}, this.wholeWord, 'Mot entier'), h('label', {}, this.regex, 'Expression régulière'), h('label', {}, this.ignored, 'Fichiers ignorés par Git')),
+          h('label', {}, this.matchCase, tr`Respecter la casse`), h('label', {}, this.wholeWord, tr`Mot entier`), h('label', {}, this.regex, tr`Expression régulière`), h('label', {}, this.ignored, tr`Fichiers ignorés par Git`)),
         // Entrée dans un champ lance la recherche, jamais un remplacement.
         h('button', { type: 'submit', hidden: true }), this.replaceBar),
       this.summary, this.results);
@@ -72,7 +73,7 @@ export class SearchView {
 
   private async search(): Promise<void> {
     const run = ++this.run;
-    this.summary.textContent = 'Recherche…';
+    this.summary.textContent = tr`Recherche…`;
     const options: SearchOptions = { regex: this.regex.checked, caseSensitive: this.matchCase.checked, wholeWord: this.wholeWord.checked, files: this.files.value, ignored: this.ignored.checked };
     const result = await attempt(() => api.search(this.input.value, options, this.editors.unsaved()));
     if (run !== this.run) return;
@@ -85,18 +86,18 @@ export class SearchView {
 
   private summarize(text?: string): void {
     const count = this.count();
-    this.summary.textContent = text ?? (count ? `${count}${this.truncated ? '+' : ''} occurrence(s) dans ${this.found.length} fichier(s)${this.truncated ? '. Liste incomplète : précisez la recherche.' : ''}` : 'Aucun résultat');
+    this.summary.textContent = text ?? (count ? tr`${count}${this.truncated ? '+' : ''} occurrence(s) dans ${this.found.length} fichier(s)${this.truncated ? tr`. Liste incomplète : précisez la recherche.` : ''}` : tr`Aucun résultat`);
   }
   private count = () => this.found.reduce((n, f) => n + f.hits.length, 0);
 
   private render(): void {
     const count = this.count();
-    this.replaceAll.textContent = `Tout remplacer (${count})`;
+    this.replaceAll.textContent = tr`Tout remplacer (${count})`;
     this.replaceAll.disabled = !count || this.truncated || this.busy;
-    this.replaceAll.title = this.truncated ? 'Trop d’occurrences pour toutes les vérifier : précisez la recherche' : '';
+    this.replaceAll.title = this.truncated ? tr`Trop d’occurrences pour toutes les vérifier : précisez la recherche` : '';
     this.undoButton.disabled = !this.history.length || this.busy;
     this.results.replaceChildren(...this.found.flatMap((file) => [
-      h('div', { class: 'row search-file', title: file.path }, h('span', {}, shownPath(file.path)), h('small', {}, String(file.hits.length)), this.actions(file, file.hits, 'dans ce fichier')),
+      h('div', { class: 'row search-file', title: file.path }, h('span', {}, shownPath(file.path)), h('small', {}, String(file.hits.length)), this.actions(file, file.hits, tr`dans ce fichier`)),
       ...file.hits.map((hit) => h('div', {
         class: 'row search-hit', tabIndex: 0,
         onclick: () => this.onOpen(file.path, hit),
@@ -111,8 +112,8 @@ export class SearchView {
   private actions(file: FileHits, hits: Hit[], where: string): HTMLElement {
     const label = (verb: string) => `${verb} ${where}`.trim();
     return h('span', { class: 'row-actions' },
-      this.replacing && iconButton('replace', label('Remplacer'), () => void this.replace([[file, new Set(hits)]])),
-      iconButton('close', label('Écarter'), () => {
+      this.replacing && iconButton('replace', label(tr`Remplacer`), () => void this.replace([[file, new Set(hits)]])),
+      iconButton('close', label(tr`Écarter`), () => {
         file.hits = file.hits.filter((x) => !hits.includes(x));
         this.found = this.found.filter((f) => f.hits.length);
         this.summarize();
@@ -123,8 +124,8 @@ export class SearchView {
   private async confirmAll(): Promise<void> {
     const count = this.count();
     const template = this.replacement.value;
-    const choice = await api.confirm(`Remplacer ${count} occurrence(s) dans ${this.found.length} fichier(s) ?`,
-      `${template ? `Nouveau texte : « ${template} ».` : 'Le texte trouvé sera supprimé.'}\n\nLes fichiers sont enregistrés aussitôt, sauf ceux que vous êtes en train de modifier.`, ['Remplacer', 'Annuler']);
+    const choice = await api.confirm(tr`Remplacer ${count} occurrence(s) dans ${this.found.length} fichier(s) ?`,
+      tr`${template ? tr`Nouveau texte : « ${template} ».` : tr`Le texte trouvé sera supprimé.`}\n\nLes fichiers sont enregistrés aussitôt, sauf ceux que vous êtes en train de modifier.`, [tr`Remplacer`, tr`Annuler`]);
     if (choice === 0) await this.replace(this.found.map((f) => [f, new Set(f.hits)]));
   }
 
@@ -142,7 +143,7 @@ export class SearchView {
         try {
           let next!: ReturnType<typeof replaceHits>;
           const before = await this.rewrite(file.path, (text) => {
-            if (fingerprint(text) !== file.hash) throw new Error('modifié depuis la recherche');
+            if (fingerprint(text) !== file.hash) throw new Error(tr`modifié depuis la recherche`);
             next = replaceHits(text, file.hits, chosen, template, regex);
             return next;
           });
@@ -151,7 +152,7 @@ export class SearchView {
           file.hits = next.rest;
           file.hash = fingerprint(next.text);
         } catch (e) {
-          failures.push(`${shownPath(file.path)} : ${reason(e)}`);
+          failures.push(tr`${shownPath(file.path)} : ${reason(e)}`);
         }
       }
     } finally {
@@ -159,9 +160,9 @@ export class SearchView {
     }
     if (changes.length) this.history = [...this.history, changes].slice(-MAX_UNDO);
     this.found = this.found.filter((f) => f.hits.length);
-    this.summarize(`${count} remplacement(s) dans ${changes.length} fichier(s)${this.count() ? ` ; reste ${this.count()} occurrence(s)` : ''}`);
+    this.summarize(tr`${count} remplacement(s) dans ${changes.length} fichier(s)${this.count() ? tr` ; reste ${this.count()} occurrence(s)` : ''}`);
     this.render();
-    this.report(failures, 'non remplacé(s). Relancez la recherche');
+    this.report(failures, tr`non remplacé(s). Relancez la recherche`);
   }
 
   private async undo(): Promise<void> {
@@ -174,15 +175,15 @@ export class SearchView {
     try {
       for (const { path, before, after } of changes) {
         await this.rewrite(path, (text) => {
-          if (text !== after) throw new Error('modifié depuis le remplacement');
+          if (text !== after) throw new Error(tr`modifié depuis le remplacement`);
           return { text: before, edits: [{ start: 0, end: text.length, text: before }] };
-        }).catch((e) => failures.push(`${shownPath(path)} : ${reason(e)}`));
+        }).catch((e) => failures.push(tr`${shownPath(path)} : ${reason(e)}`));
       }
     } finally {
       this.busy = false;
     }
     await this.search();
-    this.report(failures, 'non rétabli(s)');
+    this.report(failures, tr`non rétabli(s)`);
   }
 
   /** Transforme un fichier : dans l'éditeur s'il y est en cours de modification, sinon sur le disque. Rend l'ancien texte. */
@@ -205,8 +206,8 @@ export class SearchView {
   }
 
   private report(failures: string[], what: string): void {
-    if (failures.length) toast(`${failures.length} fichier(s) ${what} :\n${failures.slice(0, 5).join('\n')}${failures.length > 5 ? '\n…' : ''}`, 'error');
+    if (failures.length) toast(tr`${failures.length} fichier(s) ${what} :\n${failures.slice(0, 5).join('\n')}${failures.length > 5 ? '\n…' : ''}`, 'error');
   }
 }
 
-const reason = (e: unknown) => (cleanError(e).includes('CONFLICT') ? 'modifié entre-temps' : cleanError(e));
+const reason = (e: unknown) => (cleanError(e).includes('CONFLICT') ? tr`modifié entre-temps` : cleanError(e));

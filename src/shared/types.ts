@@ -1,4 +1,5 @@
 import type { HurlStep } from './hurl';
+import type { Locale } from './i18n';
 import type { Keymap } from './keymap';
 import type { LoadSample } from './load';
 import type { CustomTheme } from './themes';
@@ -62,6 +63,8 @@ export interface Settings {
   updates: boolean;
   /** Pluie de code derrière l'éditeur, avec le thème caché. */
   matrixRain: boolean;
+  /** Langue de l'interface, prise au démarrage ; lue dans les réglages globaux seulement. « auto » : celle du système. */
+  language: 'auto' | Locale;
   /** Raccourcis de l'éditeur. */
   keymap: Keymap;
   /** Shell des terminaux du poste ; vide : celui du compte, ou PowerShell sous Windows. */

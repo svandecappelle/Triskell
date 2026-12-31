@@ -1,6 +1,7 @@
 import type { Api } from '../main/api';
 import { languageOf as languageFromName } from '../shared/language';
 import type { Folder, Language, MainEvents, Settings } from '../shared/types';
+import { tr } from '../shared/i18n';
 
 /** Langages choisis par l'utilisateur, par fichier : identifiants de Monaco. Gardés avec la session du dossier. */
 export const chosenLanguages = new Map<string, string>();
@@ -20,7 +21,7 @@ interface Bridge {
 }
 const bridge = (window as unknown as { triskell: Bridge }).triskell;
 
-export const api = new Proxy({} as Remote<Api> & { setDirty(n: number): Promise<void>; readyToClose(saved: boolean): Promise<void>; initialFolder(): Promise<string | null> }, {
+export const api = new Proxy({} as Remote<Api> & { setDirty(n: number): Promise<void>; readyToClose(saved: boolean): Promise<void>; initialFolder(): Promise<string | null>; languageChanged(): Promise<boolean>; restart(): Promise<void> }, {
   get: (_t, method: string) => (...args: unknown[]) => bridge.call(method, args),
 });
 type Git = { [K in keyof Api as K extends `git${string}` ? K : never]: Api[K] extends (at: string, ...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : never };
@@ -43,7 +44,7 @@ export const activeFolder = (): Folder => folderOf(shown.path() ?? '') ?? worksp
 /** Dossiers approuvés, le principal d'abord : les seuls dont on lance le code. */
 export const trustedFolders = () => workspace.folders.filter((f) => f.trusted && !f.missing);
 /** Précise le projet quand plusieurs sont ouverts. */
-export const named = (root: string, text: string) => (workspace.folders.length > 1 ? `${folderOf(root)?.name ?? basename(root)} : ${text}` : text);
+export const named = (root: string, text: string) => (workspace.folders.length > 1 ? tr`${folderOf(root)?.name ?? basename(root)} : ${text}` : text);
 /** Réglages de chaque dossier ajouté. */
 export const addedSettings = new Map<string, Settings>();
 /** Réglages du projet qui contient ce chemin ; ailleurs, ceux du principal. */
@@ -70,7 +71,7 @@ export const shownPath = (path: string) => {
 /** Fichier pas encore enregistré : son adresse n'est pas un chemin, et n'a de sens que dans l'éditeur. */
 const UNTITLED = 'untitled:';
 export const isUntitled = (path: string) => path.startsWith(UNTITLED);
-export const untitled = (n: number) => `${UNTITLED}Nouveau fichier${n > 1 ? ` ${n}` : ''}`;
+export const untitled = (n: number) => tr`${UNTITLED}Nouveau fichier${n > 1 ? ` ${n}` : ''}`;
 /** Nom à montrer pour un fichier, enregistré ou non. */
 export const titleOf = (path: string) => (isUntitled(path) ? path.slice(UNTITLED.length) : basename(path));
 export const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1);

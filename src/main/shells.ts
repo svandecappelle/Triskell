@@ -6,6 +6,7 @@ import type { Settings, Task } from '../shared/types';
 import { basename, delimiter, dirname, join, native, slash, WINDOWS } from './paths';
 import { type Program, program } from './spawn';
 import { which } from './which';
+import { tr } from '../shared/i18n';
 
 /** Le sh livré avec Git pour Windows ; `null` s'il n'y est pas. */
 export function gitShell(): string | null {
@@ -23,8 +24,8 @@ const styleOf = (shell: string): ShellStyle => (/^(?:pwsh|powershell)(?:\.exe)?$
 function interactive(settings: Settings): string {
   if (settings.shell) {
     const found = which(settings.shell);
-    if (!found) throw new Error(`Réglages : « shell » est introuvable (${settings.shell})`);
-    if (/^cmd(?:\.exe)?$/i.test(basename(found))) throw new Error('Réglages : « shell » doit être PowerShell ou un shell comme bash ; cmd n’est pas pris en charge');
+    if (!found) throw new Error(tr`Réglages : « shell » est introuvable (${settings.shell})`);
+    if (/^cmd(?:\.exe)?$/i.test(basename(found))) throw new Error(tr`Réglages : « shell » doit être PowerShell ou un shell comme bash ; cmd n’est pas pris en charge`);
     return found;
   }
   return WINDOWS ? (which('pwsh') ?? powershell()) : process.env.SHELL || '/bin/bash';
@@ -57,7 +58,7 @@ export function terminalProgram(settings: Settings, task?: Task): Program {
   if (!WINDOWS) return { file: '/bin/sh', args: ['-c', task.command] };
   if (task.argv) {
     const [command, ...args] = task.argv;
-    if (!which(command)) throw new Error(`${command} est introuvable`);
+    if (!which(command)) throw new Error(tr`${command} est introuvable`);
     return program(command, args);
   }
   const sh = gitShell();

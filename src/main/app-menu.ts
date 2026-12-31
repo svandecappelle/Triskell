@@ -5,6 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, homedir, isAbsolute, join, realpath } from './paths';
+import { tr } from '../shared/i18n';
 
 /** Fichier de l'AppImage d'où tourne Triskell. */
 export function runningAppImage(): string | null {
@@ -20,7 +21,7 @@ const MARK = 'X-Triskell-AppImage';
 /** Contenu de l'entrée ; `Exec` a deux niveaux d'échappement : les guillemets, puis la valeur elle-même. */
 export function desktopEntry(image: string, icon: string): string {
   // « % » : GNOME ignore l'entrée, même quand il est doublé comme le veut la norme.
-  if (/[\0-\x1f\x7f%]/.test(image)) throw new Error('Le chemin de l’AppImage contient un caractère que le menu n’accepte pas, comme « % » : renommez-la');
+  if (/[\0-\x1f\x7f%]/.test(image)) throw new Error(tr`Le chemin de l’AppImage contient un caractère que le menu n’accepte pas, comme « % » : renommez-la`);
   const value = (text: string) => text.replaceAll('\\', '\\\\');
   const quoted = `"${image.replace(/["`$\\]/g, '\\$&')}"`;
   return `[Desktop Entry]
@@ -49,7 +50,7 @@ export function createAppMenu(image: string | null, icon: string, data = process
   function target(): string | null {
     if (!existsSync(entry)) return null;
     const found = new RegExp(`^${MARK}=(.*)$`, 'm').exec(readFileSync(entry, 'utf8'))?.[1];
-    if (!found) throw new Error(`${entry} n’a pas été créé par Triskell : il n’est pas touché`);
+    if (!found) throw new Error(tr`${entry} n’a pas été créé par Triskell : il n’est pas touché`);
     return decodeURI(found);
   }
 
@@ -70,7 +71,7 @@ export function createAppMenu(image: string | null, icon: string, data = process
   }
 
   const needed = () => {
-    if (!image) throw new Error('Seule l’AppImage a besoin de cette commande : un paquet installé est déjà dans le menu des applications');
+    if (!image) throw new Error(tr`Seule l’AppImage a besoin de cette commande : un paquet installé est déjà dans le menu des applications`);
   };
   return {
     supported: !!image,

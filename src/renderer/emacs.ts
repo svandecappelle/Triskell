@@ -5,6 +5,7 @@ import { clipboard } from './clipboard';
 import type { Group } from './editor-group';
 import { type Host, type Mode, suggesting } from './keymap';
 import { h } from './ui';
+import { tr } from '../shared/i18n';
 
 type Command = (e: Emacs, n: number, given: boolean) => void;
 
@@ -158,7 +159,7 @@ export class Emacs implements Mode {
     const command = arrow ? move(arrow) : Object.hasOwn(KEYS, chord) ? KEYS[chord] : undefined;
     this.kind = '';
     if (command) command(this, n, !!argument);
-    else if (prefix) this.say(key === 'C-g' ? 'Abandon' : `${chord} n’est pas défini`);
+    else if (prefix) this.say(key === 'C-g' ? tr`Abandon` : tr`${chord} n’est pas défini`);
     this.last = this.kind;
     return !!command || !!prefix;
   }
@@ -199,11 +200,11 @@ export class Emacs implements Mode {
     this.mark = this.editor.getPosition()!;
     this.active = !off;
     this.kind = 'mark';
-    this.say(off ? 'Marque désactivée' : 'Marque posée');
+    this.say(off ? tr`Marque désactivée` : tr`Marque posée`);
   }
 
   exchange(): void {
-    if (!this.mark) return this.say('Aucune marque dans ce fichier');
+    if (!this.mark) return this.say(tr`Aucune marque dans ce fichier`);
     const to = this.editor.getModel()!.validatePosition(this.mark);
     this.mark = this.editor.getPosition()!;
     this.active = true;
@@ -220,7 +221,7 @@ export class Emacs implements Mode {
   quit(): void {
     this.release();
     for (const id of ['hideSuggestWidget', 'closeParameterHints', 'leaveSnippet', 'closeFindWidget']) this.trigger(id);
-    this.say('Abandon');
+    this.say(tr`Abandon`);
   }
 
   // ---- suppression et collage ----
@@ -241,7 +242,7 @@ export class Emacs implements Mode {
   }
 
   private kill(range: monaco.Range, where: 'after' | 'before'): void {
-    if (range.isEmpty()) return this.say(where === 'after' ? 'Fin du fichier' : 'Début du fichier');
+    if (range.isEmpty()) return this.say(where === 'after' ? tr`Fin du fichier` : tr`Début du fichier`);
     this.keep(this.editor.getModel()!.getValueInRange(range), where);
     this.edit(range, '', range.getStartPosition());
     this.kind = 'kill';
@@ -269,7 +270,7 @@ export class Emacs implements Mode {
 
   killRegion(remove: boolean): void {
     const range = this.editor.getSelection()!;
-    if (range.isEmpty()) return this.say('Aucune région sélectionnée');
+    if (range.isEmpty()) return this.say(tr`Aucune région sélectionnée`);
     this.keep(this.editor.getModel()!.getValueInRange(range), 'new');
     this.active = false;
     if (!remove) return this.release();
@@ -292,12 +293,12 @@ export class Emacs implements Mode {
   yank(): void {
     // Copié dans une autre application, ou ailleurs dans Triskell.
     if (clipboard.text && clipboard.text !== ring.at(-1)) ring.push(clipboard.text);
-    if (!ring.length) return this.say('Rien à coller');
+    if (!ring.length) return this.say(tr`Rien à coller`);
     this.insert(this.editor.getSelection()!, ring.length - 1);
   }
 
   yankPrevious(): void {
-    if (this.last !== 'yank' || !this.yanked) return this.say('M-y suit un collage (C-y)');
+    if (this.last !== 'yank' || !this.yanked) return this.say(tr`M-y suit un collage (C-y)`);
     this.insert(this.yanked.range, (this.yanked.at - 1 + ring.length) % ring.length);
   }
 

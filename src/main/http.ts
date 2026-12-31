@@ -6,11 +6,12 @@ import https from 'node:https';
 import type { Transform } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate, constants } from 'node:zlib';
 import { fill, headerOf, type HttpAnswer, type HttpFile, type HttpRequest } from '../shared/http';
+import { tr } from '../shared/i18n';
 
 const MAX_BODY = 5 << 20;
 const MAX_FILE = 50 << 20;
 const MAX_REDIRECTS = 10;
-const STOPPED = 'arrêtée à votre demande';
+const STOPPED = tr`arrêtée à votre demande`;
 
 export type Headers = [name: string, value: string][];
 /** Requête dont tout est connu. */
@@ -41,7 +42,7 @@ function special(name: string): string | undefined {
   const variable = word === '$processEnv' ? args[0] : /^\$env\.(.+)$/.exec(name)?.[1];
   if (variable) {
     const value = process.env[variable];
-    if (value === undefined) throw new Error(`La variable d’environnement « ${variable} » n’est pas définie`);
+    if (value === undefined) throw new Error(tr`La variable d’environnement « ${variable} » n’est pas définie`);
     return value;
   }
   if (word === '$randomInt') {
@@ -60,12 +61,12 @@ async function prepare(request: HttpRequest, { variables }: HttpFile, file: (nam
   if (request.error) throw new Error(request.error);
   const value = (text: string) => fill(text, variables, special);
   const headers = request.headers.map(([name, v]): [string, string] => [name, value(v)]);
-  if (request.method === 'CONNECT') throw new Error('La méthode CONNECT n’est pas prise en charge');
+  if (request.method === 'CONNECT') throw new Error(tr`La méthode CONNECT n’est pas prise en charge`);
 
   let address = value(request.url);
   if (address.startsWith('/')) {
     const host = headerOf(headers, 'host');
-    if (!host) throw new Error('Adresse incomplète : ajoutez la machine, ou un en-tête « Host »');
+    if (!host) throw new Error(tr`Adresse incomplète : ajoutez la machine, ou un en-tête « Host »`);
     address = host + address;
   }
   const url = toUrl(address);
@@ -96,18 +97,18 @@ async function prepare(request: HttpRequest, { variables }: HttpFile, file: (nam
 }
 
 export function toUrl(address: string): URL {
-  if (address.startsWith('/')) throw new Error(`Adresse incomplète, sans machine : ${address}`);
+  if (address.startsWith('/')) throw new Error(tr`Adresse incomplète, sans machine : ${address}`);
   const whole = /^[a-z][a-z\d+.-]*:\/\//i.test(address) ? address : `http://${address}`;
-  if (!URL.canParse(whole)) throw new Error(`Adresse invalide : ${address}`);
+  if (!URL.canParse(whole)) throw new Error(tr`Adresse invalide : ${address}`);
   const url = new URL(whole);
-  if (!/^https?:$/.test(url.protocol)) throw new Error(`Seules les adresses http et https sont prises en charge : ${address}`);
+  if (!/^https?:$/.test(url.protocol)) throw new Error(tr`Seules les adresses http et https sont prises en charge : ${address}`);
   return url;
 }
 
 export async function readPart(path: string, name: string): Promise<Buffer> {
   const info = await stat(path).catch(() => undefined);
-  if (!info?.isFile()) throw new Error(`Fichier introuvable : ${name}`);
-  if (info.size > MAX_FILE) throw new Error(`Fichier trop volumineux (plus de 50 Mo) : ${name}`);
+  if (!info?.isFile()) throw new Error(tr`Fichier introuvable : ${name}`);
+  if (info.size > MAX_FILE) throw new Error(tr`Fichier trop volumineux (plus de 50 Mo) : ${name}`);
   return readFile(path);
 }
 
@@ -129,19 +130,19 @@ function complete({ url, headers, body, method, cookies }: Prepared): Headers {
 
 function explain(e: NodeJS.ErrnoException, url: URL): Error {
   const known: Record<string, string> = {
-    ECONNREFUSED: `Connexion refusée par ${url.host} : le service est-il lancé ?`,
-    ENOTFOUND: `Machine introuvable : ${url.hostname}`,
-    EAI_AGAIN: `Machine introuvable : ${url.hostname} (le réseau ne répond pas)`,
-    ECONNRESET: `${url.host} a coupé la connexion sans répondre`,
-    ETIMEDOUT: `${url.host} ne répond pas`,
-    ERR_INVALID_CHAR: 'Un en-tête contient un caractère interdit',
-    EPROTO: `${url.host} ne répond pas en HTTPS : essayez http://`,
+    ECONNREFUSED: tr`Connexion refusée par ${url.host} : le service est-il lancé ?`,
+    ENOTFOUND: tr`Machine introuvable : ${url.hostname}`,
+    EAI_AGAIN: tr`Machine introuvable : ${url.hostname} (le réseau ne répond pas)`,
+    ECONNRESET: tr`${url.host} a coupé la connexion sans répondre`,
+    ETIMEDOUT: tr`${url.host} ne répond pas`,
+    ERR_INVALID_CHAR: tr`Un en-tête contient un caractère interdit`,
+    EPROTO: tr`${url.host} ne répond pas en HTTPS : essayez http://`,
   };
   const code = e.code ?? '';
   if (Object.hasOwn(known, code)) return new Error(known[code]);
-  if (/SELF_SIGNED|UNABLE_TO_(?:VERIFY|GET_ISSUER)/.test(code)) return new Error(`Certificat de ${url.host} refusé : il est auto-signé, ou son autorité n’est pas connue`);
-  if (/CERT|SIGNATURE/.test(code)) return new Error(`Certificat de ${url.host} refusé : ${e.message}`);
-  return new Error(e.message || code || 'Échec de la requête');
+  if (/SELF_SIGNED|UNABLE_TO_(?:VERIFY|GET_ISSUER)/.test(code)) return new Error(tr`Certificat de ${url.host} refusé : il est auto-signé, ou son autorité n’est pas connue`);
+  if (/CERT|SIGNATURE/.test(code)) return new Error(tr`Certificat de ${url.host} refusé : ${e.message}`);
+  return new Error(e.message || code || tr`Échec de la requête`);
 }
 
 function connect({ method, url, body, insecure }: Prepared, headers: Headers, signal: AbortSignal): Promise<IncomingMessage> {
@@ -157,7 +158,7 @@ function connect({ method, url, body, insecure }: Prepared, headers: Headers, si
     sent.on('response', resolve);
     // Un changement de protocole (WebSocket) n'a pas de contenu à montrer.
     sent.on('upgrade', (response, socket) => (socket.destroy(), response.destroy(), resolve(response)));
-    sent.on('error', (e) => reject(signal.aborted ? new Error('Requête annulée') : explain(e, url)));
+    sent.on('error', (e) => reject(signal.aborted ? new Error(tr`Requête annulée`) : explain(e, url)));
     sent.end(body);
   });
 }
@@ -183,17 +184,17 @@ function read(response: IncomingMessage, signal: AbortSignal): Promise<{ data: B
       response.destroy();
       unpack?.destroy();
     };
-    const cut = () => end(signal.aborted ? STOPPED : 'connexion coupée par le serveur');
+    const cut = () => end(signal.aborted ? STOPPED : tr`connexion coupée par le serveur`);
     response.on('error', cut).on('aborted', cut);
     (unpack ? response.pipe(unpack) : response)
       .on('data', (chunk: Buffer) => {
         const room = MAX_BODY - size;
         chunks.push(chunk.subarray(0, room));
         size += Math.min(chunk.length, room);
-        if (chunk.length > room) end('seuls les 5 premiers Mo sont montrés');
+        if (chunk.length > room) end(tr`seuls les 5 premiers Mo sont montrés`);
       })
       .on('end', () => end());
-    unpack?.on('error', () => end('contenu compressé illisible'));
+    unpack?.on('error', () => end(tr`contenu compressé illisible`));
   });
 }
 
@@ -243,8 +244,8 @@ export async function exchange(first: Prepared, signal: AbortSignal): Promise<{ 
     next.cookies?.store(next.url, pairs(response.rawHeaders));
     if (next.redirect && location && [301, 302, 303, 307, 308].includes(status)) {
       response.destroy();
-      if (redirects.length === limit) throw new Error(`Plus de ${limit} redirections à la suite, la dernière vers ${location}`);
-      if (!URL.canParse(location, next.url)) throw new Error(`Redirection vers une adresse invalide : ${location}`);
+      if (redirects.length === limit) throw new Error(tr`Plus de ${limit} redirections à la suite, la dernière vers ${location}`);
+      if (!URL.canParse(location, next.url)) throw new Error(tr`Redirection vers une adresse invalide : ${location}`);
       redirects.push({ status, url: shown(next.url) });
       next = follow(next, new URL(location, next.url), status);
       continue;
@@ -261,7 +262,7 @@ export async function exchange(first: Prepared, signal: AbortSignal): Promise<{ 
 
 /** Comme un navigateur : une page demandée après un formulaire l'est par GET, et un autre site ne reçoit aucun secret. */
 function follow(from: Prepared, url: URL, status: number): Prepared {
-  if (!/^https?:$/.test(url.protocol)) throw new Error(`Redirection vers une adresse qui n’est ni http ni https : ${url.href}`);
+  if (!/^https?:$/.test(url.protocol)) throw new Error(tr`Redirection vers une adresse qui n’est ni http ni https : ${url.href}`);
   let { method, body } = from;
   let headers = without(from.headers, 'host');
   if ((status === 303 && method !== 'HEAD') || (status <= 302 && method === 'POST')) {

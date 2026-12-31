@@ -6,6 +6,7 @@ import { goOptions, inModule, toDiagnostic } from '../go-lsp/check';
 import { exec } from '../main/exec';
 import { walk } from '../main/files';
 import { basename, cacheDir, dirname, join, resolve } from '../main/paths';
+import { tr } from '../shared/i18n';
 
 interface Edit {
   /** Octets depuis le début du fichier. */
@@ -36,8 +37,8 @@ export function parseIssues(stdout: string): Issue[] | undefined {
 
 /** golangci-lint ne sait pas lire ce que produit un Go plus récent que lui : il ne vérifie alors plus rien. */
 const TOO_OLD = /export data version \d+ is greater than|unsupported version: \d+|used to build golangci-lint is lower than/;
-export const OUTDATED = 'trop ancien pour votre version de Go, il ne vérifie rien. Mettez-le à jour.';
-export const OLD_FLAGS = 'trop ancien pour Triskell, qui demande la version 2.1 au moins. Mettez-le à jour.';
+export const OUTDATED = tr`trop ancien pour votre version de Go, il ne vérifie rien. Mettez-le à jour.`;
+export const OLD_FLAGS = tr`trop ancien pour Triskell, qui demande la version 2.1 au moins. Mettez-le à jour.`;
 
 /**
  * Un cache par dossier : avec le cache commun, une seconde copie du même projet (clone, git worktree)
@@ -52,7 +53,7 @@ export function failure(stderr: string): string | undefined {
   // Déjà signalé par le serveur Go : dépendances à télécharger, ou module encore vide.
   if (/no go files to analyze|disabled by GOPROXY=off/.test(stderr)) return;
   const line = stderr.trim().split('\n').find((l) => /error/i.test(l)) ?? stderr.trim().split('\n').pop();
-  return /msg="(.*)"$/.exec(line ?? '')?.[1].replace(/\\"/g, '"') ?? (line?.replace(/^Error: /, '') || 'arrêt inattendu');
+  return /msg="(.*)"$/.exec(line ?? '')?.[1].replace(/\\"/g, '"') ?? (line?.replace(/^Error: /, '') || tr`arrêt inattendu`);
 }
 
 function position(bytes: Buffer, offset: number) {
@@ -71,7 +72,7 @@ export function diagnosticOf(issue: Issue, text: string): Diagnostic {
   if (column <= 1) d.range = { start: { line: d.range.start.line, character: source.length - source.trimStart().length }, end: { line: d.range.start.line, character: Math.max(source.length, 1) } };
   const bytes = Buffer.from(text);
   const fixes = (issue.SuggestedFixes ?? []).filter((f) => f.TextEdits?.length).map((f) => ({
-    title: `Corriger (${issue.FromLinter})${f.Message ? ` : ${f.Message}` : ''}`,
+    title: tr`Corriger (${issue.FromLinter})${f.Message ? tr` : ${f.Message}` : ''}`,
     edits: f.TextEdits!.map((e) => ({
       range: { start: position(bytes, e.Pos), end: position(bytes, Math.max(e.End, e.Pos)) } as Range,
       newText: Buffer.from(e.NewText ?? '', 'base64').toString(),

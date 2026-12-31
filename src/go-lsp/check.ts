@@ -5,6 +5,7 @@ import type { Diagnostic } from 'vscode-languageserver-protocol';
 import { exec, type ExecResult } from '../main/exec';
 import { walk } from '../main/files';
 import { basename, dirname, exe, join, native, relative, resolve, slash, tmpdir } from '../main/paths';
+import { tr } from '../shared/i18n';
 
 export interface GoError {
   file: string;
@@ -90,7 +91,7 @@ export function gofmt(go: string): string {
 
 /** Réponse de `go` quand un module cité dans go.mod manque sur la machine : GOPROXY=off vient de goOptions, pas de l'utilisateur. */
 const NOT_DOWNLOADED = /(?:module lookup|checksum database lookup) disabled by GOPROXY=off/;
-export const MISSING_MODULE = 'Module pas encore téléchargé : lancez la commande « Go : télécharger les dépendances »';
+export const MISSING_MODULE = tr`Module pas encore téléchargé : lancez la commande « Go : télécharger les dépendances »`;
 
 /** Erreurs placées dans un fichier, et celles qui concernent tout le paquet ou le module. */
 function readErrors(results: ExecResult[], original: (text: string) => string, dir: string, onMissing?: () => void) {
@@ -172,7 +173,7 @@ export async function checkPackage(go: string, dir: string, open: Map<string, st
       for (const e of list) if (!errors.some((x) => x.file === e.file && /^syntax error/.test(x.message))) errors.push({ ...e, message: `syntax error: ${e.message}` });
     }
     const elsewhere = errors.find((e) => dirname(e.file) !== dir);
-    if (elsewhere) general.add(`Vérification incomplète, erreur dans ${elsewhere.file}:${elsewhere.line} : ${elsewhere.message}`);
+    if (elsewhere) general.add(tr`Vérification incomplète, erreur dans ${elsewhere.file}:${elsewhere.line} : ${elsewhere.message}`);
     return new Map(mine.map(([file, text]) => {
       const own = new Map(errors.filter((e) => e.file === file).map((e) => [`${e.line}:${e.column}:${e.message}`, toDiagnostic(e, text)]));
       const packageLine = Math.max(text.split('\n').findIndex((l) => l.startsWith('package ')), 0) + 1;

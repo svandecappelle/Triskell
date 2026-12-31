@@ -29,6 +29,7 @@ sub undefined_subs {
     walk(B::main_root(), B::main_cv(), 0);
     each_sub('main::', {});
     return if $dynamic;
+    my $unknown = (defined $ENV{TRISKELL_LANG} ? $ENV{TRISKELL_LANG} : '') eq 'en' ? 'Function not found: ' : 'Fonction introuvable : ';
     my %done;
     for (@calls) {
         my ($name, $line) = @$_;
@@ -38,7 +39,7 @@ sub undefined_subs {
         next if $lazy && !grep { defined &{"${package}::$_"} } keys %{"${package}::"};
         next if $done{"$name $line"}++;
         (my $short = $name) =~ s/^main:://;
-        print STDERR "=PerlWarning=Fonction introuvable : $short at $0 line $line.\n";
+        print STDERR "=PerlWarning=$unknown$short at $0 line $line.\n";
     }
 }
 

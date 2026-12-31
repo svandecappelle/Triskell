@@ -7,18 +7,19 @@ import { api, on, workspace } from './context';
 import { linkFiles, linkWeb } from './terminal-links';
 import { attempt, cleanError, h, icon, iconButton } from './ui';
 import { openXterm, termTheme } from './xterm';
+import { formatLocale, tr } from '../shared/i18n';
 
 const PERIOD = 2000;
-const STATUS: Record<string, string> = { running: 'en marche', paused: 'en pause', restarting: 'redémarre', created: 'jamais démarré', removing: 'en cours de suppression', dead: 'inutilisable' };
-const HEALTH: Record<string, string> = { healthy: 'répond bien', unhealthy: 'répond mal', starting: 'se prépare' };
-const DOING: Record<ContainerAction, string> = { start: 'démarrage…', stop: 'arrêt…', restart: 'redémarrage…', unpause: 'reprise…' };
+const STATUS: Record<string, string> = { running: tr`en marche`, paused: tr`en pause`, restarting: tr`redémarre`, created: tr`jamais démarré`, removing: tr`en cours de suppression`, dead: tr`inutilisable` };
+const HEALTH: Record<string, string> = { healthy: tr`répond bien`, unhealthy: tr`répond mal`, starting: tr`se prépare` };
+const DOING: Record<ContainerAction, string> = { start: tr`démarrage…`, stop: tr`arrêt…`, restart: tr`redémarrage…`, unpause: tr`reprise…` };
 
 /** Un conteneur recréé sous le même nom, par des tests par exemple, reste choisi. */
 const sameRun = (a: Container, b: Container) => a.id === b.id && a.started === b.started;
 const alive = (c: Container) => c.status === 'running' || c.status === 'paused' || c.status === 'restarting';
 
 function describe(c: Container): string {
-  const state = c.status === 'exited' ? `arrêté (code ${c.code})` : (STATUS[c.status] ?? c.status);
+  const state = c.status === 'exited' ? tr`arrêté (code ${c.code})` : (STATUS[c.status] ?? c.status);
   return c.status === 'running' && HEALTH[c.health] ? `${state}, ${HEALTH[c.health]}` : state;
 }
 function badge(c: Container): HTMLElement {
@@ -34,7 +35,7 @@ export class DockerView {
   onPort: (target: string) => Promise<unknown> = async () => {};
   onOpenLink: (paths: string[], link: FileLink) => void = () => {};
   onOpenUrl: (url: string) => void = () => {};
-  private readonly filter = h('input', { type: 'text', placeholder: 'Filtrer par nom ou image', ariaLabel: 'Filtrer les conteneurs', spellcheck: false, oninput: () => this.showList() });
+  private readonly filter = h('input', { type: 'text', placeholder: tr`Filtrer par nom ou image`, ariaLabel: tr`Filtrer les conteneurs`, spellcheck: false, oninput: () => this.showList() });
   private readonly times = h('input', { type: 'checkbox', onchange: () => this.selected && this.follow(this.selected) });
   private readonly note = h('p', { class: 'hint docker-note', role: 'status', hidden: true });
   private readonly list = h('div', { class: 'docker-list tree' });
@@ -62,14 +63,14 @@ export class DockerView {
   constructor() {
     this.element = h('div', { class: 'panel-body docker' },
       h('div', { class: 'docker-side' },
-        h('div', { class: 'docker-tools' }, this.filter, iconButton('refresh', 'Actualiser', () => void this.refresh())),
+        h('div', { class: 'docker-tools' }, this.filter, iconButton('refresh', tr`Actualiser`, () => void this.refresh())),
         this.note, this.list),
       this.content);
     on('term-data', ({ id, data }) => id === this.term && this.xterm!.write(data));
     on('term-exit', ({ id }) => {
       if (id !== this.term) return;
       this.term = undefined;
-      this.mark('Fin des journaux');
+      this.mark(tr`Fin des journaux`);
       void this.refresh();
     });
     new ResizeObserver(() => this.resize()).observe(this.host);
@@ -98,7 +99,7 @@ export class DockerView {
   }
 
   async refresh(): Promise<void> {
-    if (!workspace.trusted) return this.say('Dossier non approuvé : Docker n’est pas interrogé.');
+    if (!workspace.trusted) return this.say(tr`Dossier non approuvé : Docker n’est pas interrogé.`);
     if (this.busy) return;
     this.busy = true;
     const { turn } = this;
@@ -106,7 +107,7 @@ export class DockerView {
       const containers = await api.containers();
       if (turn !== this.turn) return;
       this.containers = containers;
-      this.say(containers.length ? '' : `Aucun conteneur ${workspace.remote ? `sur ${workspace.remote}` : 'sur ce poste'}.`);
+      this.say(containers.length ? '' : tr`Aucun conteneur ${workspace.remote ? tr`sur ${workspace.remote}` : tr`sur ce poste`}.`);
       this.showList();
       this.update();
     } catch (e) {
@@ -145,9 +146,9 @@ export class DockerView {
     const own = shown.filter((c) => c.own);
     const others = shown.filter((c) => !c.own);
     this.list.replaceChildren(
-      ...(own.length ? [h('h3', {}, 'De ce dossier'), ...own.map(row)] : []),
-      ...(others.length ? [...(own.length ? [h('h3', {}, 'Autres')] : []), ...others.map(row)] : []),
-      ...(this.containers.length && !shown.length ? [h('p', { class: 'hint' }, 'Aucun conteneur ne correspond.')] : []));
+      ...(own.length ? [h('h3', {}, tr`De ce dossier`), ...own.map(row)] : []),
+      ...(others.length ? [...(own.length ? [h('h3', {}, tr`Autres`)] : []), ...others.map(row)] : []),
+      ...(this.containers.length && !shown.length ? [h('p', { class: 'hint' }, tr`Aucun conteneur ne correspond.`)] : []));
     if (focused) [...this.list.querySelectorAll<HTMLElement>('.row')].find((r) => r.dataset.name === focused)?.focus();
   }
 
@@ -157,24 +158,24 @@ export class DockerView {
     const drawn = JSON.stringify([c, this.gone, doing]);
     if (drawn === this.drawn.bar) return;
     this.drawn.bar = drawn;
-    const since = alive(c) ? `, depuis le ${new Date(c.started).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}` : '';
+    const since = alive(c) ? tr`, depuis le ${new Date(c.started).toLocaleString(formatLocale(), { dateStyle: 'short', timeStyle: 'short' })}` : '';
     const act = (name: string, title: string, action: ContainerAction) => iconButton(name, title, () => void this.act(c, action));
     this.bar.replaceChildren(
       h('strong', { title: `${c.name}\n${c.image}` }, c.name),
-      h('span', { class: 'docker-state' }, this.gone ? 'supprimé' : doing ? DOING[doing] : describe(c) + since),
+      h('span', { class: 'docker-state' }, this.gone ? tr`supprimé` : doing ? DOING[doing] : describe(c) + since),
       ...(this.gone || c.status !== 'running' ? [] : c.ports.map((p) => this.port(p))),
       ...(this.gone || doing ? [] : [
-        ...(c.status === 'running' ? [iconButton('terminal', 'Ouvrir un terminal dans le conteneur', () => void attempt(() => this.onShell(c)))] : []),
-        ...(c.status === 'paused' ? [act('debug-continue', 'Reprendre', 'unpause')] : []),
-        ...(alive(c) ? [act('debug-restart', 'Redémarrer', 'restart'), act('debug-stop', 'Arrêter', 'stop')] : [act('play', 'Démarrer', 'start')]),
+        ...(c.status === 'running' ? [iconButton('terminal', tr`Ouvrir un terminal dans le conteneur`, () => void attempt(() => this.onShell(c)))] : []),
+        ...(c.status === 'paused' ? [act('debug-continue', tr`Reprendre`, 'unpause')] : []),
+        ...(alive(c) ? [act('debug-restart', tr`Redémarrer`, 'restart'), act('debug-stop', tr`Arrêter`, 'stop')] : [act('play', tr`Démarrer`, 'start')]),
       ]),
-      h('label', { title: 'Heure de chaque ligne, donnée par Docker' }, this.times, 'Heures'),
-      iconButton('clear-all', 'Effacer l’affichage des journaux', () => this.xterm?.clear()));
+      h('label', { title: tr`Heure de chaque ligne, donnée par Docker` }, this.times, tr`Heures`),
+      iconButton('clear-all', tr`Effacer l’affichage des journaux`, () => this.xterm?.clear()));
   }
 
   private port({ port, published, target }: ContainerPort): HTMLElement {
-    const title = published ? `Port ${port} du conteneur, publié sur ${target}` : `Port ${port} du conteneur, non publié : joint par son adresse ${target}`;
-    return h('button', { class: 'docker-port', title: workspace.remote ? `${title}. Le rediriger vers ce poste` : title, onclick: () => void attempt(() => this.onPort(target)) }, icon('plug'), String(port));
+    const title = published ? tr`Port ${port} du conteneur, publié sur ${target}` : tr`Port ${port} du conteneur, non publié : joint par son adresse ${target}`;
+    return h('button', { class: 'docker-port', title: workspace.remote ? tr`${title}. Le rediriger vers ce poste` : title, onclick: () => void attempt(() => this.onPort(target)) }, icon('plug'), String(port));
   }
 
   private open(c: Container): void {
@@ -191,8 +192,8 @@ export class DockerView {
     await attempt(async () => {
       // Le serveur est souvent partagé.
       if (!c.own && (action === 'stop' || action === 'restart')) {
-        const verb = action === 'stop' ? 'Arrêter' : 'Redémarrer';
-        if ((await api.confirm(`${verb} « ${c.name} » ?`, `Ce conteneur ne vient pas du dossier ouvert : quelqu’un d’autre s’en sert peut-être ${workspace.remote ? `sur ${workspace.remote}` : 'sur ce poste'}.`, [verb, 'Annuler'])) !== 0) return;
+        const verb = action === 'stop' ? tr`Arrêter` : tr`Redémarrer`;
+        if ((await api.confirm(tr`${verb} « ${c.name} » ?`, tr`Ce conteneur ne vient pas du dossier ouvert : quelqu’un d’autre s’en sert peut-être ${workspace.remote ? tr`sur ${workspace.remote}` : tr`sur ce poste`}.`, [verb, tr`Annuler`])) !== 0) return;
       }
       const { turn } = this;
       this.doing.set(c.name, action);
@@ -229,7 +230,7 @@ export class DockerView {
     const { logTurn } = this;
     this.logged = c;
     this.drawTerminal();
-    if (after) this.mark(after.id === c.id ? 'Conteneur redémarré' : 'Nouveau conteneur du même nom');
+    if (after) this.mark(after.id === c.id ? tr`Conteneur redémarré` : tr`Nouveau conteneur du même nom`);
     else this.xterm!.reset();
     // Curseur masqué : rien ne lit le clavier.
     this.xterm!.write('\x1b[?25l');

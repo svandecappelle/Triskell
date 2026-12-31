@@ -2,6 +2,7 @@
 import { type ChildProcess, spawn as start, type SpawnOptions, spawnSync } from 'node:child_process';
 import { isAbsolute, native, WINDOWS } from './paths';
 import { which } from './which';
+import { tr } from '../shared/i18n';
 
 export interface Program {
   file: string;
@@ -17,7 +18,7 @@ export interface Program {
 export function batch(file: string, args: string[], shell = process.env.ComSpec || 'cmd.exe'): Program {
   const escape = (s: string) => s.replace(/[()\][%!^"`<>&|;, *?]/g, '^$&');
   const word = (s: string) => escape(`"${s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`);
-  if (args.some((a) => /[\r\n]/.test(a))) throw new Error(`${file} ne peut pas recevoir un texte de plusieurs lignes`);
+  if (args.some((a) => /[\r\n]/.test(a))) throw new Error(tr`${file} ne peut pas recevoir un texte de plusieurs lignes`);
   const line = [escape(file.replaceAll('/', '\\')), ...args.map(word)].join(' ');
   return { file: shell, args: ['/d', '/s', '/c', `"${line}"`], verbatim: true };
 }

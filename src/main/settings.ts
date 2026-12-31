@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFil
 import { isDeepStrictEqual } from 'node:util';
 import type { Language, Settings } from '../shared/types';
 import { configDir, dirname, join } from './paths';
+import { tr } from '../shared/i18n';
 
 export const DEFAULTS: Settings = {
   fontSize: 14,
@@ -12,6 +13,7 @@ export const DEFAULTS: Settings = {
   updates: true,
   matrixRain: false,
   keymap: 'default',
+  language: 'auto',
   shell: '',
   tools: {},
   lsp: {
@@ -36,7 +38,7 @@ function read(path: string): Partial<Settings> {
   try {
     return JSON.parse(readFileSync(path, 'utf8'));
   } catch (e) {
-    throw new Error(`Réglages illisibles (${path}) : ${(e as Error).message}`);
+    throw new Error(tr`Réglages illisibles (${path}) : ${(e as Error).message}`);
   }
 }
 
@@ -66,7 +68,7 @@ export function loadSettings(root: string | null, trusted: boolean, own = userSe
 }
 
 /** Change une valeur des réglages globaux en gardant les autres. */
-export const saveUserSetting = (key: 'theme' | 'themes' | 'keymap' | 'testCommands' | 'matrixRain', value: unknown) => saveSetting(userSettingsPath(), key, value);
+export const saveUserSetting = (key: 'theme' | 'themes' | 'keymap' | 'testCommands' | 'matrixRain' | 'language', value: unknown) => saveSetting(userSettingsPath(), key, value);
 
 function saveSetting(path: string, key: keyof Settings, value: unknown): void {
   ensureSettingsFile(path);
@@ -103,7 +105,7 @@ function hide(value: unknown, own: unknown): unknown {
 export function ensureSettingsFile(path: string): void {
   if (existsSync(path)) return;
   mkdirSync(dirname(path), { recursive: true });
-  const { fontSize, tabSize, theme, formatOnSave, keymap } = DEFAULTS;
-  const content = path === userSettingsPath() ? { fontSize, tabSize, theme, formatOnSave, keymap } : {};
+  const { fontSize, tabSize, theme, formatOnSave, keymap, language } = DEFAULTS;
+  const content = path === userSettingsPath() ? { fontSize, tabSize, theme, formatOnSave, keymap, language } : {};
   writeFileSync(path, `${JSON.stringify(content, null, 2)}\n`);
 }
