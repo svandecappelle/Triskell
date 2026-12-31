@@ -8,6 +8,7 @@ import { encodeMessage, MessageDecoder } from '../shared/framing';
 import { RpcClient } from '../shared/rpc';
 import { type Place, Project } from './project';
 import { type Scan, scan } from './scan';
+import { tr } from '../shared/i18n';
 
 interface Source {
   version: string;
@@ -115,9 +116,9 @@ rpc.on('textDocument/rename', async ({ textDocument, position, newName }) => {
   const range = locator(texts);
   const { places, warnings } = all.rename(path, offsetOf(texts.get(path)!, position), newName.trim(), texts, (p) => `${relative(root, p.path)}:${range(p).start.line + 1}`);
   const foreign = places.find((p) => known.get(p.path)?.foreign);
-  if (foreign) throw new Error(`${relative(root, foreign.path)} n’est pas en UTF-8 : renommage impossible sans l’abîmer`);
+  if (foreign) throw new Error(tr`${relative(root, foreign.path)} n’est pas en UTF-8 : renommage impossible sans l’abîmer`);
   // Les positions ne valent que pour le texte analysé.
-  if ([...docs].some(([p, d]) => texts.get(p) !== d.text)) throw new Error('Le texte a changé pendant le renommage : recommencez');
+  if ([...docs].some(([p, d]) => texts.get(p) !== d.text)) throw new Error(tr`Le texte a changé pendant le renommage : recommencez`);
   const changes: Record<string, object[]> = {};
   for (const p of places) (changes[uriOf(p.path)] ??= []).push({ range: range(p), newText: newName.trim().replace(/^[$@%]/, '') });
   for (const message of warnings) rpc.notify('window/showMessage', { type: 2, message });

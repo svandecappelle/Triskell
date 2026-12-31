@@ -32,7 +32,7 @@ type generated struct {
 }
 
 func refuse(format string, args ...any) generated {
-	return generated{Error: fmt.Sprintf(format, args...)}
+	return generated{Error: fmt.Sprintf(tr(format), args...)}
 }
 
 func generate(req request) generated {
@@ -249,7 +249,7 @@ func (s *session) testFile(pkg *types.Package, name string, private bool) (targe
 		}
 		for _, d := range tree.Decls {
 			if d, ok := d.(*ast.FuncDecl); ok && d.Recv == nil && d.Name.Name == name {
-				return f, nil, "« " + name + " » existe déjà"
+				return f, nil, fmt.Sprintf(tr("« %s » existe déjà"), name)
 			}
 		}
 	}
@@ -291,7 +291,7 @@ func concrete(pkg *types.Package, fn *types.Func, sig *types.Signature) (recv ty
 				args[i] = t
 			}
 			if try(args) {
-				return fmt.Sprintf("Fonction générique testée avec %s : changez-le si besoin", t)
+				return fmt.Sprintf(tr("Fonction générique testée avec %s : changez-le si besoin"), t)
 			}
 		}
 		return ""
@@ -446,7 +446,7 @@ func testBody(n *names, name, typeName string, call func(*names) string, recv ty
 	if testing != "" {
 		testing += "."
 	}
-	fmt.Fprintf(&b, "func %s(t *%sT) {\ntests := []struct {\n%s}{\n// TODO: ajouter les cas à tester.\n}\nfor _, tt := range tests {\nt.Run(tt.name, func(t *%sT) {\n", name, testing, fields.String(), testing)
+	fmt.Fprintf(&b, "func %s(t *%sT) {\ntests := []struct {\n%s}{\n%s\n}\nfor _, tt := range tests {\nt.Run(tt.name, func(t *%sT) {\n", name, testing, fields.String(), tr("// TODO: ajouter les cas à tester."), testing)
 	switch {
 	case count == 0 && failing:
 		fmt.Fprintf(&b, "if err := %s; (err != nil) != tt.wantErr {\nt.Errorf(\"%s() error = %%v, wantErr %%v\", err, tt.wantErr)\n}\n", invoke, shown)
@@ -632,13 +632,13 @@ func (s *session) implement(pkg *types.Package, file *ast.File) generated {
 		if first == "" {
 			first = head
 		}
-		fmt.Fprintf(&b, "\n\n// %s implémente %s.\n%s%s {\n\tpanic(\"à écrire\")\n}", m.Name(), s.req.NewName, head, strings.TrimPrefix(signatureText(n, sig), "("))
+		fmt.Fprintf(&b, "\n\n// %s\n%s%s {\n\tpanic(%q)\n}", fmt.Sprintf(tr("%s implémente %s."), m.Name(), s.req.NewName), head, strings.TrimPrefix(signatureText(n, sig), "("), tr("à écrire"))
 	}
 	if len(conflicts) > 0 {
 		return refuse("« %s » a déjà %s, avec une autre signature que %s", o.Name(), strings.Join(conflicts, ", "), s.req.NewName)
 	}
 	if first == "" {
-		return generated{Note: fmt.Sprintf("« %s » implémente déjà %s", o.Name(), s.req.NewName)}
+		return generated{Note: fmt.Sprintf(tr("« %s » implémente déjà %s"), o.Name(), s.req.NewName)}
 	}
 	at := s.after(o, target, before)
 	return s.result(target, before, n.imports(before[:at]+b.String()+before[at:]), first)

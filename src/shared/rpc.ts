@@ -1,4 +1,6 @@
 /** JSON-RPC 2.0 indépendant du transport. */
+import { tr } from './i18n';
+
 type Handler = (params: any) => unknown;
 
 export class RpcClient {
@@ -10,7 +12,7 @@ export class RpcClient {
   constructor(private readonly send: (msg: unknown) => void) {}
 
   request<T = any>(method: string, params?: unknown): Promise<T> {
-    if (this.closed) return Promise.reject(new Error('Serveur arrêté'));
+    if (this.closed) return Promise.reject(new Error(tr`Serveur arrêté`));
     const id = ++this.seq;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
@@ -51,7 +53,7 @@ export class RpcClient {
       return;
     }
     if (!handler) {
-      this.send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `Méthode inconnue : ${msg.method}` } });
+      this.send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: tr`Méthode inconnue : ${msg.method}` } });
       return;
     }
     try {
@@ -63,7 +65,7 @@ export class RpcClient {
 
   close(): void {
     this.closed = true;
-    for (const p of this.pending.values()) p.reject(new Error('Serveur arrêté'));
+    for (const p of this.pending.values()) p.reject(new Error(tr`Serveur arrêté`));
     this.pending.clear();
   }
 }

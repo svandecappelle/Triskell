@@ -3,6 +3,7 @@ import { type FileHits, fingerprint, findHits, matcher, type SearchOptions, type
 import { imageType } from '../shared/markdown';
 import type { Entry, FileData } from '../shared/types';
 import { dirname, join, matchesGlob, relative, isAbsolute } from './paths';
+import { tr } from '../shared/i18n';
 
 export const IGNORED = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', '.mypy_cache', '.pytest_cache', '.ruff_cache', 'blib']);
 const MAX_SIZE = 20 << 20;
@@ -24,16 +25,16 @@ export async function listDir(path: string): Promise<Entry[]> {
 
 export async function readText(path: string): Promise<FileData> {
   const info = await stat(path);
-  if (!info.isFile()) throw new Error('Ce n’est pas un fichier');
-  if (info.size > MAX_SIZE) throw new Error('Fichier trop volumineux (plus de 20 Mo)');
+  if (!info.isFile()) throw new Error(tr`Ce n’est pas un fichier`);
+  if (info.size > MAX_SIZE) throw new Error(tr`Fichier trop volumineux (plus de 20 Mo)`);
   const data = await readFile(path);
-  if (data.subarray(0, 8000).includes(0)) throw new Error('Fichier binaire : affichage impossible');
+  if (data.subarray(0, 8000).includes(0)) throw new Error(tr`Fichier binaire : affichage impossible`);
   // Refuser plutôt que d'abîmer un fichier latin-1 à l'enregistrement.
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
   } catch {
-    throw new Error('Encodage non pris en charge : seul UTF-8 est accepté');
+    throw new Error(tr`Encodage non pris en charge : seul UTF-8 est accepté`);
   }
   return { text, mtime: info.mtimeMs };
 }
@@ -41,10 +42,10 @@ export async function readText(path: string): Promise<FileData> {
 /** Image sous forme d'adresse « data: », la seule que la page accepte en dehors des siennes ; passe aussi par SSH. */
 export async function readImage(path: string): Promise<string> {
   const type = imageType(path);
-  if (!type) throw new Error('Ce format d’image n’est pas pris en charge');
+  if (!type) throw new Error(tr`Ce format d’image n’est pas pris en charge`);
   const info = await stat(path);
-  if (!info.isFile()) throw new Error('Ce n’est pas un fichier');
-  if (info.size > MAX_IMAGE) throw new Error('Image trop volumineuse (plus de 10 Mo)');
+  if (!info.isFile()) throw new Error(tr`Ce n’est pas un fichier`);
+  if (info.size > MAX_IMAGE) throw new Error(tr`Image trop volumineuse (plus de 10 Mo)`);
   return `data:${type};base64,${(await readFile(path)).toString('base64')}`;
 }
 
@@ -61,7 +62,7 @@ export async function writeText(path: string, text: string, expected?: number): 
 const exists = (path: string) => access(path).then(() => true, () => false);
 
 export async function create(path: string, dir: boolean): Promise<void> {
-  if (await exists(path)) throw new Error('Ce nom existe déjà');
+  if (await exists(path)) throw new Error(tr`Ce nom existe déjà`);
   if (dir) await mkdir(path, { recursive: true });
   else {
     await mkdir(dirname(path), { recursive: true });
@@ -70,7 +71,7 @@ export async function create(path: string, dir: boolean): Promise<void> {
 }
 
 export async function move(from: string, to: string): Promise<void> {
-  if (await exists(to)) throw new Error('Ce nom existe déjà');
+  if (await exists(to)) throw new Error(tr`Ce nom existe déjà`);
   await rename(from, to);
 }
 

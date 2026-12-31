@@ -11,9 +11,10 @@ import { Journal } from './journal';
 import { linkFiles, linkWeb } from './terminal-links';
 import { attempt, h, icon, iconButton, toast } from './ui';
 import { openXterm, termTheme } from './xterm';
+import { oneDecimal, tr } from '../shared/i18n';
 
 type PanelTab = 'problems' | 'terminal' | 'console' | 'output' | 'database' | 'docker' | 'journal';
-const TITLES: Record<PanelTab, string> = { problems: 'Problèmes', terminal: 'Terminal', console: 'Console de débogage', output: 'Sortie', database: 'SQL', docker: 'Docker', journal: 'Journal' };
+const TITLES: Record<PanelTab, string> = { problems: tr`Problèmes`, terminal: 'Terminal', console: tr`Console de débogage`, output: tr`Sortie`, database: 'SQL', docker: 'Docker', journal: tr`Journal` };
 
 interface Term {
   /** Dossier ouvert d'où il part. */
@@ -59,7 +60,7 @@ export class Panel {
 
   constructor() {
     let at = 0;
-    const input = h('input', { type: 'text', placeholder: 'Évaluer une expression dans la fonction arrêtée', ariaLabel: 'Évaluer une expression', spellcheck: false });
+    const input = h('input', { type: 'text', placeholder: tr`Évaluer une expression dans la fonction arrêtée`, ariaLabel: tr`Évaluer une expression`, spellcheck: false });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && input.value.trim()) {
         this.history.push(input.value);
@@ -138,13 +139,13 @@ export class Panel {
       h('span', { class: 'spacer' }),
       this.active === 'terminal' && (this.terms.length > 1 || this.current?.task) && h('span', { class: 'term-list' }, ...this.terms.map((t, i) => h('button', { class: t === this.current ? 'active' : '', title: t.task?.task.command, onclick: () => this.select(t) },
         t.task && icon(TASK_ICONS[t.task.state], `task-${t.task.state} ${t.task.state === 'running' ? 'codicon-modifier-spin' : ''}`), t.task?.task.name ?? (workspace.folders.length > 1 ? `${i + 1} ${basename(t.at)}` : String(i + 1))))),
-      this.active === 'terminal' && this.current?.task && iconButton('debug-restart', 'Relancer la tâche', () => (this.current!.task!.task.source === 'test' ? this.onRerunTests() : void attempt(() => this.runTask(this.current!.task!.task)))),
-      this.active === 'terminal' && this.current?.task?.state === 'running' && iconButton('debug-stop', 'Arrêter la tâche', () => void api.termKill(this.current!.id)),
-      this.active === 'journal' && iconButton('copy', 'Copier tout le journal', () => this.journal.copyAll()),
-      this.active === 'journal' && iconButton('clear-all', 'Effacer le journal', () => this.journal.clear()),
-      iconButton('add', 'Nouveau terminal', () => void attempt(() => this.newTerminal())),
-      this.active === 'terminal' && this.current && iconButton('trash', 'Fermer ce terminal', () => this.close(this.current!)),
-      iconButton('chevron-down', 'Masquer le panneau (Ctrl+J)', () => this.toggle()),
+      this.active === 'terminal' && this.current?.task && iconButton('debug-restart', tr`Relancer la tâche`, () => (this.current!.task!.task.source === 'test' ? this.onRerunTests() : void attempt(() => this.runTask(this.current!.task!.task)))),
+      this.active === 'terminal' && this.current?.task?.state === 'running' && iconButton('debug-stop', tr`Arrêter la tâche`, () => void api.termKill(this.current!.id)),
+      this.active === 'journal' && iconButton('copy', tr`Copier tout le journal`, () => this.journal.copyAll()),
+      this.active === 'journal' && iconButton('clear-all', tr`Effacer le journal`, () => this.journal.clear()),
+      iconButton('add', tr`Nouveau terminal`, () => void attempt(() => this.newTerminal())),
+      this.active === 'terminal' && this.current && iconButton('trash', tr`Fermer ce terminal`, () => this.close(this.current!)),
+      iconButton('chevron-down', tr`Masquer le panneau (Ctrl+J)`, () => this.toggle()),
     ];
     this.tabs.replaceChildren(...parts.filter((p) => !!p));
     this.tabs.querySelector('.term-list .active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -189,9 +190,9 @@ export class Panel {
     const previous = this.terms.find((t) => t.task && t.task.task.name === task.name && t.task.task.command === task.command && t.task.task.folder === task.folder);
     if (previous?.task?.state === 'running') {
       this.select(previous);
-      if ((await api.confirm(`« ${task.name} » est déjà en cours`, 'La relancer arrête d’abord celle qui tourne.', ['Arrêter et relancer', 'Annuler'])) !== 0) return;
+      if ((await api.confirm(tr`« ${task.name} » est déjà en cours`, tr`La relancer arrête d’abord celle qui tourne.`, [tr`Arrêter et relancer`, tr`Annuler`])) !== 0) return;
       void api.termKill(previous.id);
-      const late = new Promise((_, reject) => setTimeout(() => reject(new Error(`« ${task.name} » ne s’arrête pas`)), 5000));
+      const late = new Promise((_, reject) => setTimeout(() => reject(new Error(tr`« ${task.name} » ne s’arrête pas`)), 5000));
       await Promise.race([previous.task.ended, late]);
     }
     await this.onBeforeTask();
@@ -208,7 +209,7 @@ export class Panel {
     const { task: run, xterm } = await this.newTerminal(task);
     run!.watch = watch;
     // On voit où la commande tourne, et laquelle ; cette ligne ne compte pas dans sa sortie.
-    xterm.write(`\x1b[2m${workspace.remote ? `Sur ${workspace.remote}` : 'Sur ce poste'} : ${task.command.replace(/\n/g, '\r\n')}\x1b[0m\r\n`);
+    xterm.write(`\x1b[2m${workspace.remote ? tr`Sur ${workspace.remote}` : tr`Sur ce poste`}${tr` : `}${task.command.replace(/\n/g, '\r\n')}\x1b[0m\r\n`);
     // On continue d'écrire pendant les tests ; un clic suffit pour répondre à une question de la commande.
     if (focused?.closest('.editor-area')) focused.focus();
     await run!.ended;
@@ -235,11 +236,11 @@ export class Panel {
     term.task.code = code;
     end();
     this.onTaskEnd(task);
-    const time = `${((Date.now() - since) / 1000).toFixed(1).replace('.', ',')} s`;
-    const text = { stopped: `Arrêtée après ${time}`, failed: `Échec (code ${code}) après ${time}`, passed: `Terminée en ${time}` }[state];
+    const time = `${oneDecimal((Date.now() - since) / 1000)} s`;
+    const text = { stopped: tr`Arrêtée après ${time}`, failed: tr`Échec (code ${code}) après ${time}`, passed: tr`Terminée en ${time}` }[state];
     // Curseur masqué : plus rien ne lit le clavier.
     term.xterm.write(`\r\n\x1b[0;${{ stopped: 33, failed: 31, passed: 32 }[state]}m${text}\x1b[0m\x1b[?25l`);
-    if (term !== this.current || this.active !== 'terminal' || !this.visible) toast(`${task.name} : ${text}`, state === 'failed' ? 'error' : 'info');
+    if (term !== this.current || this.active !== 'terminal' || !this.visible) toast(tr`${task.name} : ${text}`, state === 'failed' ? 'error' : 'info');
     this.renderTabs();
   }
 
@@ -327,7 +328,7 @@ export class Panel {
       const kind = m.severity === S.Error ? 'error' : m.severity === S.Warning ? 'warning' : 'info';
       return h('div', { class: 'row', tabIndex: 0, title: m.message, onclick: open, onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && open() },
         icon(kind, `m-${kind}`), h('span', {}, m.message.split('\n')[0]), h('small', {}, `${shownPath(pathOf(m.resource))}:${m.startLineNumber} · ${m.source ?? ''}`));
-    }) : [h('p', { class: 'hint' }, 'Aucun problème trouvé.')]));
+    }) : [h('p', { class: 'hint' }, tr`Aucun problème trouvé.`)]));
     this.renderTabs();
   }
 }

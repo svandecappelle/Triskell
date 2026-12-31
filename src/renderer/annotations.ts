@@ -7,6 +7,7 @@ import type { Group } from './editor-group';
 import { compareVersions } from './file-history';
 import { ago, type Repository } from './git';
 import { attempt, toast } from './ui';
+import { formatLocale, tr } from '../shared/i18n';
 
 const NBSP = '\u00a0';
 const AUTHOR_WIDTH = 16;
@@ -47,9 +48,9 @@ export class Annotations {
   /** Ce qui a changé dans le fichier affiché : depuis le dernier commit, sinon par ce commit, puis de version en version. */
   async compareVersions(group = this.editors.focused): Promise<void> {
     const { path } = group;
-    if (!path) return toast('Aucun fichier enregistré à comparer');
+    if (!path) return toast(tr`Aucun fichier enregistré à comparer`);
     const repository = this.repositoryOf(path);
-    if (!repository) return toast('Ce fichier n’est dans aucun dépôt ouvert');
+    if (!repository) return toast(tr`Ce fichier n’est dans aucun dépôt ouvert`);
     await attempt(() => compareVersions(this.editors, repository, path, group.editor.getValue(), (commit) => this.onCommit(commit, path)));
   }
   toggleInline(): void {
@@ -60,7 +61,7 @@ export class Annotations {
   toggleColumn(): void {
     shown.column = !shown.column;
     localStorage.setItem('blame-column', shown.column ? 'on' : 'off');
-    if (shown.column && !this.side.tracked) toast('Ce fichier n’est pas suivi par Git');
+    if (shown.column && !this.side.tracked) toast(tr`Ce fichier n’est pas suivi par Git`);
     for (const s of this.sides) s.redraw();
   }
 }
@@ -101,10 +102,10 @@ class Side {
       else if (on('blame-column')) void this.openCommit(e.target.position.lineNumber);
     });
     const action = (id: string, label: string, order: number, run: () => unknown) => editor.addAction({ id, label, contextMenuGroupId: '9_git', contextMenuOrder: order, run: () => void run() });
-    action('triskell.versions', 'Git : comparer avec la version précédente', 1, () => owner.compareVersions(group));
-    action('triskell.history', 'Git : historique du fichier', 2, () => (group.path ? owner.onHistory(group.path) : toast('Aucun fichier enregistré')));
-    action('triskell.lineCommit', 'Git : voir le commit de cette ligne', 3, () => this.openCommit());
-    action('triskell.blameColumn', 'Git : afficher ou masquer l’auteur de chaque ligne', 4, () => owner.toggleColumn());
+    action('triskell.versions', tr`Git : comparer avec la version précédente`, 1, () => owner.compareVersions(group));
+    action('triskell.history', tr`Git : historique du fichier`, 2, () => (group.path ? owner.onHistory(group.path) : toast(tr`Aucun fichier enregistré`)));
+    action('triskell.lineCommit', tr`Git : voir le commit de cette ligne`, 3, () => this.openCommit());
+    action('triskell.blameColumn', tr`Git : afficher ou masquer l’auteur de chaque ligne`, 4, () => owner.toggleColumn());
   }
 
   get tracked(): boolean {
@@ -152,7 +153,7 @@ class Side {
         options: {
           isWholeLine: true,
           linesDecorationsClassName: `git-mark git-${kind}${kind === 'deleted' && c.start === 0 ? ' git-top' : ''}`,
-          linesDecorationsTooltip: `${{ deleted: 'Lignes supprimées', modified: 'Lignes modifiées', added: 'Lignes ajoutées' }[kind]} (cliquer pour comparer)${old ? `\n\nAvant :\n${old}${c.oldCount > 12 ? '\n…' : ''}` : ''}`,
+          linesDecorationsTooltip: tr`${{ deleted: tr`Lignes supprimées`, modified: tr`Lignes modifiées`, added: tr`Lignes ajoutées` }[kind]} (cliquer pour comparer)${old ? tr`\n\nAvant :\n${old}${c.oldCount > 12 ? '\n…' : ''}` : ''}`,
           overviewRuler: { color: getComputedStyle(document.documentElement).getPropertyValue(color).trim(), position: monaco.editor.OverviewRulerLane.Left },
           stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
         },
@@ -163,7 +164,7 @@ class Side {
   /** Va à la modification suivante (1) ou précédente (-1), en boucle. */
   goToChange(step: 1 | -1): void {
     const { editor } = this.group;
-    if (!this.changes.length) return toast('Aucune modification dans ce fichier');
+    if (!this.changes.length) return toast(tr`Aucune modification dans ce fichier`);
     const lines = this.changes.map((c) => (c.count ? c.start + 1 : Math.max(1, c.start)));
     const here = editor.getPosition()?.lineNumber ?? 1;
     const line = step > 0 ? (lines.find((l) => l > here) ?? lines[0]) : (lines.findLast((l) => l < here) ?? lines.at(-1)!);
@@ -217,8 +218,8 @@ class Side {
     const [first, last] = [Math.max(1, top - AROUND), Math.min(b.lines.length, bottom + AROUND)];
     this.columnAt = { first, last };
     const label = ({ hash, author, time }: GitBlameCommit) => {
-      const name = hash ? author : 'Non validé';
-      return `${(name.length > AUTHOR_WIDTH ? `${name.slice(0, AUTHOR_WIDTH - 1)}…` : name).padEnd(AUTHOR_WIDTH)} ${hash ? new Date(time * 1000).toLocaleDateString('fr', { day: '2-digit', month: '2-digit', year: '2-digit' }) : ''.padEnd(8)} `;
+      const name = hash ? author : tr`Non validé`;
+      return `${(name.length > AUTHOR_WIDTH ? `${name.slice(0, AUTHOR_WIDTH - 1)}…` : name).padEnd(AUTHOR_WIDTH)} ${hash ? new Date(time * 1000).toLocaleDateString(formatLocale(), { day: '2-digit', month: '2-digit', year: '2-digit' }) : ''.padEnd(8)} `;
     };
     const blank = NBSP.repeat(HASH_WIDTH + AUTHOR_WIDTH + 11);
     const cursorStops = monaco.editor.InjectedTextCursorStops.None;
@@ -245,7 +246,7 @@ class Side {
     const commit = shown.inline && line ? this.commitAt(line) : undefined;
     if (!commit) return this.inline.clear();
     const end = editor.getModel()!.getLineMaxColumn(line!);
-    const text = commit.hash ? `${commit.author}, ${ago(commit.time)} · ${commit.subject}` : 'Pas encore validé';
+    const text = commit.hash ? `${commit.author}, ${ago(commit.time)} · ${commit.subject}` : tr`Pas encore validé`;
     this.inline.set([{
       range: new monaco.Range(line!, end, line!, end),
       options: { showIfCollapsed: true, after: { content: `${NBSP.repeat(4)}${text.length > 100 ? `${text.slice(0, 99)}…` : text}`, inlineClassName: 'blame-inline', cursorStops: monaco.editor.InjectedTextCursorStops.None } },
@@ -266,8 +267,8 @@ class Side {
   async openCommit(line = this.group.editor.getPosition()?.lineNumber ?? 1): Promise<void> {
     if (!shown.inline && !shown.column) await this.loadBlame();
     const commit = this.commitAt(line);
-    if (!commit) toast('Auteur inconnu pour cette ligne');
-    else if (!commit.hash) toast('Cette ligne n’est pas encore validée');
+    if (!commit) toast(tr`Auteur inconnu pour cette ligne`);
+    else if (!commit.hash) toast(tr`Cette ligne n’est pas encore validée`);
     else this.owner.onCommit(commit, this.group.path!);
   }
 }

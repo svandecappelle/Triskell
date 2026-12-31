@@ -3,6 +3,7 @@ import type { Language, Settings, ToolStatus } from '../shared/types';
 import { exec } from './exec';
 import { dataDir, exe, homedir, join, slash, venvBin, WINDOWS } from './paths';
 import { executable, which } from './which';
+import { tr } from '../shared/i18n';
 
 export const toolsDir = () => slash(process.env.TRISKELL_TOOLS || join(dataDir(), 'tools'));
 
@@ -23,17 +24,17 @@ const pipInstall = (pkg: string) => async (): Promise<[string, string[]][]> => [
 ];
 
 const TOOLS: Record<string, Tool> = {
-  go: { label: 'Go', language: 'go', purpose: 'Compilation, exécution et tests' },
-  gopls: { label: 'gopls', language: 'go', purpose: 'Complétion, navigation et vérification', install: goInstall('golang.org/x/tools/gopls@latest') },
-  dlv: { label: 'Delve', language: 'go', purpose: 'Débogage', install: goInstall('github.com/go-delve/delve/cmd/dlv@latest') },
-  'golangci-lint': { label: 'golangci-lint', language: 'go', purpose: 'Remarques dans Problèmes, avec la configuration du projet', install: goInstall('github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest') },
-  python: { label: 'Python', language: 'python', purpose: 'Interpréteur du projet' },
-  ruff: { label: 'ruff', language: 'python', purpose: 'Style et formatage', install: pipInstall('ruff') },
-  debugpy: { label: 'debugpy', language: 'python', purpose: 'Débogage', install: pipInstall('debugpy') },
-  perl: { label: 'Perl', language: 'perl', purpose: 'Interpréteur et débogage' },
+  go: { label: 'Go', language: 'go', purpose: tr`Compilation, exécution et tests` },
+  gopls: { label: 'gopls', language: 'go', purpose: tr`Complétion, navigation et vérification`, install: goInstall('golang.org/x/tools/gopls@latest') },
+  dlv: { label: 'Delve', language: 'go', purpose: tr`Débogage`, install: goInstall('github.com/go-delve/delve/cmd/dlv@latest') },
+  'golangci-lint': { label: 'golangci-lint', language: 'go', purpose: tr`Remarques dans Problèmes, avec la configuration du projet`, install: goInstall('github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest') },
+  python: { label: 'Python', language: 'python', purpose: tr`Interpréteur du projet` },
+  ruff: { label: 'ruff', language: 'python', purpose: tr`Style et formatage`, install: pipInstall('ruff') },
+  debugpy: { label: 'debugpy', language: 'python', purpose: tr`Débogage`, install: pipInstall('debugpy') },
+  perl: { label: 'Perl', language: 'perl', purpose: tr`Interpréteur et débogage` },
   prove: { label: 'prove', language: 'perl', purpose: 'Tests' },
-  perltidy: { label: 'perltidy', language: 'perl', purpose: 'Formatage (paquet système perltidy)' },
-  perlcritic: { label: 'perlcritic', language: 'perl', purpose: 'Style (paquet système libperl-critic-perl)' },
+  perltidy: { label: 'perltidy', language: 'perl', purpose: tr`Formatage (paquet système perltidy)` },
+  perlcritic: { label: 'perlcritic', language: 'perl', purpose: tr`Style (paquet système libperl-critic-perl)` },
 };
 
 export function resolveTool(id: string, settings: Settings, root: string | null): string | null {
@@ -67,11 +68,11 @@ export function toolStatus(settings: Settings, root: string | null): ToolStatus[
 /** Installe dans le dossier propre à Triskell ; proxys et miroirs (GOPROXY, pip.conf) restent ceux du poste. */
 export async function installTool(id: string, log: (text: string) => void): Promise<void> {
   const install = TOOLS[id]?.install;
-  if (!install) throw new Error(`${id} doit être installé avec le gestionnaire de paquets du système`);
+  if (!install) throw new Error(tr`${id} doit être installé avec le gestionnaire de paquets du système`);
   mkdirSync(join(toolsDir(), 'bin'), { recursive: true });
   for (const [command, args] of await install()) {
     log(`$ ${command} ${args.join(' ')}\n`);
     const r = await exec(command, args, { cwd: toolsDir(), env: { GOBIN: join(toolsDir(), 'bin') }, onStdout: log, onStderr: log });
-    if (r.code !== 0) throw new Error(`Échec de l’installation de ${id} : ${r.stderr.trim().split('\n').pop()}`);
+    if (r.code !== 0) throw new Error(tr`Échec de l’installation de ${id} : ${r.stderr.trim().split('\n').pop()}`);
   }
 }

@@ -3,6 +3,7 @@ import { pretty } from '../shared/text';
 import type { DbOverview, DbResult, DbServer, DbTable } from '../shared/types';
 import { api, workspace } from './context';
 import { attempt, cleanError, h, icon, iconButton, toast } from './ui';
+import { tr } from '../shared/i18n';
 
 const PERIOD = 2000;
 const MAX_CELL = 200;
@@ -13,12 +14,12 @@ export class DatabaseView {
   readonly element: HTMLElement;
   /** Ouvre psql dans un terminal. */
   onShell: (server: string, db: string) => Promise<unknown> = async () => {};
-  private readonly servers = h('select', { ariaLabel: 'Conteneur', onchange: () => this.chooseServer(this.servers.value) });
-  private readonly databases = h('select', { ariaLabel: 'Base', onchange: () => ((this.db = this.databases.value), (this.serviceDb = this.db === SERVICE), this.leaveTable(), void this.refresh()) });
+  private readonly servers = h('select', { ariaLabel: tr`Conteneur`, onchange: () => this.chooseServer(this.servers.value) });
+  private readonly databases = h('select', { ariaLabel: tr`Base`, onchange: () => ((this.db = this.databases.value), (this.serviceDb = this.db === SERVICE), this.leaveTable(), void this.refresh()) });
   private readonly auto = h('input', { type: 'checkbox', checked: true });
   private readonly note = h('p', { class: 'hint db-note', role: 'status', hidden: true });
   private readonly tables = h('div', { class: 'db-tables tree' });
-  private readonly sql = h('textarea', { rows: 1, placeholder: 'select … (Ctrl+Entrée pour lancer, lecture seule)', ariaLabel: 'Requête SQL', spellcheck: false });
+  private readonly sql = h('textarea', { rows: 1, placeholder: tr`select … (Ctrl+Entrée pour lancer, lecture seule)`, ariaLabel: tr`Requête SQL`, spellcheck: false });
   private readonly bar = h('div', { class: 'db-bar' });
   private readonly grid = h('div', { class: 'db-grid' });
   private readonly detail = h('div', { class: 'db-detail', hidden: true });
@@ -45,12 +46,12 @@ export class DatabaseView {
     this.element = h('div', { class: 'panel-body database' },
       h('div', { class: 'db-tools' },
         this.servers, this.databases,
-        h('label', { title: 'Relire les tables toutes les 2 secondes' }, this.auto, 'Suivre'),
-        iconButton('refresh', 'Actualiser', () => void this.refresh()),
-        iconButton('terminal', 'Ouvrir psql dans un terminal (écriture possible)', () => void attempt(async () => {
+        h('label', { title: tr`Relire les tables toutes les 2 secondes` }, this.auto, tr`Suivre`),
+        iconButton('refresh', tr`Actualiser`, () => void this.refresh()),
+        iconButton('terminal', tr`Ouvrir psql dans un terminal (écriture possible)`, () => void attempt(async () => {
           if (this.db) await this.onShell(this.server, this.db);
         })),
-        this.sql, h('button', { onclick: () => void this.run() }, 'Lancer')),
+        this.sql, h('button', { onclick: () => void this.run() }, tr`Lancer`)),
       this.note,
       h('div', { class: 'db-main' }, this.tables, h('div', { class: 'db-content' }, this.bar, this.grid), this.detail));
     setInterval(() => {
@@ -100,7 +101,7 @@ export class DatabaseView {
   }
 
   async refresh(): Promise<void> {
-    if (!workspace.trusted) return this.say('Dossier non approuvé : la base n’est pas lue.');
+    if (!workspace.trusted) return this.say(tr`Dossier non approuvé : la base n’est pas lue.`);
     if (this.busy) return void (this.again = true);
     this.busy = true;
     try {
@@ -121,8 +122,8 @@ export class DatabaseView {
       this.selectServer(servers);
       if (!this.server) {
         this.say(servers.length
-          ? 'Choisissez un conteneur PostgreSQL. Un conteneur au nom de ce dossier sera choisi tout seul dès qu’il démarrera.'
-          : `Aucun conteneur PostgreSQL démarré ${workspace.remote ? `sur ${workspace.remote}` : 'sur ce poste'}. Celui des tests apparaîtra ici dès qu’ils l’auront lancé.`);
+          ? tr`Choisissez un conteneur PostgreSQL. Un conteneur au nom de ce dossier sera choisi tout seul dès qu’il démarrera.`
+          : tr`Aucun conteneur PostgreSQL démarré ${workspace.remote ? tr`sur ${workspace.remote}` : tr`sur ce poste`}. Celui des tests apparaîtra ici dès qu’ils l’auront lancé.`);
         return;
       }
       const table = this.table;
@@ -156,15 +157,15 @@ export class DatabaseView {
       this.showResult();
     }
     this.server = server;
-    options(this.servers, [...(server ? [] : ['']), ...servers.map((s) => s.name)], server, 'Conteneur…');
+    options(this.servers, [...(server ? [] : ['']), ...servers.map((s) => s.name)], server, tr`Conteneur…`);
   }
 
   private showOverview({ databases, db, tables, pending }: DbOverview): void {
     this.db = db;
     options(this.databases, databases, db);
     this.say(pending
-      ? `${pending > 1 ? `${pending} transactions en cours : leurs` : 'Une transaction en cours : ses'} modifications ne seront visibles ici qu’après son COMMIT.`
-      : tables.length ? '' : `Aucune table dans « ${db} ».`);
+      ? tr`${pending > 1 ? tr`${pending} transactions en cours : leurs` : tr`Une transaction en cours : ses`} modifications ne seront visibles ici qu’après son COMMIT.`
+      : tables.length ? '' : tr`Aucune table dans « ${db} ».`);
     const drawn = JSON.stringify([tables, this.table?.schema, this.table?.name]);
     if (drawn === this.drawn.tables) return;
     this.drawn.tables = drawn;
@@ -192,14 +193,14 @@ export class DatabaseView {
   private async run(): Promise<void> {
     const sql = this.sql.value.trim();
     if (!sql) return this.sql.focus();
-    if (!this.db) return this.say('Choisissez d’abord une base.');
+    if (!this.db) return this.say(tr`Choisissez d’abord une base.`);
     this.leaveTable();
     const { turn } = this;
-    this.bar.textContent = 'Requête en cours…';
+    this.bar.textContent = tr`Requête en cours…`;
     const since = Date.now();
     try {
       const result = await api.dbQuery(this.server, this.db, sql);
-      if (turn === this.turn) this.showResult(result, `${result.rows.length}${result.more ? ' premières lignes' : result.rows.length > 1 ? ' lignes' : ' ligne'} en ${Date.now() - since} ms`);
+      if (turn === this.turn) this.showResult(result, tr`${result.rows.length}${result.more ? tr` premières lignes` : result.rows.length > 1 ? tr` lignes` : tr` ligne`} en ${Date.now() - since} ms`);
     } catch (e) {
       if (turn !== this.turn) return;
       this.bar.replaceChildren();
@@ -221,13 +222,13 @@ export class DatabaseView {
     const { columns, rows, more } = result;
     this.bar.replaceChildren(...(table && !summary ? [
       h('strong', {}, table.name),
-      ...(offset ? [iconButton('chevron-left', 'Lignes précédentes', () => this.open(table, Math.max(0, offset - 200), sort))] : []),
-      ...(more ? [iconButton('chevron-right', 'Lignes suivantes', () => this.open(table, offset + 200, sort))] : []),
-      h('span', {}, rows.length ? `lignes ${offset + 1} à ${offset + rows.length}` : offset ? 'plus de lignes ici' : 'vide'),
+      ...(offset ? [iconButton('chevron-left', tr`Lignes précédentes`, () => this.open(table, Math.max(0, offset - 200), sort))] : []),
+      ...(more ? [iconButton('chevron-right', tr`Lignes suivantes`, () => this.open(table, offset + 200, sort))] : []),
+      h('span', {}, rows.length ? tr`lignes ${offset + 1} à ${offset + rows.length}` : offset ? tr`plus de lignes ici` : tr`vide`),
     ] : [h('span', {}, summary ?? '')]));
     const head = columns.map((column) => {
       const by = sort?.column === column ? sort : undefined;
-      return h('th', table && !summary ? { title: 'Trier', class: 'sortable', onclick: () => this.open(table, 0, !by ? { column, desc: false } : by.desc ? undefined : { column, desc: true }) } : {}, column, by && icon(by.desc ? 'arrow-down' : 'arrow-up'));
+      return h('th', table && !summary ? { title: tr`Trier`, class: 'sortable', onclick: () => this.open(table, 0, !by ? { column, desc: false } : by.desc ? undefined : { column, desc: true }) } : {}, column, by && icon(by.desc ? 'arrow-down' : 'arrow-up'));
     });
     const { scrollTop, scrollLeft } = this.grid;
     this.grid.replaceChildren(h('table', {}, h('thead', {}, h('tr', {}, ...head)), h('tbody', {}, ...rows.map((row) =>
@@ -244,8 +245,8 @@ export class DatabaseView {
     if (/^\s*[[{]/.test(text)) text = pretty(text);
     this.detail.replaceChildren(
       h('header', {}, h('strong', {}, column), h('span', { class: 'spacer' }),
-        iconButton('copy', 'Copier la valeur', () => void navigator.clipboard.writeText(value ?? '').then(() => toast('Copié'))),
-        iconButton('close', 'Fermer', () => (this.detail.hidden = true))),
+        iconButton('copy', tr`Copier la valeur`, () => void navigator.clipboard.writeText(value ?? '').then(() => toast(tr`Copié`))),
+        iconButton('close', tr`Fermer`, () => (this.detail.hidden = true))),
       h('pre', {}, text));
     this.detail.hidden = false;
   }

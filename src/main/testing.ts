@@ -13,6 +13,7 @@ import { basename, delimiter, dirname, join, relative, slash, tmpdir, WINDOWS } 
 import { taskStyle } from './shells';
 import { spawn, stopTree } from './spawn';
 import { resolveTool } from './tools';
+import { tr } from '../shared/i18n';
 
 export const testId = (language: string, target: string, name = '') => `${language}\0${target}\0${name}`;
 type Emit = (event: TestEvent) => void;
@@ -37,7 +38,7 @@ export class TestRunner {
 
   private tool(id: string): string {
     const path = resolveTool(id, this.settings(), this.root);
-    if (!path) throw new Error(`${id} est introuvable`);
+    if (!path) throw new Error(tr`${id} est introuvable`);
     return path;
   }
 
@@ -73,13 +74,13 @@ export class TestRunner {
     const items = new Map<string, TestItem[]>();
     const problems: string[] = [];
     const run = await this.pytest(['--collect-only', '-q'], (e) => {
-      if (e.state) return void problems.push(`${e.node} : ${e.output}`);
+      if (e.state) return void problems.push(tr`${e.node} : ${e.output}`);
       const path = slash(e.path);
       if (!items.has(path)) items.set(path, [{ id: testId('python', path), language: 'python', target: path, name: '' }]);
       const name = e.node.slice(e.node.indexOf('::') + 2);
       items.get(path)!.push({ id: testId('python', path, name), language: 'python', target: path, name });
     });
-    if (!items.size && run.code !== 5) throw new Error(problems[0] ?? lastLine(run.stderr || run.stdout) ?? 'pytest a échoué');
+    if (!items.size && run.code !== 5) throw new Error(problems[0] ?? lastLine(run.stderr || run.stdout) ?? tr`pytest a échoué`);
     return [...items.values()].flat();
   }
 
@@ -304,9 +305,9 @@ export async function testTask(root: string, settings: Settings, items: TestItem
   const config = testCommand(settings, language, remote, purpose);
   const command = all ? config?.all : config?.command;
   const key = `testCommands.${language}${purpose === 'run' ? '' : `.${purpose}`}`;
-  if (typeof command !== 'string' || !command.trim()) throw new Error(`Réglages : « ${key} » doit être une commande${purpose === 'debug' ? '' : ', ou un objet avec « command »'}`);
+  if (typeof command !== 'string' || !command.trim()) throw new Error(tr`Réglages : « ${key} » doit être une commande${purpose === 'debug' ? '' : tr`, ou un objet avec « command »`}`);
   const needed = { run: '', debug: '{Port}', coverage: '{Profile}' }[purpose];
-  if (!command.includes(needed)) throw new Error(`Réglages : « ${key} » doit contenir ${needed}`);
+  if (!command.includes(needed)) throw new Error(tr`Réglages : « ${key} » doit contenir ${needed}`);
   const cwd = language === 'go' && !all ? goBase(root, target) : root;
   const port = purpose === 'debug' ? await freePort() : undefined;
   const profile = purpose === 'coverage' ? join(await mkdtemp(join(tmpdir(), 'triskell-cover-')), 'profil') : undefined;
@@ -320,8 +321,8 @@ export async function testTask(root: string, settings: Settings, items: TestItem
   }, taskStyle());
   const targets: Record<string, string> = {};
   for (const t of new Set(items.map((i) => i.target))) targets[(language === 'go' && (await importPath(t))) || relative(cwd, t)] = t;
-  const label = all ? 'Tous les tests' : several ? `${items.length} tests de ${relative(root, target) || '.'}` : name || `Tests de ${relative(root, target) || '.'}`;
-  return { task: { name: purpose === 'debug' ? `Débogage : ${label}` : label, source: 'test', command: filled, cwd }, targets, port, profile };
+  const label = all ? tr`Tous les tests` : several ? tr`${items.length} tests de ${relative(root, target) || '.'}` : name || tr`Tests de ${relative(root, target) || '.'}`;
+  return { task: { name: purpose === 'debug' ? tr`Débogage : ${label}` : label, source: 'test', command: filled, cwd }, targets, port, profile };
 }
 
 /** Lit puis efface les profils écrits par la commande. */
@@ -333,7 +334,7 @@ export async function commandCoverage(root: string, paths: string[], items: Test
     profiles.delete(p);
     await rm(dirname(p), { recursive: true, force: true });
   }
-  if (texts.some((t) => !t)) cover.errors.add('Go : la commande n’a pas écrit le fichier {Profile}, la mesure manque. Certains outils ne l’écrivent que si tous les tests réussissent.');
+  if (texts.some((t) => !t)) cover.errors.add(tr`Go : la commande n’a pas écrit le fichier {Profile}, la mesure manque. Certains outils ne l’écrivent que si tous les tests réussissent.`);
   await cover.goProfiles(texts, await goModules(root), all ? undefined : new Set(items.map((i) => i.target)));
   return cover.report(items, all ? await allFiles(root) : undefined);
 }

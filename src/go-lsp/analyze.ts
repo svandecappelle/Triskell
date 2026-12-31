@@ -7,6 +7,7 @@ import { cacheDir, dirname, exe, isAbsolute, join, slash } from '../main/paths';
 import { diffLines } from '../shared/line-diff';
 import { gofmt, goOptions, parseStream, targets, withOverlay } from './check';
 import { type Importable, ImportIndex, visible } from './imports';
+import { tr } from '../shared/i18n';
 
 interface Listed {
   Dir: string;
@@ -92,7 +93,7 @@ export class Analyzer {
     const options = goOptions(this.sources, this.signal);
     const toolchain = /^go[\d.]+(rc\d+)?$/.test(version) ? version : 'local';
     const r = await exec(this.go, ['build', '-o', temp, ...this.files()], { ...options, env: { ...options.env, GOTOOLCHAIN: toolchain, GOWORK: 'off', GOFLAGS: '' } });
-    if (r.code !== 0) throw new Error(`Analyse Go indisponible : ${r.stderr.trim()}`);
+    if (r.code !== 0) throw new Error(tr`Analyse Go indisponible : ${r.stderr.trim()}`);
     renameSync(temp, binary);
     return binary;
   }
@@ -138,7 +139,7 @@ export class Analyzer {
     }]));
     const input = JSON.stringify({ File: file, Path: external ? `${self!.ImportPath}_test` : (self?.ImportPath ?? 'main'), Files, Imports: self?.ImportMap ?? {}, Packages, Overlay: Object.fromEntries(open), ...question });
     const r = await exec(helper, [], { input, signal: this.signal });
-    if (r.code !== 0) throw new Error(`Assistant Go : ${r.stderr.trim().split('\n')[0]}`);
+    if (r.code !== 0) throw new Error(tr`Assistant Go : ${r.stderr.trim().split('\n')[0]}`);
     return JSON.parse(r.stdout);
   }
 
@@ -254,7 +255,7 @@ export class Analyzer {
     const dir = dirname(file);
     const ask = async (request: object): Promise<Answer> => {
       const r = await exec(await this.helper(dir), [], { input: JSON.stringify({ Action: action, File: file, Offset: offset, Root: root, NewName: newName, Overlay: Object.fromEntries(open), ...request }), signal: this.signal });
-      if (r.code !== 0) throw new Error(`Analyse Go : ${r.stderr.trim().split('\n')[0]}`);
+      if (r.code !== 0) throw new Error(tr`Analyse Go : ${r.stderr.trim().split('\n')[0]}`);
       return JSON.parse(r.stdout);
     };
     if (action === 'symbols') return ask({});
@@ -288,7 +289,7 @@ const abs = (p: Listed, names: (string[] | undefined)[]) => names.flatMap((n) =>
 /** Mise en forme par gofmt, réduite aux lignes qui changent : le curseur et les points d'arrêt restent en place. */
 export async function format(go: string, file: string, text: string, signal?: AbortSignal): Promise<TextEdit[]> {
   const r = await exec(gofmt(go), [], { ...goOptions(dirname(file), signal), input: text });
-  if (r.code !== 0) throw new Error(r.stderr.replaceAll('<standard input>', 'ligne').trim().split('\n')[0]);
+  if (r.code !== 0) throw new Error(r.stderr.replaceAll('<standard input>', tr`ligne`).trim().split('\n')[0]);
   const before = text.split(/\r?\n/);
   const after = r.stdout.split('\n');
   return diffLines(before, after).map((c) => {

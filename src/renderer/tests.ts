@@ -4,9 +4,10 @@ import { commandResults, readTestOutput, testCommand } from '../shared/test-comm
 import { activeFolder, api, folderOf, named, on, settingsOf, shownPath, trustedFolders, workspace } from './context';
 import { LANGUAGES, openTestSetup } from './test-setup';
 import { attempt, cleanError, h, icon, iconButton, pick, toast } from './ui';
+import { tr } from '../shared/i18n';
 
 export const ICONS: Record<TestState, string> = { unknown: 'circle-outline', running: 'loading', passed: 'pass', failed: 'error', skipped: 'debug-step-over' };
-export const NAMES: Record<TestState, string> = { unknown: 'non lancé', running: 'en cours', passed: 'réussi', failed: 'en échec', skipped: 'ignoré' };
+export const NAMES: Record<TestState, string> = { unknown: tr`non lancé`, running: tr`en cours`, passed: tr`réussi`, failed: tr`en échec`, skipped: tr`ignoré` };
 
 export class TestsView {
   readonly element: HTMLElement;
@@ -24,7 +25,7 @@ export class TestsView {
   onOpenFile: (path: string, line: number) => void = () => {};
   private readonly coverage = h('div', { class: 'coverage', hidden: true });
   private readonly list = h('div', { class: 'tree' });
-  private readonly failedButton = iconButton('debug-rerun', 'Relancer les tests en échec', () => void this.runFailed());
+  private readonly failedButton = iconButton('debug-rerun', tr`Relancer les tests en échec`, () => void this.runFailed());
   private readonly summary = h('p', { class: 'hint' });
   /** Ce que lancera chaque bouton : script ou lanceur intégré. */
   private readonly runners = h('div', { class: 'runners' });
@@ -44,12 +45,12 @@ export class TestsView {
   constructor() {
     this.element = h('section', { class: 'view' },
       h('header', {}, h('h2', {}, 'Tests'),
-        iconButton('run-all', 'Lancer tous les tests', () => void this.runAll()),
+        iconButton('run-all', tr`Lancer tous les tests`, () => void this.runAll()),
         this.failedButton,
-        iconButton('run-all-coverage', 'Lancer tous les tests avec la couverture', () => void this.runAll(true)),
-        iconButton('debug-stop', 'Arrêter', () => void this.stop()),
-        iconButton('settings-gear', 'Configurer les commandes de test', () => void this.configure()),
-        iconButton('refresh', 'Rechercher les tests', () => void this.discover())),
+        iconButton('run-all-coverage', tr`Lancer tous les tests avec la couverture`, () => void this.runAll(true)),
+        iconButton('debug-stop', tr`Arrêter`, () => void this.stop()),
+        iconButton('settings-gear', tr`Configurer les commandes de test`, () => void this.configure()),
+        iconButton('refresh', tr`Rechercher les tests`, () => void this.discover())),
       this.summary, this.runners, this.list, this.coverage);
     on('test-event', (e) => {
       this.results.set(e.id, { ...this.results.get(e.id), ...e });
@@ -69,8 +70,8 @@ export class TestsView {
 
   async discover(): Promise<void> {
     const folders = trustedFolders();
-    if (!folders.length) return void (this.summary.textContent = 'Tests désactivés : ce dossier n’est pas approuvé.');
-    this.summary.textContent = 'Recherche des tests…';
+    if (!folders.length) return void (this.summary.textContent = tr`Tests désactivés : ce dossier n’est pas approuvé.`);
+    this.summary.textContent = tr`Recherche des tests…`;
     const found = await Promise.all(folders.map(({ root }) => api.testDiscover(root).then(({ items, errors }) => ({ items, errors: errors.map((e) => named(root, e)) }), (e) => {
       // Dossier retiré entre-temps : plus rien à en dire.
       if (folderOf(root)) toast(named(root, cleanError(e)), 'error');
@@ -84,8 +85,8 @@ export class TestsView {
   /** `at` : le projet à configurer ; demandé s'il y en a plusieurs. */
   async configure(language?: Language, at?: string): Promise<void> {
     const folders = trustedFolders();
-    if (!folders.length) return toast('Ce dossier n’est pas approuvé');
-    at ??= folders.length === 1 ? folders[0].root : ((await pick('Commandes de test : quel projet ?', folders.map((f) => ({ label: f.name, value: f.root, icon: 'root-folder' })), { selected: activeFolder().root })) ?? undefined);
+    if (!folders.length) return toast(tr`Ce dossier n’est pas approuvé`);
+    at ??= folders.length === 1 ? folders[0].root : ((await pick(tr`Commandes de test : quel projet ?`, folders.map((f) => ({ label: f.name, value: f.root, icon: 'root-folder' })), { selected: activeFolder().root })) ?? undefined);
     if (!at) return;
     const present = [...new Set(this.items.filter((i) => rootOf(i) === at).map((i) => i.language))];
     const all = present.length ? present : (Object.keys(LANGUAGES) as Language[]);
@@ -113,9 +114,9 @@ export class TestsView {
       const { language: l } = first;
       const at = rootOf(first);
       const [run, debug, coverage] = (['run', 'debug', 'coverage'] as const).map((p) => runnerName(settingsOf(at), l, remote, p));
-      const text = run === debug && run === coverage ? run : `${run} ; débogage : ${debug} ; couverture : ${coverage}`;
-      return h('button', { title: 'Configurer les commandes de test', onclick: () => void this.configure(l, at) },
-        h('strong', {}, `${named(at, LANGUAGES[l])} : `), text);
+      const text = run === debug && run === coverage ? run : tr`${run} ; débogage : ${debug} ; couverture : ${coverage}`;
+      return h('button', { title: tr`Configurer les commandes de test`, onclick: () => void this.configure(l, at) },
+        h('strong', {}, tr`${named(at, LANGUAGES[l])} : `), text);
     }));
   }
 
@@ -133,7 +134,7 @@ export class TestsView {
   async runFailed(): Promise<void> {
     if (!this.items.length) await this.discover();
     const items = this.failed();
-    if (!items.length) return toast('Aucun test en échec');
+    if (!items.length) return toast(tr`Aucun test en échec`);
     const { results } = this;
     const before = new Map(results);
     await this.run(items);
@@ -146,7 +147,7 @@ export class TestsView {
       if (whole.name || !own.length || !before.has(whole.id)) continue;
       const states = this.items.filter((i) => i.name && i.language === whole.language && i.target === whole.target).map((i) => results.get(i.id)?.state);
       if (states.includes('failed')) continue;
-      if (states.every((s) => s === 'passed' || s === 'skipped')) results.set(whole.id, { id: whole.id, state: 'passed', output: 'Les tests en échec ont été relancés et réussissent.' });
+      if (states.every((s) => s === 'passed' || s === 'skipped')) results.set(whole.id, { id: whole.id, state: 'passed', output: tr`Les tests en échec ont été relancés et réussissent.` });
       else results.delete(whole.id);
     }
     this.render();
@@ -227,7 +228,7 @@ export class TestsView {
       for (const { id } of group) results.delete(id);
       // Arrêtée, la commande n'a montré que les tests déjà finis.
       for (const e of found) if (!stopped || read.tests.some((t) => e.id.endsWith(`\0${t.name}`))) results.set(e.id, e);
-      if (!stopped && !read.recognized) toast(`Aucun résultat de test reconnu dans la sortie de « ${task.command} »`, 'error');
+      if (!stopped && !read.recognized) toast(tr`Aucun résultat de test reconnu dans la sortie de « ${task.command} »`, 'error');
       this.render();
       if (stopped) return false;
     }
@@ -252,13 +253,13 @@ export class TestsView {
     return {
       state,
       ms: cases.reduce((n, c) => n + (c.ms ?? 0), 0),
-      output: cases.map((c) => `${c.id.split('\0')[2]} : ${NAMES[c.state]}\n${c.output ?? ''}`).join('\n'),
+      output: cases.map((c) => tr`${c.id.split('\0')[2]} : ${NAMES[c.state]}\n${c.output ?? ''}`).join('\n'),
     };
   }
 
   showOutput(item: TestItem): void {
     const { state, output } = this.result(item);
-    this.onOutput(`${item.name || shownPath(item.target)} : ${NAMES[state]}\n\n${output}`);
+    this.onOutput(tr`${item.name || shownPath(item.target)} : ${NAMES[state]}\n\n${output}`);
   }
 
   showCoverage(report?: CoverageReport): void {
@@ -268,21 +269,21 @@ export class TestsView {
     const sum = (key: 'covered' | 'total') => report.files.reduce((n, f) => n + f[key], 0);
     const total = sum('total');
     this.coverage.replaceChildren(
-      h('header', {}, h('h2', {}, total ? `Couverture : ${percent(sum('covered'), total)}` : 'Couverture : rien à mesurer'),
-        iconButton('close', 'Masquer la couverture', () => this.showCoverage())),
+      h('header', {}, h('h2', {}, total ? tr`Couverture : ${percent(sum('covered'), total)}` : tr`Couverture : rien à mesurer`),
+        iconButton('close', tr`Masquer la couverture`, () => this.showCoverage())),
       ...report.errors.map((e) => h('p', { class: 'hint error-text' }, e)),
       h('div', { class: 'scroll' },
         ...report.files.map((f) => this.coverageRow(f)),
-        report.unloaded.length > 0 && h('div', { class: 'group', title: 'Absents du pourcentage' }, `Chargés par aucun test (${report.unloaded.length})`),
+        report.unloaded.length > 0 && h('div', { class: 'group', title: tr`Absents du pourcentage` }, tr`Chargés par aucun test (${report.unloaded.length})`),
         ...report.unloaded.slice(0, 500).map((path) => h('div', { class: 'row', tabIndex: 0, title: shownPath(path), onclick: () => this.onOpenFile(path, 1), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && this.onOpenFile(path, 1) }, h('span', {}, shownPath(path))))),
     );
   }
 
   private coverageRow(f: FileCoverage): HTMLElement {
     const open = () => this.onOpenFile(f.path, f.miss[0] ?? f.partial[0] ?? 1);
-    return h('div', { class: 'row', tabIndex: 0, title: `${shownPath(f.path)}\n${f.covered} instruction(s) sur ${f.total}${f.mtime ? '' : '\nModifié pendant les tests : lignes non affichées'}`, onclick: open, onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && open() },
+    return h('div', { class: 'row', tabIndex: 0, title: tr`${shownPath(f.path)}\n${f.covered} instruction(s) sur ${f.total}${f.mtime ? '' : tr`\nModifié pendant les tests : lignes non affichées`}`, onclick: open, onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && open() },
       h('span', { class: 'path-end' }, shownPath(f.path)),
-      h('meter', { min: 0, max: f.total, value: f.covered, ariaLabel: 'Couverture' }),
+      h('meter', { min: 0, max: f.total, value: f.covered, ariaLabel: tr`Couverture` }),
       h('small', { class: 'percent' }, percent(f.covered, f.total)));
   }
 
@@ -299,7 +300,7 @@ export class TestsView {
     this.showRunners();
     const leaves = this.items.filter((i) => i.name || i.language === 'perl');
     const count = (s: TestState) => leaves.filter((i) => this.results.get(i.id)?.state === s).length;
-    this.summary.textContent = !leaves.length ? 'Aucun test trouvé.' : `${count('passed')} réussi(s), ${count('failed')} en échec, ${count('skipped')} ignoré(s) sur ${leaves.length}${this.busy ? ' — en cours' : ''}`;
+    this.summary.textContent = !leaves.length ? tr`Aucun test trouvé.` : tr`${count('passed')} réussi(s), ${count('failed')} en échec, ${count('skipped')} ignoré(s) sur ${leaves.length}${this.busy ? tr` — en cours` : ''}`;
     if (this.errors.length) this.summary.textContent += `\n${this.errors.join('\n')}`;
     this.list.replaceChildren(...this.items.map((i) => {
       const r = this.results.get(i.id);
@@ -311,10 +312,10 @@ export class TestsView {
         h('span', {}, i.name || shownPath(i.target) || '.'),
         !!r?.ms && h('small', {}, `${r.ms} ms`),
         h('span', { class: 'row-actions' },
-          iconButton('go-to-file', 'Ouvrir', () => this.onOpen(i)),
-          iconButton('debug-alt', 'Déboguer', () => this.onDebug(i)),
-          iconButton('run-coverage', 'Lancer avec la couverture', () => void this.run(children, 'some')),
-          iconButton('play', 'Lancer', () => void this.run(children))));
+          iconButton('go-to-file', tr`Ouvrir`, () => this.onOpen(i)),
+          iconButton('debug-alt', tr`Déboguer`, () => this.onDebug(i)),
+          iconButton('run-coverage', tr`Lancer avec la couverture`, () => void this.run(children, 'some')),
+          iconButton('play', tr`Lancer`, () => void this.run(children))));
     }));
   }
 }
@@ -323,7 +324,7 @@ export class TestsView {
 const covers = (item: TestItem, id: string) => id === item.id || (item.name ? id.startsWith(`${item.id}[`) || id.startsWith(`${item.id}::`) : id.startsWith(item.id));
 
 /** Arrondi vers le bas : 100 % veut dire que tout a été lancé. */
-const percent = (covered: number, total: number) => `${Math.floor((covered / total) * 100)} %`;
+const percent = (covered: number, total: number) => tr`${Math.floor((covered / total) * 100)} %`;
 
 /** Projet d'un test. */
 const rootOf = (item: TestItem) => (folderOf(item.target) ?? workspace.folders[0]).root;

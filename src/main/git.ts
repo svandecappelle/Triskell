@@ -3,14 +3,15 @@ import { existsSync } from 'node:fs';
 import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitComparison, GitFile, GitHunk, GitLines, GitOperation, GitStash, GitStatus, GitVersion } from '../shared/types';
 import { exec } from './exec';
 import { join, relative, slash } from './paths';
+import { tr } from '../shared/i18n';
 
 /** Un nom venu de l'interface ne doit jamais passer pour une option. */
 function name(value: string): string {
-  if (!value.trim() || value.startsWith('-')) throw new Error(`Nom refusé : « ${value} »`);
+  if (!value.trim() || value.startsWith('-')) throw new Error(tr`Nom refusé : « ${value} »`);
   return value;
 }
 function revision(value: string): string {
-  if (!/^[0-9a-f]{40,64}(\^\d?)?$/.test(value)) throw new Error('Commit invalide');
+  if (!/^[0-9a-f]{40,64}(\^\d?)?$/.test(value)) throw new Error(tr`Commit invalide`);
   return value;
 }
 
@@ -18,7 +19,7 @@ async function git(cwd: string, args: string[], input?: string): Promise<string>
   // Un fichier nommé « *.py » ne désigne que lui. Sans chemin, rien à protéger, et « git stash » s'en trouverait faussé.
   const literal = args.includes('--') ? { GIT_LITERAL_PATHSPECS: '1' } : {};
   const r = await exec('git', args, { cwd, input, env: { GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', LC_ALL: 'C.UTF-8', ...literal } });
-  if (r.code !== 0) throw new Error(`${r.stdout}${r.stderr}`.trim() || `git ${args[0]} a échoué`);
+  if (r.code !== 0) throw new Error(`${r.stdout}${r.stderr}`.trim() || tr`git ${args[0]} a échoué`);
   return r.stdout;
 }
 
@@ -231,7 +232,7 @@ export async function pull(root: string, mode: 'ff' | 'merge' | 'rebase' = 'ff')
 }
 async function mainRemote(root: string): Promise<string> {
   const known = await remotes(root);
-  if (!known.length) throw new Error('Aucun dépôt distant configuré');
+  if (!known.length) throw new Error(tr`Aucun dépôt distant configuré`);
   return known.includes('origin') ? 'origin' : known[0];
 }
 export async function push(root: string): Promise<void> {
@@ -243,14 +244,14 @@ export async function push(root: string): Promise<void> {
 // ---- opération interrompue et conflits ----
 export async function finish(root: string, action: 'continue' | 'abort'): Promise<void> {
   const { operation } = await status(root);
-  if (!operation) throw new Error('Aucune opération en cours');
+  if (!operation) throw new Error(tr`Aucune opération en cours`);
   if (operation === 'merge' && action === 'continue') return void (await git(root, ['commit', '--no-edit']));
   await git(root, [operation, `--${action}`]);
 }
 /** Textes de la version actuelle et de la version entrante d'un fichier en conflit. */
 export async function versions(root: string, path: string): Promise<[string, string]> {
   const [current, incoming] = await Promise.all([2, 3].map((n) => git(root, ['show', `:${n}:${path}`])));
-  if (`${current}${incoming}`.includes('\0')) throw new Error('Fichier binaire : gardez une des deux versions avec les flèches');
+  if (`${current}${incoming}`.includes('\0')) throw new Error(tr`Fichier binaire : gardez une des deux versions avec les flèches`);
   return [current, incoming];
 }
 /** Garde entièrement une des deux versions d'un fichier en conflit, y compris si elle l'a supprimé. */
@@ -273,7 +274,7 @@ export async function stashes(root: string): Promise<GitStash[]> {
 export const stashPush = (root: string, message: string) => git(root, ['stash', 'push', '--include-untracked', ...(message ? ['-m', message] : [])]);
 export async function stashDo(root: string, action: 'apply' | 'pop' | 'drop', stash: GitStash): Promise<void> {
   // Les numéros glissent dès qu'une remise est ajoutée ou retirée ailleurs.
-  if ((await stashes(root))[stash.index]?.hash !== stash.hash) throw new Error('La liste des remises a changé : réessayez');
+  if ((await stashes(root))[stash.index]?.hash !== stash.hash) throw new Error(tr`La liste des remises a changé : réessayez`);
   await git(root, ['stash', action, `stash@{${stash.index}}`]);
 }
 /** Met les modifications de côté, agit, puis les reprend. Si l'action échoue, tout revient comme avant. */
@@ -297,7 +298,7 @@ export async function carry(root: string, message: string, action: () => Promise
   } catch (e) {
     const { operation, files } = await status(root);
     if (operation || files.some((f) => f.status === 'U')) return { kept: true, error: (e as Error).message };
-    if (!(await resume())) throw new Error(`${(e as Error).message}\nVos modifications sont dans les remises : « ${message} »`);
+    if (!(await resume())) throw new Error(tr`${(e as Error).message}\nVos modifications sont dans les remises : « ${message} »`);
     throw e;
   }
   return { kept: !(await resume()) };
@@ -314,7 +315,7 @@ export async function stashShow(root: string, hash: string): Promise<GitChange[]
 export async function content(root: string, rev: string, path: string): Promise<string> {
   const at = rev === '' || rev === 'HEAD' ? rev : revision(rev);
   const r = await exec('git', ['show', `${at}:${path}`], { cwd: root });
-  if (r.stdout.includes('\0')) throw new Error('Fichier binaire : comparaison impossible');
+  if (r.stdout.includes('\0')) throw new Error(tr`Fichier binaire : comparaison impossible`);
   return r.code === 0 ? r.stdout : '';
 }
 
@@ -339,7 +340,7 @@ export const hunks = async (root: string, path: string, staged: boolean): Promis
 /** Indexe, désindexe ou annule un seul bloc, à condition qu'il soit toujours celui qui est affiché. */
 export async function applyHunk(root: string, path: string, staged: boolean, id: string, action: 'stage' | 'unstage' | 'discard'): Promise<void> {
   const patch = (await patches(root, path, staged)).find((p) => p.id === id);
-  if (!patch) throw new Error('Le fichier a changé depuis l’affichage : comparaison actualisée');
+  if (!patch) throw new Error(tr`Le fichier a changé depuis l’affichage : comparaison actualisée`);
   await git(root, ['apply', '--unidiff-zero', '--whitespace=nowarn', ...{ stage: ['--cached'], unstage: ['--cached', '-R'], discard: ['-R'] }[action], '-'], patch.text);
 }
 

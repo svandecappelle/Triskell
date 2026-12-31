@@ -3,8 +3,9 @@ import * as monaco from 'monaco-editor';
 import type { CoverageReport, FileCoverage } from '../shared/types';
 import type { EditorArea } from './editor';
 import type { Doc, Group } from './editor-group';
+import { tr } from '../shared/i18n';
 
-const LABELS = { hit: 'Ligne lancée par les tests', partial: 'Ligne lancée en partie', miss: 'Ligne jamais lancée par les tests' };
+const LABELS = { hit: tr`Ligne lancée par les tests`, partial: tr`Ligne lancée en partie`, miss: tr`Ligne jamais lancée par les tests` };
 
 export class CoverageMarks {
   private files = new Map<string, FileCoverage>();

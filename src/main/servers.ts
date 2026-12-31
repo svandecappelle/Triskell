@@ -4,6 +4,7 @@ import type { ProcSpec } from './processes';
 import { merge } from './settings';
 import { resolveTool } from './tools';
 import { which } from './which';
+import { tr } from '../shared/i18n';
 
 /** Une fois empaqueté, les modules lancés comme processus sont hors de l'archive asar. */
 const modulePath = (...p: string[]) => join(__dirname, '..', 'node_modules', ...p).replace(/app\.asar(?=\/)/, 'app.asar.unpacked');
@@ -23,7 +24,7 @@ export function missingServers(root: string, settings: Settings): Partial<Record
   for (const [id, name] of [['go', 'Go'], ['perl', 'Perl']] as const) {
     if (resolveTool(id, settings, root)) continue;
     const set = settings.tools[id];
-    out[id] = `${name} : ni erreurs ni complétion, ${set ? `« ${set} » (réglage tools.${id}) n’existe pas` : `la commande « ${id} » est introuvable dans le PATH. Installez ${name}, ou indiquez son chemin dans les réglages : "tools": { "${id}": "/chemin/vers/${id}" }`}`;
+    out[id] = tr`${name} : ni erreurs ni complétion, ${set ? tr`« ${set} » (réglage tools.${id}) n’existe pas` : tr`la commande « ${id} » est introuvable dans le PATH. Installez ${name}, ou indiquez son chemin dans les réglages : "tools": { "${id}": "/chemin/vers/${id}" }`}`;
   }
   return out;
 }

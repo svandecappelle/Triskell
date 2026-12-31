@@ -8,15 +8,16 @@ import { lines } from './exec';
 import { WINDOWS } from './paths';
 import { encoded } from './shells';
 import { spawn } from './spawn';
+import { tr } from '../shared/i18n';
 
 /** Programme à nommer dans le détail ; ses descendants comptent avec lui. */
 export interface Program {
   pid: number;
   label: string;
 }
-export const TERMINALS = 'Terminaux et tâches';
-const SSH = 'Connexion SSH';
-const OTHERS = 'Git, tests et autres programmes';
+export const TERMINALS = tr`Terminaux et tâches`;
+const SSH = tr`Connexion SSH`;
+const OTHERS = tr`Git, tests et autres programmes`;
 /** Unité des temps de /proc : 100 par seconde sous Linux, quel que soit le processeur. */
 const TICKS = 100;
 

@@ -7,6 +7,7 @@ import type { Assert, Expression, Filter, HttpCheck, HurlBody, HurlEntry, HurlSt
 import { equal, jsonPath, parseJson, writeJson } from '../shared/jsonpath';
 import { basename } from './paths';
 import { type CookieJar, exchange, type Headers, type Prepared, readPart, toUrl } from './http';
+import { tr } from '../shared/i18n';
 
 export interface HurlHost {
   /** Variables des réglages. */
@@ -91,7 +92,7 @@ const isObject = (v: unknown) => !!v && typeof v === 'object' && !isList(v) && !
 
 /** Valeur à montrer ; `undefined` : il n'y en a pas. */
 function show(v: unknown): string {
-  const text = v === undefined ? 'aucune valeur' : Buffer.isBuffer(v) ? `hex,${v.subarray(0, MAX_SHOWN).toString('hex')};` : v instanceof Date ? v.toISOString() : writeJson(v);
+  const text = v === undefined ? tr`aucune valeur` : Buffer.isBuffer(v) ? `hex,${v.subarray(0, MAX_SHOWN).toString('hex')};` : v instanceof Date ? v.toISOString() : writeJson(v);
   return text.length > MAX_SHOWN ? `${text.slice(0, MAX_SHOWN)}…` : text;
 }
 
@@ -99,7 +100,7 @@ function text(v: unknown, what: string): string {
   if (typeof v === 'string') return v;
   if (isNumber(v) || typeof v === 'boolean' || v === null) return String(v);
   if (v instanceof Date) return v.toISOString();
-  throw new Error(`${what} : ${v === undefined ? 'aucune valeur' : isList(v) ? 'une liste ne s’écrit pas dans un texte' : 'cette valeur ne s’écrit pas dans un texte'}`);
+  throw new Error(tr`${what} : ${v === undefined ? tr`aucune valeur` : isList(v) ? tr`une liste ne s’écrit pas dans un texte` : tr`cette valeur ne s’écrit pas dans un texte`}`);
 }
 
 function evaluate({ name, filters }: Expression, variables: Variables): unknown {
@@ -107,7 +108,7 @@ function evaluate({ name, filters }: Expression, variables: Variables): unknown 
   if (variables.has(name)) value = variables.get(name);
   else if (name === 'newUuid') value = randomUUID();
   else if (name === 'newDate') value = new Date();
-  else throw new Error(`Variable inconnue : « ${name} ». Elle vient d’un [Captures] plus haut, de « variable: ${name}=… » dans [Options], ou du réglage « httpVariables »`);
+  else throw new Error(tr`Variable inconnue : « ${name} ». Elle vient d’un [Captures] plus haut, de « variable: ${name}=… » dans [Options], ou du réglage « httpVariables »`);
   return applyAll(filters, value, variables);
 }
 const render = (parts: Text, variables: Variables): string => parts.map((p) => (typeof p === 'string' ? p : text(evaluate(p, variables), p.name))).join('');
@@ -115,7 +116,7 @@ const renderJson = (json: Json, variables: Variables): string => json.map((p) =>
   if (typeof p === 'string') return p;
   const value = evaluate(p.expression, variables);
   if (p.quoted) return JSON.stringify(text(value, p.expression.name)).slice(1, -1);
-  if (value === undefined || Buffer.isBuffer(value)) throw new Error(`${p.expression.name} : ${show(value)}, impossible à écrire en JSON`);
+  if (value === undefined || Buffer.isBuffer(value)) throw new Error(tr`${p.expression.name} : ${show(value)}, impossible à écrire en JSON`);
   return writeJson(value instanceof Date ? value.toISOString() : value);
 }).join('');
 
@@ -130,7 +131,7 @@ function toRegex(source: string, flags = ''): RegExp {
     try {
       return new RegExp(rest, all);
     } catch {
-      throw new Error(`Expression régulière invalide : ${source}`);
+      throw new Error(tr`Expression régulière invalide : ${source}`);
     }
   }
 }
@@ -150,7 +151,7 @@ function argument(value: Literal, variables: Variables): unknown {
   if (value.kind === 'value') return value.value;
   if (value.kind === 'expression') return evaluate(value.expression, variables);
   if (value.kind === 'regex') return value.source;
-  throw new Error('Cette valeur n’est pas possible ici');
+  throw new Error(tr`Cette valeur n’est pas possible ici`);
 }
 
 // ---- filtres ----
@@ -163,7 +164,7 @@ function formatDate(d: Date, format: string): string {
     F: () => d.toISOString().slice(0, 10), T: () => d.toISOString().slice(11, 19), s: () => String(Math.floor(d.getTime() / 1000)), a: () => d.toUTCString().slice(0, 3), b: () => d.toUTCString().slice(8, 11), Z: () => 'UTC', z: () => '+0000', '%': () => '%',
   };
   return format.replace(/%(.)/g, (all, code: string) => {
-    if (!Object.hasOwn(codes, code)) throw new Error(`Code de date non pris en charge : ${all}`);
+    if (!Object.hasOwn(codes, code)) throw new Error(tr`Code de date non pris en charge : ${all}`);
     return codes[code]();
   });
 }
@@ -172,7 +173,7 @@ function toDecoder(encoding: string): TextDecoder {
   try {
     return new TextDecoder(encoding);
   } catch {
-    throw new Error(`Encodage inconnu : ${encoding}`);
+    throw new Error(tr`Encodage inconnu : ${encoding}`);
   }
 }
 
@@ -182,7 +183,7 @@ const single = (found: unknown[]) => (found.length > 1 ? found : found[0]);
 function apply({ name, args }: Filter, v: unknown, variables: Variables): unknown {
   const [a, b] = args.map((x) => argument(x, variables)) as [any, any];
   const wrong = (): never => {
-    throw new Error(`Le filtre « ${name} » ne s’applique pas à ${show(v)}`);
+    throw new Error(tr`Le filtre « ${name} » ne s’applique pas à ${show(v)}`);
   };
   const str = (): string => (typeof v === 'string' ? v : wrong());
   const bytes = (): Buffer => (Buffer.isBuffer(v) ? v : wrong());
@@ -221,14 +222,14 @@ function apply({ name, args }: Filter, v: unknown, variables: Variables): unknow
     case 'utf8Decode': return bytes().toString('utf8');
     case 'charsetDecode': case 'decode': return toDecoder(a).decode(bytes());
     case 'toDate': {
-      if (a !== '%+' && a !== '%Y-%m-%d') throw new Error('« toDate » ne lit que les formats "%+" et "%Y-%m-%d"');
+      if (a !== '%+' && a !== '%Y-%m-%d') throw new Error(tr`« toDate » ne lit que les formats "%+" et "%Y-%m-%d"`);
       const d = new Date(str());
       return Number.isNaN(d.getTime()) ? wrong() : d;
     }
     case 'dateFormat': case 'format': return formatDate(date(), a);
     case 'daysAfterNow': return Math.trunc((date().getTime() - Date.now()) / 86_400_000);
     case 'daysBeforeNow': return Math.trunc((Date.now() - date().getTime()) / 86_400_000);
-    default: throw new Error(`Filtre inconnu : ${name}`);
+    default: throw new Error(tr`Filtre inconnu : ${name}`);
   }
 }
 function applyAll(filters: Filter[], value: unknown, variables: Variables): unknown {
@@ -242,7 +243,7 @@ const all = (headers: Headers, name: string) => headers.filter(([n]) => n.toLowe
 function read({ name, args, filters }: Query, got: Received, variables: Variables, coerce: boolean): unknown {
   const { answer } = got;
   const [a] = args.map((x) => argument(x, variables)) as [any];
-  const body = () => answer.text ?? (() => { throw new Error('Le contenu de la réponse est binaire'); })();
+  const body = () => answer.text ?? (() => { throw new Error(tr`Le contenu de la réponse est binaire`); })();
   const value = (): unknown => {
     switch (name) {
       case 'status': return answer.status;
@@ -260,7 +261,7 @@ function read({ name, args, filters }: Query, got: Received, variables: Variable
           try {
             got.json = parseJson(body());
           } catch {
-            throw new Error('La réponse n’est pas du JSON');
+            throw new Error(tr`La réponse n’est pas du JSON`);
           }
         }
         const found = jsonPath(a, got.json);
@@ -275,7 +276,7 @@ function read({ name, args, filters }: Query, got: Received, variables: Variable
         if (/^(?:secure|httponly)$/i.test(attribute)) return true;
         return /^max-age$/i.test(attribute) ? Number(found) : /^expires$/i.test(attribute) ? new Date(found) : found;
       }
-      default: throw new Error(`Valeur inconnue : ${name}`);
+      default: throw new Error(tr`Valeur inconnue : ${name}`);
     }
   };
   return applyAll(filters, value(), variables);
@@ -290,7 +291,7 @@ function holds(predicate: string, v: any, wanted: any): boolean {
     case '!=': return !same(v, wanted);
     case '<': case '<=': case '>': case '>=': {
       const right = v instanceof Date && typeof wanted === 'string' ? new Date(wanted) : wanted;
-      if (!(isNumber(v) && isNumber(right)) && !(typeof v === 'string' && typeof right === 'string') && !(v instanceof Date && right instanceof Date)) throw new Error(`${show(v)} et ${show(wanted)} ne se comparent pas`);
+      if (!(isNumber(v) && isNumber(right)) && !(typeof v === 'string' && typeof right === 'string') && !(v instanceof Date && right instanceof Date)) throw new Error(tr`${show(v)} et ${show(wanted)} ne se comparent pas`);
       return predicate === '<' ? v < right : predicate === '<=' ? v <= right : predicate === '>' ? v > right : v >= right;
     }
     case 'startsWith': return Buffer.isBuffer(v) && Buffer.isBuffer(wanted) ? v.subarray(0, wanted.length).equals(wanted) : strings(v, wanted) && v.startsWith(wanted);
@@ -305,30 +306,30 @@ function holds(predicate: string, v: any, wanted: any): boolean {
     case 'isList': return isList(v);
     case 'isObject': return isObject(v);
     case 'isCollection': return isList(v) || isObject(v);
-    case 'isEmpty': return typeof v === 'string' || isList(v) || Buffer.isBuffer(v) ? !v.length : isObject(v) ? !Object.keys(v).length : (() => { throw new Error(`${show(v)} n’est ni un texte ni une liste`); })();
+    case 'isEmpty': return typeof v === 'string' || isList(v) || Buffer.isBuffer(v) ? !v.length : isObject(v) ? !Object.keys(v).length : (() => { throw new Error(tr`${show(v)} n’est ni un texte ni une liste`); })();
     case 'isDate': return v instanceof Date;
     case 'isIsoDate': return typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/i.test(v) && !Number.isNaN(Date.parse(v));
     case 'isUuid': return typeof v === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(v);
     case 'isIpv4': return typeof v === 'string' && isIPv4(v);
     case 'isIpv6': return typeof v === 'string' && isIPv6(v);
-    default: throw new Error(`Comparaison inconnue : ${predicate}`);
+    default: throw new Error(tr`Comparaison inconnue : ${predicate}`);
   }
 }
 function strings(v: unknown, wanted: unknown): boolean {
   if (typeof v === 'string' && typeof wanted === 'string') return true;
-  throw new Error(`${show(v)} ne se compare pas ainsi à ${show(wanted)}`);
+  throw new Error(tr`${show(v)} ne se compare pas ainsi à ${show(wanted)}`);
 }
 
 async function check({ line, source, query, not, predicate, value }: Assert, got: Received, variables: Variables, coerce: boolean, host: HurlHost): Promise<HttpCheck> {
   const failed = (detail: string): HttpCheck => ({ line, text: source, ok: false, detail });
   try {
     const v = read(query, got, variables, coerce);
-    if (predicate === 'exists') return (v !== undefined) !== not ? { line, text: source, ok: true } : failed(`reçu : ${show(v)}`);
+    if (predicate === 'exists') return (v !== undefined) !== not ? { line, text: source, ok: true } : failed(tr`reçu : ${show(v)}`);
     // Même avec « not » : une valeur absente ne prouve rien.
-    if (v === undefined) return failed('aucune valeur');
+    if (v === undefined) return failed(tr`aucune valeur`);
     const wanted = value && (await literal(value, variables, host));
     if (holds(predicate, v, wanted) !== not) return { line, text: source, ok: true };
-    return failed(`reçu : ${show(v)}${value?.kind === 'expression' || (value?.kind === 'text' && value.text.some((p) => typeof p !== 'string')) ? `, attendu : ${show(wanted)}` : ''}`);
+    return failed(tr`reçu : ${show(v)}${value?.kind === 'expression' || (value?.kind === 'text' && value.text.some((p) => typeof p !== 'string')) ? tr`, attendu : ${show(wanted)}` : ''}`);
   } catch (e) {
     return failed((e as Error).message);
   }
@@ -350,16 +351,16 @@ async function bodyOf(body: HurlBody, variables: Variables, host: HurlHost): Pro
 /** Ligne de statut, en-têtes et contenu attendus : ils se vérifient sans [Asserts]. */
 async function checkBody(expected: NonNullable<NonNullable<HurlEntry['response']>['body']>, got: Received, variables: Variables, host: HurlHost): Promise<HttpCheck> {
   const { line, body } = expected;
-  const result = { line, text: 'contenu de la réponse' };
+  const result = { line, text: tr`contenu de la réponse` };
   try {
     const { data } = await bodyOf(body, variables, host);
     const exact = body.kind === 'bytes' || body.kind === 'file' ? got.data.equals(data) : got.answer.text === data.toString();
     if (exact) return { ...result, ok: true };
-    let detail = `reçu : ${show(got.answer.text ?? got.data)}`;
+    let detail = tr`reçu : ${show(got.answer.text ?? got.data)}`;
     if (body.kind === 'json' && got.answer.text) {
       try {
         // Hurl compare le texte : le même fichier doit donner le même verdict ici et dans une CI.
-        if (equal(parseJson(got.answer.text), parseJson(data.toString()))) detail = 'même JSON, mais espaces ou ordre différents : Hurl compare le texte. Employez plutôt jsonpath';
+        if (equal(parseJson(got.answer.text), parseJson(data.toString()))) detail = tr`même JSON, mais espaces ou ordre différents : Hurl compare le texte. Employez plutôt jsonpath`;
       } catch {
         // Pas du JSON : ce qui a été reçu suffit.
       }
@@ -394,12 +395,12 @@ function optionsOf(pairs: Pair[], variables: Variables): Options {
     const name = key.join('');
     const value = render(raw, variables);
     const wrong = (what: string): never => {
-      throw new Error(`Ligne ${line} : « ${name} » attend ${what}, pas « ${value} »`);
+      throw new Error(tr`Ligne ${line} : « ${name} » attend ${what}, pas « ${value} »`);
     };
-    const flag = () => (value === 'true' ? true : value === 'false' ? false : wrong('true ou false'));
-    const integer = () => (/^(?:-1|\d+)$/.test(value) ? Number(value) : wrong('un nombre entier'));
+    const flag = () => (value === 'true' ? true : value === 'false' ? false : wrong(tr`true ou false`));
+    const integer = () => (/^(?:-1|\d+)$/.test(value) ? Number(value) : wrong(tr`un nombre entier`));
     const time = (unit: string) => {
-      const [, n, u = unit] = /^(\d+)\s*(ms|s|m|h)?$/.exec(value) ?? wrong('une durée : 500ms, 2s, 1m');
+      const [, n, u = unit] = /^(\d+)\s*(ms|s|m|h)?$/.exec(value) ?? wrong(tr`une durée : 500ms, 2s, 1m`);
       return Number(n) * { ms: 1, s: 1000, m: 60_000, h: 3_600_000 }[u as 'ms' | 's' | 'm' | 'h'];
     };
     switch (name) {
@@ -415,12 +416,12 @@ function optionsOf(pairs: Pair[], variables: Variables): Options {
       case 'no-jsonpath-coercion': o.coerce = !flag(); break;
       case 'user': o.user = value; break;
       case 'header': {
-        const [, header, content] = /^([^:]+):\s*(.*)$/.exec(value) ?? wrong('« Nom: valeur »');
+        const [, header, content] = /^([^:]+):\s*(.*)$/.exec(value) ?? wrong(tr`« Nom: valeur »`);
         o.headers.push([header.trim(), content]);
         break;
       }
       case 'variable': {
-        const [, variable, content] = /^([A-Za-z][\w-]*)\s*=\s*(.*)$/.exec(value) ?? wrong('« nom=valeur »');
+        const [, variable, content] = /^([A-Za-z][\w-]*)\s*=\s*(.*)$/.exec(value) ?? wrong(tr`« nom=valeur »`);
         const quoted = /^"(.*)"$/.exec(content);
         variables.set(variable, quoted ? quoted[1] : /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?|true|false|null)$/.test(content) ? parseJson(content) : content);
         break;
@@ -477,16 +478,16 @@ async function attempt(entry: HurlEntry, o: Options, step: HurlStep, variables: 
   try {
     got = await exchange(request, limit ? AbortSignal.any([host.signal, limit]) : host.signal);
   } catch (e) {
-    if (limit?.aborted && !host.signal.aborted) throw new Error(`Pas de réponse en ${o.maxTime / 1000} s (option max-time)`);
+    if (limit?.aborted && !host.signal.aborted) throw new Error(tr`Pas de réponse en ${o.maxTime / 1000} s (option max-time)`);
     throw e;
   }
   const { answer } = got;
   step.answer = answer;
-  if (answer.incomplete) throw new Error(`Réponse incomplète : ${limit?.aborted && !host.signal.aborted ? 'délai de l’option max-time dépassé' : answer.incomplete}`);
+  if (answer.incomplete) throw new Error(tr`Réponse incomplète : ${limit?.aborted && !host.signal.aborted ? tr`délai de l’option max-time dépassé` : answer.incomplete}`);
   const { response } = entry;
   if (!response) return;
-  if (response.version) step.checks.push({ line: response.line, text: `HTTP/${response.version}`, ok: got.version === response.version, detail: `reçu : HTTP/${got.version}` });
-  if (response.status !== undefined) step.checks.push({ line: response.line, text: `statut ${response.status}`, ok: answer.status === response.status, detail: `reçu : ${answer.status}` });
+  if (response.version) step.checks.push({ line: response.line, text: `HTTP/${response.version}`, ok: got.version === response.version, detail: tr`reçu : HTTP/${got.version}` });
+  if (response.status !== undefined) step.checks.push({ line: response.line, text: tr`statut ${response.status}`, ok: answer.status === response.status, detail: tr`reçu : ${answer.status}` });
   // Une page d'erreur n'a pas les valeurs attendues : les chercher cacherait la vraie cause.
   if (step.checks.some((c) => !c.ok)) return;
   for (const { line, name, query, redact } of response.captures) {
@@ -495,9 +496,9 @@ async function attempt(entry: HurlEntry, o: Options, step: HurlStep, variables: 
     try {
       value = read(query, got, variables, o.coerce);
     } catch (e) {
-      throw new Error(`Ligne ${line} : « ${key} » n’a pas pu être lu. ${(e as Error).message}`);
+      throw new Error(tr`Ligne ${line} : « ${key} » n’a pas pu être lu. ${(e as Error).message}`);
     }
-    if (value === undefined) throw new Error(`Ligne ${line} : « ${key} » n’a aucune valeur dans cette réponse`);
+    if (value === undefined) throw new Error(tr`Ligne ${line} : « ${key} » n’a aucune valeur dans cette réponse`);
     variables.set(key, value);
     step.captures.push([key, redact ? '•••' : typeof value === 'string' && value.length <= MAX_SHOWN ? value : show(value)]);
   }
@@ -505,7 +506,7 @@ async function attempt(entry: HurlEntry, o: Options, step: HurlStep, variables: 
     const key = render(name, variables);
     const found = all(answer.headers, key);
     const wanted = render(value, variables);
-    step.checks.push({ line, text: `${key}: ${wanted}`, ok: found.includes(wanted), detail: `reçu : ${found.join(' | ') || 'aucune valeur'}` });
+    step.checks.push({ line, text: `${key}: ${wanted}`, ok: found.includes(wanted), detail: tr`reçu : ${found.join(' | ') || tr`aucune valeur`}` });
   }
   for (const a of response.asserts) step.checks.push(await check(a, got, variables, o.coerce, host));
   if (response.body) step.checks.push(await checkBody(response.body, got, variables, host));
@@ -547,7 +548,7 @@ export async function runHurl(entries: HurlEntry[], given: HurlHost): Promise<vo
         step = blank(step.tries + 1);
       }
     } catch (e) {
-      step.error = given.signal.aborted ? 'Requête annulée' : (e as Error).message;
+      step.error = given.signal.aborted ? tr`Requête annulée` : (e as Error).message;
     }
     for (const c of step.checks) if (c.ok) c.detail = undefined;
     given.onStep(index, { ...step, done: true });

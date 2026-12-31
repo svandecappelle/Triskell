@@ -13,6 +13,7 @@ import { githubRepo, releasePage, replaceAppImage } from './release';
 import { spawn } from './spawn';
 import { userSettings } from './settings';
 import { which } from './which';
+import { tr } from '../shared/i18n';
 
 const FIRST = 10_000;
 const EVERY = 6 * 3600_000;
@@ -28,6 +29,13 @@ const canWrite = (path: string) => {
   }
 };
 
+/** Relance Triskell, une fois sa fenêtre fermée. */
+export function relaunch(appImage: string | null): void {
+  if (!appImage) return app.relaunch();
+  // relaunch() partirait de l'ancienne image, démontée dès la fin de l'application : la nouvelle ne démarrerait pas.
+  spawn(appImage, process.argv.slice(1), { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+}
+
 /** `restart` : ferme la fenêtre en enregistrant la session, puis appelle la fonction ; répond faux si l'utilisateur y renonce. */
 export function createUpdates(userData: string, emit: (state: UpdateState) => void, restart: (after: () => void) => Promise<boolean>) {
   // Essais seulement : un paquet n'écoute que l'adresse inscrite à sa construction.
@@ -40,8 +48,8 @@ export function createUpdates(userData: string, emit: (state: UpdateState) => vo
   let updater: AppUpdater | undefined;
   let kind: Kind = 'link';
   let reason = '';
-  if (!app.isPackaged && !testConfig) reason = 'Triskell est lancé depuis ses sources : mettez-les à jour avec Git, puis relancez « npm start ».';
-  else if (!existsSync(configPath)) reason = 'Ce paquet a été construit sans adresse de mise à jour.';
+  if (!app.isPackaged && !testConfig) reason = tr`Triskell est lancé depuis ses sources : mettez-les à jour avec Git, puis relancez « npm start ».`;
+  else if (!existsSync(configPath)) reason = tr`Ce paquet a été construit sans adresse de mise à jour.`;
   else if (WINDOWS) {
     updater = new NsisUpdater();
     // Le .zip n'a pas de programme de désinstallation : l'installateur créerait une seconde copie.
@@ -52,7 +60,7 @@ export function createUpdates(userData: string, emit: (state: UpdateState) => vo
   } else if (isDeb) {
     updater = new DebUpdater();
     if (which('pkexec') && which('apt-get')) kind = 'deb';
-  } else reason = 'Triskell n’a pas été installé par un paquet : téléchargez la nouvelle version à la main.';
+  } else reason = tr`Triskell n’a pas été installé par un paquet : téléchargez la nouvelle version à la main.`;
 
   const memoryPath = join(userData, 'updates.json');
   let skipped = '';
@@ -97,9 +105,9 @@ export function createUpdates(userData: string, emit: (state: UpdateState) => vo
   /** Jeton de l'outil « gh », gardé en mémoire et demandé à chaque recherche : Triskell n'en enregistre aucun. */
   async function ghToken(): Promise<string> {
     const gh = which('gh');
-    if (!gh) throw new Error('les versions sont introuvables. Si leur dépôt est privé, installez « gh », l’outil de GitHub, puis lancez « gh auth login »');
+    if (!gh) throw new Error(tr`les versions sont introuvables. Si leur dépôt est privé, installez « gh », l’outil de GitHub, puis lancez « gh auth login »`);
     const { code, stdout } = await exec(gh, ['auth', 'token', '--hostname', github!.host && !github!.protocol ? github!.host : 'github.com'], { signal: AbortSignal.timeout(10_000) });
-    if (code !== 0 || !stdout.trim()) throw new Error('les versions sont introuvables. Si leur dépôt est privé, lancez « gh auth login » dans un terminal');
+    if (code !== 0 || !stdout.trim()) throw new Error(tr`les versions sont introuvables. Si leur dépôt est privé, lancez « gh auth login » dans un terminal`);
     return stdout.trim();
   }
   async function search(): Promise<UpdateInfo | null> {
@@ -122,8 +130,8 @@ export function createUpdates(userData: string, emit: (state: UpdateState) => vo
     try {
       return await latest();
     } catch (e) {
-      if (/\b401\b/.test(String(e))) throw new Error('la connexion à GitHub a expiré, relancez « gh auth login »');
-      if (/\b40[34]\b/.test(String(e))) throw new Error(`votre compte GitHub n’a pas accès à ${github!.owner}/${github!.repo}, ou aucune version n’y est publiée`);
+      if (/\b401\b/.test(String(e))) throw new Error(tr`la connexion à GitHub a expiré, relancez « gh auth login »`);
+      if (/\b40[34]\b/.test(String(e))) throw new Error(tr`votre compte GitHub n’a pas accès à ${github!.owner}/${github!.repo}, ou aucune version n’y est publiée`);
       throw e;
     }
   }
@@ -134,7 +142,7 @@ export function createUpdates(userData: string, emit: (state: UpdateState) => vo
     // Un téléchargement ou une version prête ne sont pas remis en cause.
     if (state.status === 'downloading' || state.status === 'ready' || state.status === 'installing') return Promise.resolve(state);
     checking ??= search().catch((e: Error) => {
-      throw new Error(`Recherche de mise à jour impossible : ${e.message.split('\n')[0]}`);
+      throw new Error(tr`Recherche de mise à jour impossible : ${e.message.split('\n')[0]}`);
     }).finally(() => (checking = undefined));
     return checking.then((info) => {
       if (state.status !== 'none' && state.status !== 'available') return state;
@@ -167,7 +175,7 @@ export function createUpdates(userData: string, emit: (state: UpdateState) => vo
     /** Ouvre la page de téléchargement, quand Triskell ne peut pas se remplacer lui-même. */
     async updatePage(): Promise<void> {
       const page = releasePage(readFileSync(configPath, 'utf8'), state.next?.version ?? '');
-      if (!page) throw new Error('L’adresse de téléchargement est inconnue');
+      if (!page) throw new Error(tr`L’adresse de téléchargement est inconnue`);
       await shell.openExternal(page);
     },
     async updateDownload(): Promise<void> {
@@ -179,7 +187,7 @@ export function createUpdates(userData: string, emit: (state: UpdateState) => vo
         set({ status: 'ready' });
       } catch (e) {
         set({ status: 'available' });
-        if (!token.cancelled) throw new Error(`Téléchargement interrompu : ${/checksum mismatch/.test(String(e)) ? 'le fichier reçu est abîmé, rien n’a été installé' : (e as Error).message.split('\n')[0]}`);
+        if (!token.cancelled) throw new Error(tr`Téléchargement interrompu : ${/checksum mismatch/.test(String(e)) ? tr`le fichier reçu est abîmé, rien n’a été installé` : (e as Error).message.split('\n')[0]}`);
       }
     },
     updateCancel: (): void => download?.cancel(),
@@ -191,15 +199,13 @@ export function createUpdates(userData: string, emit: (state: UpdateState) => vo
         if (!installed && kind === 'deb') {
           const { code, stderr } = await exec(which('pkexec')!, [which('apt-get')!, 'install', '-y', file], { env: { LC_ALL: 'C.UTF-8' } });
           // 126 : fenêtre du mot de passe fermée ; 127 : refusé.
-          if (code === 126 || code === 127) throw new Error('Installation annulée : le mot de passe administrateur est nécessaire');
-          if (code !== 0) throw new Error(`Installation impossible : ${stderr.trim().split('\n').at(-1) || `apt-get a échoué (${code})`}`);
+          if (code === 126 || code === 127) throw new Error(tr`Installation annulée : le mot de passe administrateur est nécessaire`);
+          if (code !== 0) throw new Error(tr`Installation impossible : ${stderr.trim().split('\n').at(-1) || tr`apt-get a échoué (${code})`}`);
         }
         installed = kind !== 'nsis';
         const done = await restart(() => {
           if (kind === 'nsis') return (updater as NsisUpdater).quitAndInstall(true, true);
-          if (!appImage) return app.relaunch();
-          // relaunch() partirait de l'ancienne image, démontée dès la fin de l'application : la nouvelle ne démarrerait pas.
-          spawn(appImage, process.argv.slice(1), { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+          relaunch(appImage);
         });
         if (!done) set({ status: 'ready' });
       } catch (e) {

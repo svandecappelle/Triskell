@@ -9,6 +9,7 @@ import { expand } from './debug';
 import { basename, dirname, isAbsolute, join, normalize, slash, WINDOWS } from './paths';
 import { gitShell, taskStyle } from './shells';
 import { resolveTool } from './tools';
+import { tr } from '../shared/i18n';
 
 const SCRIPT_DIRS = ['', 'bin', 'script', 'scripts'];
 
@@ -24,19 +25,19 @@ export async function projectTasks(root: string, settings: Settings, files: stri
 /** Télécharge les modules de chaque go.mod du projet, avec le proxy et les accès de l'utilisateur. */
 export function goDownload(root: string, settings: Settings, files: string[]): Task {
   const go = resolveTool('go', settings, root);
-  if (!go) throw new Error('La commande « go » est introuvable');
+  if (!go) throw new Error(tr`La commande « go » est introuvable`);
   const modules = files.filter((f) => basename(f) === 'go.mod' && !/\/(vendor|testdata)\//.test(f.slice(root.length))).map((f) => dirname(f)).sort();
   // -x montre chaque adresse demandée : un proxy qui ne répond pas se voit tout de suite.
   const style = taskStyle();
   const command = chain(style, (modules.length ? modules : [root]).map((dir) => (style === 'sh' ? `(cd ${quote(dir)} && ${quote(go)} mod download -x)` : commandLine(style, [go, '-C', dir, 'mod', 'download', '-x']))));
-  return { name: 'Dépendances Go', source: 'check', command, cwd: root };
+  return { name: tr`Dépendances Go`, source: 'check', command, cwd: root };
 }
 
 function settingsTasks(root: string, settings: Settings): Task[] {
   const list: unknown = settings.tasks;
-  if (!Array.isArray(list)) throw new Error('Réglages : « tasks » doit être une liste');
+  if (!Array.isArray(list)) throw new Error(tr`Réglages : « tasks » doit être une liste`);
   return (list as Partial<Settings['tasks'][number]>[]).map((t) => {
-    if (typeof t?.command !== 'string' || !t.command.trim()) throw new Error(`Réglages : la tâche « ${t?.name ?? '?'} » n’a pas de « command »`);
+    if (typeof t?.command !== 'string' || !t.command.trim()) throw new Error(tr`Réglages : la tâche « ${t?.name ?? '?'} » n’a pas de « command »`);
     return {
       name: t.name || t.command,
       source: 'settings',
@@ -97,13 +98,13 @@ function checks(root: string, settings: Settings, files: string[]): Task[] {
     if (tool) out.push({ name, source: 'check', ...direct([tool, ...args]), cwd: root, description });
   };
   if (existsSync(join(root, 'go.mod')) || existsSync(join(root, 'go.work'))) {
-    add('go', 'go build', ['build', './...'], 'Compiler tous les paquets Go');
-    add('go', 'go vet', ['vet', './...'], 'Erreurs probables en Go');
-    add('golangci-lint', 'golangci-lint', ['run'], 'Linter Go');
+    add('go', 'go build', ['build', './...'], tr`Compiler tous les paquets Go`);
+    add('go', 'go vet', ['vet', './...'], tr`Erreurs probables en Go`);
+    add('golangci-lint', 'golangci-lint', ['run'], tr`Linter Go`);
   }
-  if (files.some((f) => f.endsWith('.py'))) add('ruff', 'ruff', ['check'], 'Linter Python');
+  if (files.some((f) => f.endsWith('.py'))) add('ruff', 'ruff', ['check'], tr`Linter Python`);
   // Par défaut, perlcritic ne nomme pas le fichier : le format 1 donne « fichier:ligne:colonne ».
-  if (files.some((f) => /\.(pl|pm)$/.test(f))) add('perlcritic', 'perlcritic', ['--verbose', '1', '.'], 'Linter Perl');
+  if (files.some((f) => /\.(pl|pm)$/.test(f))) add('perlcritic', 'perlcritic', ['--verbose', '1', '.'], tr`Linter Perl`);
   return out;
 }
 

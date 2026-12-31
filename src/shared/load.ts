@@ -1,5 +1,6 @@
 /** Mesures de charge : textes, échelles et historique. */
 import type { Load } from './types';
+import { formatLocale, tr } from './i18n';
 
 /** Une mesure des deux machines ; `host` : serveur du dossier ouvert. */
 export interface LoadSample {
@@ -13,10 +14,10 @@ export const HISTORY = 15 * 60_000;
 const GAP = 15_000;
 const MEGA = 2 ** 20;
 
-export const percent = (cpu: number | null) => (cpu === null ? '–' : `${Math.round(cpu)} %`);
+export const percent = (cpu: number | null) => (cpu === null ? '–' : tr`${Math.round(cpu)} %`);
 export function size(bytes: number): string {
   const mega = bytes / MEGA;
-  return mega < 1000 ? `${Math.round(mega)} Mo` : `${(mega / 1024).toLocaleString('fr', { maximumFractionDigits: 1 })} Go`;
+  return mega < 1000 ? tr`${Math.round(mega)} Mo` : tr`${(mega / 1024).toLocaleString(formatLocale(), { maximumFractionDigits: 1 })} Go`;
 }
 
 const round = (v: number) => {

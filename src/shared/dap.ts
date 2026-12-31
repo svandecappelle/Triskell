@@ -1,5 +1,6 @@
 /** Client Debug Adapter Protocol indépendant du transport et de l'interface. */
 import type { DebugProtocol as P } from '@vscode/debugprotocol';
+import { locale, tr } from './i18n';
 
 export interface Breakpoint {
   line: number;
@@ -33,7 +34,7 @@ export class DapClient {
   ) {}
 
   request<T = any>(command: string, args?: unknown): Promise<T> {
-    if (this.state === 'ended') return Promise.reject(new Error('Session de débogage terminée'));
+    if (this.state === 'ended') return Promise.reject(new Error(tr`Session de débogage terminée`));
     const seq = ++this.seq;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(seq, { resolve, reject });
@@ -52,7 +53,7 @@ export class DapClient {
         pathFormat: 'path',
         supportsVariableType: true,
         supportsRunInTerminalRequest: false,
-        locale: 'fr',
+        locale: locale(),
       })) ?? {};
     // La réponse à « launch » n'arrive qu'après configurationDone chez certains adaptateurs.
     await this.request(launch.request === 'attach' ? 'attach' : 'launch', launch);
@@ -69,14 +70,14 @@ export class DapClient {
     } else if (msg.type === 'event') {
       await this.onEvent(msg.event, msg.body ?? {});
     } else if (msg.type === 'request') {
-      this.send({ seq: ++this.seq, type: 'response', request_seq: msg.seq, command: msg.command, success: false, message: 'non pris en charge' });
+      this.send({ seq: ++this.seq, type: 'response', request_seq: msg.seq, command: msg.command, success: false, message: tr`non pris en charge` });
     }
   }
 
   private async onEvent(event: string, body: any): Promise<void> {
     switch (event) {
       case 'initialized': {
-        for (const file of this.breakpoints.keys()) await this.syncBreakpoints(file, true).catch((e) => this.events.output(`Points d’arrêt refusés (${file}) : ${e.message}\n`, 'stderr'));
+        for (const file of this.breakpoints.keys()) await this.syncBreakpoints(file, true).catch((e) => this.events.output(tr`Points d’arrêt refusés (${file}) : ${e.message}\n`, 'stderr'));
         const filters = (this.capabilities.exceptionBreakpointFilters ?? []).filter((f) => f.default).map((f) => f.filter);
         await this.request('setExceptionBreakpoints', { filters }).catch(() => {});
         this.configured = true;
@@ -113,7 +114,7 @@ export class DapClient {
         break;
       }
       case 'exited':
-        this.events.output(`Processus terminé (code ${body.exitCode})\n`, 'console');
+        this.events.output(tr`Processus terminé (code ${body.exitCode})\n`, 'console');
         break;
       case 'terminated':
         await this.stop();
@@ -171,7 +172,7 @@ export class DapClient {
   close(): void {
     if (this.state === 'ended') return;
     this.setState('ended');
-    for (const p of this.pending.values()) p.reject(new Error('Session de débogage terminée'));
+    for (const p of this.pending.values()) p.reject(new Error(tr`Session de débogage terminée`));
     this.pending.clear();
   }
 
@@ -184,6 +185,6 @@ export class DapClient {
 
 function formatError(msg: any): string {
   const e = msg.body?.error;
-  if (!e?.format) return msg.message ?? 'Erreur du débogueur';
+  if (!e?.format) return msg.message ?? tr`Erreur du débogueur`;
   return e.format.replace(/\{(\w+)\}/g, (_: string, k: string) => e.variables?.[k] ?? '');
 }

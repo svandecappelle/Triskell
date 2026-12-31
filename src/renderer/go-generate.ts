@@ -4,6 +4,7 @@ import type { Generated } from '../go-lsp/analyze';
 import { api, folderOf, pathOf } from './context';
 import type { EditorArea } from './editor';
 import { attempt, pick, toast } from './ui';
+import { tr } from '../shared/i18n';
 
 /** « *T does not implement io.Reader (missing method Read) » */
 const MISSING = /(?:^|\s)\*?([\p{L}_][\p{L}\p{N}_]*)(?:\[[^\]]*\])? does not implement ([\p{L}\p{N}_./-]+) \(missing method/u;
@@ -22,13 +23,13 @@ export class GoGenerator {
         for (const m of context.markers) {
           const [, type, name] = MISSING.exec(m.message) ?? [];
           // gopls propose déjà sa propre correction.
-          if (type && m.source === 'go') add(`Ajouter à ${type} les méthodes de ${name}`, 'quickfix', 'implement', type, name);
+          if (type && m.source === 'go') add(tr`Ajouter à ${type} les méthodes de ${name}`, 'quickfix', 'implement', type, name);
         }
         const line = model.getLineContent(range.startLineNumber);
         const fn = /^func\s*(?:\([^)]*\)\s*)?([\p{L}_][\p{L}\p{N}_]*)/u.exec(line)?.[1];
-        if (fn && !path.endsWith('_test.go')) add(`Générer un test de ${fn}`, 'refactor', 'test');
+        if (fn && !path.endsWith('_test.go')) add(tr`Générer un test de ${fn}`, 'refactor', 'test');
         const type = /^(?:type|\t)\s*([\p{L}_][\p{L}\p{N}_]*)(?:\[.*\])?\s+(?:struct|func|map|\[|[\p{L}_])/u.exec(line)?.[1];
-        if (type && (line.startsWith('type') || /\bstruct\b/.test(line))) add(`Implémenter une interface avec ${type}…`, 'refactor', 'implement');
+        if (type && (line.startsWith('type') || /\bstruct\b/.test(line))) add(tr`Implémenter une interface avec ${type}…`, 'refactor', 'implement');
         return { actions, dispose() {} };
       },
     }, { providedCodeActionKinds: ['quickfix', 'refactor'] });
@@ -40,7 +41,7 @@ export class GoGenerator {
     const model = editor.getModel();
     const at = editor.getPosition();
     if (!path?.endsWith('.go') || !model || !at) {
-      toast('Ouvrez d’abord un fichier Go');
+      toast(tr`Ouvrez d’abord un fichier Go`);
       return;
     }
     return { path, at: { line: at.lineNumber - 1, character: at.column - 1 }, model, version: model.getVersionId() };
@@ -59,7 +60,7 @@ export class GoGenerator {
     let chosen = name ? (await all).filter((i) => i.name === name || `${i.path}.${i.name.split('.').pop()}` === name) : [];
     if (chosen.length !== 1) {
       const list = chosen.length ? chosen : await all;
-      const value = await pick('Interface à implémenter', list.map((i, n) => ({ label: i.name, detail: `${i.path ? `${i.path} · ` : ''}${i.methods} méthode${i.methods > 1 ? 's' : ''}`, value: String(n) })));
+      const value = await pick(tr`Interface à implémenter`, list.map((i, n) => ({ label: i.name, detail: tr`${i.path ? `${i.path} · ` : ''}${i.methods} méthode${i.methods > 1 ? 's' : ''}`, value: String(n) })));
       if (value === null) return;
       chosen = [list[Number(value)]];
     }

@@ -1,4 +1,6 @@
 /** JSONPath (RFC 9535), sans exécuter de code : noms, indices, tranches, « * », « .. » et filtres « ?@.prix < 10 ». */
+import { tr } from './i18n';
+
 
 type Node = unknown;
 type Selector = (node: Node, root: Node) => Node[];
@@ -37,7 +39,7 @@ class Parser {
   constructor(private readonly text: string) {}
 
   private fail(): never {
-    throw new Error(`JSONPath non compris : ${this.text}${this.pos ? `, à partir de « ${this.text.slice(this.pos, this.pos + 20)} »` : ''}`);
+    throw new Error(tr`JSONPath non compris : ${this.text}${this.pos ? tr`, à partir de « ${this.text.slice(this.pos, this.pos + 20)} »` : ''}`);
   }
   private match(re: RegExp): RegExpExecArray | null {
     re.lastIndex = this.pos;

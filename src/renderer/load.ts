@@ -3,14 +3,15 @@ import { cpuTop, curve, HISTORY, type LoadSample, memoryTop, percent, remember, 
 import type { Load } from '../shared/types';
 import { on, workspace } from './context';
 import { h, icon, iconButton, resizable } from './ui';
+import { formatLocale, tr } from '../shared/i18n';
 
 type Mode = 'bars' | 'history';
 type Machine = 'desk' | 'server';
 type Measure = 'cpu' | 'memory';
-const MODES: Record<Mode, string> = { bars: 'Barres', history: 'Historique' };
+const MODES: Record<Mode, string> = { bars: tr`Barres`, history: tr`Historique` };
 const MEASURES: Record<Measure, { label: string; text: (v: number) => string; top: (max: number) => number }> = {
-  cpu: { label: 'Processeur', text: percent, top: cpuTop },
-  memory: { label: 'Mémoire', text: size, top: memoryTop },
+  cpu: { label: tr`Processeur`, text: percent, top: cpuTop },
+  memory: { label: tr`Mémoire`, text: size, top: memoryTop },
 };
 const short = (l: Load) => `${percent(l.cpu)} · ${size(l.memory)}`;
 const svg = (tag: string, attributes: Record<string, string | number>, ...children: (Node | string)[]) => {
@@ -27,15 +28,15 @@ export class LoadView {
   onToggle: () => void = () => {};
   history: LoadSample[] = [];
   private mode: Mode;
-  private readonly tabs = h('div', { class: 'load-modes', role: 'group', ariaLabel: 'Affichage' });
+  private readonly tabs = h('div', { class: 'load-modes', role: 'group', ariaLabel: tr`Affichage` });
   private readonly body = h('div', { class: 'load-body' });
   private readonly tip = h('div', { class: 'load-tip', hidden: true, role: 'status' });
   /** Instant désigné dans l'historique, et graphique d'où il l'est. */
   private pointed?: { at: number; measure: Measure };
 
   constructor() {
-    this.element = h('section', { class: 'load-view', ariaLabel: 'Charge de Triskell' },
-      h('header', {}, h('h2', {}, 'Charge'), this.tabs, iconButton('close', 'Fermer la charge', () => this.show(false))), this.body);
+    this.element = h('section', { class: 'load-view', ariaLabel: tr`Charge de Triskell` },
+      h('header', {}, h('h2', {}, tr`Charge`), this.tabs, iconButton('close', tr`Fermer la charge`, () => this.show(false))), this.body);
     document.body.append(this.tip);
     // Sur la zone et non sur chaque graphique, redessiné à chaque mesure.
     this.body.addEventListener('pointermove', (e) => this.pointAt(e));
@@ -83,7 +84,7 @@ export class LoadView {
     const desk = this.of(last, 'desk');
     const server = this.of(last, 'server');
     this.button.replaceChildren(...(desk && workspace.root ? [icon('pulse'), h('span', {}, short(desk)), ...(server ? [icon('server'), h('span', {}, short(server))] : [])] : []));
-    const title = ['Processeur et mémoire de Triskell et de ce qu’il a lancé', desk && `Ce poste : ${short(desk)}`, server && `${workspace.remote} : ${short(server)}`].filter(Boolean).join('\n');
+    const title = [tr`Processeur et mémoire de Triskell et de ce qu’il a lancé`, desk && tr`Ce poste : ${short(desk)}`, server && tr`${workspace.remote} : ${short(server)}`].filter(Boolean).join('\n');
     if (this.button.title !== title) this.button.title = title;
     // Fenêtre masquée : les mesures sont gardées, rien n'est dessiné.
     if (!this.visible || document.hidden) return;
@@ -91,7 +92,7 @@ export class LoadView {
       this.tabs.dataset.mode = this.mode;
       this.tabs.replaceChildren(...(Object.keys(MODES) as Mode[]).map((m) => h('button', { ariaPressed: String(m === this.mode), onclick: () => this.choose(m) }, MODES[m])));
     }
-    if (!desk) this.body.replaceChildren(h('p', { class: 'hint' }, last ? 'La mesure n’est pas disponible sur ce système.' : 'Première mesure…'));
+    if (!desk) this.body.replaceChildren(h('p', { class: 'hint' }, last ? tr`La mesure n’est pas disponible sur ce système.` : tr`Première mesure…`));
     else if (this.mode === 'bars') this.bars(desk, server);
     else this.charts();
     this.renderTip();
@@ -114,20 +115,20 @@ export class LoadView {
       h('div', { class: 'load-track' }, h('div', { class: 'load-bar', style: `width:${((value ?? 0) / top[measure]) * 100}%` })));
     const table = (machine: Machine, name: string, load: Load) => h('table', { class: machine },
       h('caption', {}, h('b', {}, name), ` ${short(load)}`),
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Programme'), h('th', { scope: 'col', title: 'Processeur' }, 'CPU'), h('th', { scope: 'col', title: 'Mémoire' }, 'RAM'))),
-      h('tbody', {}, ...load.parts.map((p) => h('tr', {}, h('th', { scope: 'row', title: p.count > 1 ? `${p.label} : ${p.count} processus` : p.label }, p.label), cell('cpu', p.cpu), cell('memory', p.memory)))),
-      h('tfoot', {}, h('tr', {}, h('td', { colSpan: 3 }, `${load.cores} cœurs, ${size(load.free)} disponibles sur ${size(load.total)}`))));
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, tr`Programme`), h('th', { scope: 'col', title: tr`Processeur` }, 'CPU'), h('th', { scope: 'col', title: tr`Mémoire` }, 'RAM'))),
+      h('tbody', {}, ...load.parts.map((p) => h('tr', {}, h('th', { scope: 'row', title: p.count > 1 ? tr`${p.label} : ${p.count} processus` : p.label }, p.label), cell('cpu', p.cpu), cell('memory', p.memory)))),
+      h('tfoot', {}, h('tr', {}, h('td', { colSpan: 3 }, tr`${load.cores} cœurs, ${size(load.free)} disponibles sur ${size(load.total)}`))));
     const scroll = this.body.scrollTop;
-    this.body.replaceChildren(table('desk', 'Ce poste', desk),
-      ...(server ? [table('server', workspace.remote!, server)] : workspace.remote ? [h('p', { class: 'hint' }, `${workspace.remote} : pas de réponse.`)] : []),
-      h('p', { class: 'hint' }, '100 % = un cœur entier.'));
+    this.body.replaceChildren(table('desk', tr`Ce poste`, desk),
+      ...(server ? [table('server', workspace.remote!, server)] : workspace.remote ? [h('p', { class: 'hint' }, tr`${workspace.remote} : pas de réponse.`)] : []),
+      h('p', { class: 'hint' }, tr`100 % = un cœur entier.`));
     this.body.scrollTop = scroll;
   }
 
   // ---- historique ----
   private names(): [Machine, string][] {
     const server = this.history.some((s) => this.of(s, 'server'));
-    return [['desk', 'Ce poste'], ...(server ? [['server', workspace.remote!] as [Machine, string]] : [])];
+    return [['desk', tr`Ce poste`], ...(server ? [['server', workspace.remote!] as [Machine, string]] : [])];
   }
 
   private charts(): void {
@@ -156,7 +157,7 @@ export class LoadView {
     const mark = pointed ?? now;
     const plot = svg('svg', { width, height: height + 16, 'aria-hidden': 'true' },
       ...[0, 0.5, 1].map((f) => svg('line', { class: 'load-grid', x1: 0, x2: width, y1: y(top * f), y2: y(top * f) })),
-      ...[15, 10, 5, 0].map((m) => svg('text', { x: m ? x(now.at - m * 60_000) : width, y: height + 13, 'text-anchor': m === 15 ? 'start' : m ? 'middle' : 'end' }, m ? `−${m} min` : 'maintenant')),
+      ...[15, 10, 5, 0].map((m) => svg('text', { x: m ? x(now.at - m * 60_000) : width, y: height + 13, 'text-anchor': m === 15 ? 'start' : m ? 'middle' : 'end' }, m ? `−${m} min` : tr`maintenant`)),
       ...(pointed ? [svg('line', { class: 'load-cross', x1: x(pointed.at), x2: x(pointed.at), y1: 0, y2: height })] : []),
       ...machines.map(([m]) => svg('path', { class: `load-line ${m}`, d: curve(this.history, (s) => this.of(s, m)?.[measure], x, y) })),
       ...[0.5, 1].map((f) => svg('text', { x: 0, y: y(top * f) - 3 }, text(top * f))),
@@ -169,7 +170,7 @@ export class LoadView {
       class: 'load-chart',
       tabIndex: 0,
       role: 'img',
-      ariaLabel: `${label} sur 15 minutes. ${current.map((c) => `${c.name} : ${c.value === null ? 'inconnu' : text(c.value)}`).join(', ')}. Maximum ${text(max)}. Flèches pour parcourir.`,
+      ariaLabel: tr`${label} sur 15 minutes. ${current.map((c) => tr`${c.name} : ${c.value === null ? tr`inconnu` : text(c.value)}`).join(', ')}. Maximum ${text(max)}. Flèches pour parcourir.`,
       'data-measure': measure,
       onkeydown: (e: KeyboardEvent) => {
         const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
@@ -225,7 +226,7 @@ export class LoadView {
         ...heavy.map((p) => h('div', { class: 'load-part' }, h('b', {}, p[pointed.measure] === null ? '–' : text(p[pointed.measure]!)), h('span', {}, p.label))),
       ];
     });
-    this.tip.replaceChildren(h('small', {}, new Date(sample.at).toLocaleTimeString('fr')), ...rows);
+    this.tip.replaceChildren(h('small', {}, new Date(sample.at).toLocaleTimeString(formatLocale())), ...rows);
     // À côté de la vue, au-dessus de l'éditeur : la courbe reste visible.
     const box = this.element.getBoundingClientRect();
     this.tip.style.left = `${Math.min(box.right + 8, innerWidth - this.tip.offsetWidth - 8)}px`;

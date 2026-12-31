@@ -7,6 +7,7 @@ import { dirname, folderOf, languageOf, pathInFolder, pathOf, settingsOf, worksp
 import type { EditorArea } from './editor';
 import { ICONS, NAMES, type TestsView } from './tests';
 import { toast } from './ui';
+import { tr } from '../shared/i18n';
 
 export class TestLenses {
   constructor(private readonly editors: EditorArea, private readonly tests: TestsView) {
@@ -26,12 +27,12 @@ export class TestLenses {
           const button = (id: string, title: string, tooltip: string) => ({ range, command: { id: 'triskell.test', title, tooltip, arguments: [id, item] } });
           const { state, ms } = tests.result(item);
           const by = (purpose: 'run' | 'debug' | 'coverage') => runnerName(settingsOf(item.target), item.language, !!workspace.remote, purpose);
-          const all = { go: 'le paquet', python: 'le fichier', perl: '' }[item.language];
+          const all = { go: tr`le paquet`, python: tr`le fichier`, perl: '' }[item.language];
           return [
-            button('run', `$(play) Lancer${item.name || !all ? '' : ` ${all}`}`, `Enregistre puis lance (${by('run')})`),
-            button('debug', '$(debug-alt) Déboguer', `S’arrête aux points d’arrêt (${by('debug')})`),
-            button('coverage', '$(run-coverage) Couverture', `Lance et marque les lignes atteintes (${by('coverage')})`),
-            ...(state === 'unknown' ? [] : [button('output', `$(${ICONS[state]}${state === 'running' ? '~spin' : ''}) ${NAMES[state][0].toUpperCase()}${NAMES[state].slice(1)}${ms ? ` en ${ms} ms` : ''}`, 'Voir la sortie du dernier lancement')]),
+            button('run', tr`$(play) Lancer${item.name || !all ? '' : ` ${all}`}`, tr`Enregistre puis lance (${by('run')})`),
+            button('debug', tr`$(debug-alt) Déboguer`, tr`S’arrête aux points d’arrêt (${by('debug')})`),
+            button('coverage', tr`$(run-coverage) Couverture`, tr`Lance et marque les lignes atteintes (${by('coverage')})`),
+            ...(state === 'unknown' ? [] : [button('output', `$(${ICONS[state]}${state === 'running' ? '~spin' : ''}) ${NAMES[state][0].toUpperCase()}${NAMES[state].slice(1)}${ms ? tr` en ${ms} ms` : ''}`, tr`Voir la sortie du dernier lancement`)]),
           ];
         });
         return { lenses, dispose: () => {} };
@@ -56,7 +57,7 @@ export class TestLenses {
     const line = editor.getPosition()?.lineNumber ?? 1;
     const items = model ? this.items(model) : [];
     const found = items.findLast((i) => i.line <= line) ?? items[0];
-    if (!found) return toast('Aucun test dans ce fichier');
+    if (!found) return toast(tr`Aucun test dans ce fichier`);
     await this.tests.runFromCode(found.item);
   }
 }

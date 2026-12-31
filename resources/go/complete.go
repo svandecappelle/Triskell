@@ -370,7 +370,7 @@ func (b *builder) object(o types.Object, rank int) {
 			it.Kind = kindMethod
 		}
 	case *types.Builtin:
-		it.Kind, it.Detail = kindFunction, "fonction prédéfinie"
+		it.Kind, it.Detail = kindFunction, tr("fonction prédéfinie")
 	case *types.Var:
 		it.Kind = kindVariable
 		if o.IsField() {

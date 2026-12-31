@@ -10,6 +10,7 @@ import { type Doc, Group, isMarkdown, isReadOnly, previewKey, responseKey, type 
 import type { HttpRun } from './http';
 import { disposeMerge, type Merge } from './merge';
 import { ask, attempt, cleanError, h, resizable, toast } from './ui';
+import { LOCALES, tr } from '../shared/i18n';
 
 (self as any).MonacoEnvironment = { getWorker: (_: string, label: string) => new Worker(label === 'json' ? 'json.worker.js' : 'editor.worker.js') };
 
@@ -25,16 +26,16 @@ for (const d of [monaco.typescript.typescriptDefaults, monaco.typescript.javascr
 const testCommands = (remote: boolean) => ({
   type: 'object' as const, additionalProperties: false,
   properties: Object.fromEntries(['go', 'python', 'perl'].map((l) => {
-    const properties = { command: { type: 'string' }, all: { type: 'string', description: 'Pour lancer tous les tests en une fois, sans paramètre' } };
+    const properties = { command: { type: 'string' }, all: { type: 'string', description: tr`Pour lancer tous les tests en une fois, sans paramètre` } };
     if (l === 'go') {
       const pair = { type: 'object', required: ['command'], additionalProperties: false, properties: { ...properties } };
       Object.assign(properties, {
-        debug: { type: 'string', description: 'Lance Delve en serveur sur {Port} (dlv test --headless)' },
-        coverage: { anyOf: [{ type: 'string' }, pair], description: 'Écrit un profil de couverture Go dans {Profile}' },
+        debug: { type: 'string', description: tr`Lance Delve en serveur sur {Port} (dlv test --headless)` },
+        coverage: { anyOf: [{ type: 'string' }, pair], description: tr`Écrit un profil de couverture Go dans {Profile}` },
       });
     }
     const own = { type: 'object', required: ['command'], additionalProperties: false, properties };
-    const elsewhere = { anyOf: [{ type: 'string' }, { type: 'boolean' }, own], description: 'Sur un serveur SSH : true, la même commande ; false, le lanceur intégré ; ou une autre commande' };
+    const elsewhere = { anyOf: [{ type: 'string' }, { type: 'boolean' }, own], description: tr`Sur un serveur SSH : true, la même commande ; false, le lanceur intégré ; ou une autre commande` };
     return [l, { anyOf: [{ type: 'string' }, remote ? { ...own, properties: { ...properties, remote: elsewhere } } : own] }];
   })),
 });
@@ -52,17 +53,18 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
       type: 'object',
       properties: {
         fontSize: { type: 'number' }, tabSize: { type: 'number' }, formatOnSave: { type: 'boolean' },
-        updates: { type: 'boolean', description: 'Chercher les nouvelles versions de Triskell (réglages globaux seulement)' },
-        keymap: { enum: Object.keys(KEYMAPS), description: 'Raccourcis de l’éditeur : par défaut, Neovim ou Emacs' },
-        theme: { type: 'string', description: '« auto », un thème intégré ou une clé de « themes »', examples: ['auto', ...THEMES] },
+        updates: { type: 'boolean', description: tr`Chercher les nouvelles versions de Triskell (réglages globaux seulement)` },
+        keymap: { enum: Object.keys(KEYMAPS), description: tr`Raccourcis de l’éditeur : par défaut, Neovim ou Emacs` },
+        language: { enum: ['auto', ...LOCALES], description: tr`Langue de l’interface, au prochain démarrage (réglages globaux seulement). « auto » : celle du système` },
+        theme: { type: 'string', description: tr`« auto », un thème intégré ou une clé de « themes »`, examples: ['auto', ...THEMES] },
         themes: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { label: { type: 'string' }, extends: { type: 'string', examples: THEMES }, colors: colors(COLOR_KEYS), syntax: colors(SYNTAX_KEYS) } } },
-        shell: { type: 'string', description: 'Shell des terminaux du poste : « bash », « pwsh » ou un chemin. Vide : celui du compte, ou PowerShell sous Windows.' },
-        containers: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], examples: ['podman', 'docker', 'sudo -n docker'], description: 'Programme des conteneurs, avec ses options. Vide : Docker, ou Podman s’il est seul installé.' },
-        databases: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], examples: ['psql -h localhost -U moi'] }, description: 'Bases de l’onglet SQL, par nom : la commande psql qui s’y connecte, sans la base ni le mot de passe (~/.pgpass)' },
-        httpVariables: { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean'] }, description: 'Variables des fichiers .http et .hurl, par nom ; celles du fichier passent avant' },
+        shell: { type: 'string', description: tr`Shell des terminaux du poste : « bash », « pwsh » ou un chemin. Vide : celui du compte, ou PowerShell sous Windows.` },
+        containers: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], examples: ['podman', 'docker', 'sudo -n docker'], description: tr`Programme des conteneurs, avec ses options. Vide : Docker, ou Podman s’il est seul installé.` },
+        databases: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], examples: ['psql -h localhost -U moi'] }, description: tr`Bases de l’onglet SQL, par nom : la commande psql qui s’y connecte, sans la base ni le mot de passe (~/.pgpass)` },
+        httpVariables: { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean'] }, description: tr`Variables des fichiers .http et .hurl, par nom ; celles du fichier passent avant` },
         tools: { type: 'object' }, lsp: { type: 'object' }, perlInclude: { type: 'array', items: { type: 'string' } }, launch: { type: 'array' }, tasks: { type: 'array' },
-        testCommands: { ...testCommands(true), description: 'Commande qui remplace le lanceur de tests. Paramètres : {File}, {Dir}, {TestName}, {FunctionName}, et selon le cas {Port} ou {Profile}' },
-        testTemplates: { type: 'object', additionalProperties: testCommands(false), description: 'Modèles proposés par l’assistant des commandes de test, par nom' },
+        testCommands: { ...testCommands(true), description: tr`Commande qui remplace le lanceur de tests. Paramètres : {File}, {Dir}, {TestName}, {FunctionName}, et selon le cas {Port} ou {Profile}` },
+        testTemplates: { type: 'object', additionalProperties: testCommands(false), description: tr`Modèles proposés par l’assistant des commandes de test, par nom` },
       },
     },
   }],
@@ -215,7 +217,7 @@ export class EditorArea {
     if (!tab) return;
     if (!tab.doc) {
       if (this.isSplit || from.tabs.length > 1) return this.moveAside(tab, from);
-      return toast(`Ouvrez un autre fichier pour placer ${tab.preview ? 'cet aperçu' : tab.response ? 'cette réponse' : 'cette comparaison'} à côté`);
+      return toast(tr`Ouvrez un autre fichier pour placer ${tab.preview ? tr`cet aperçu` : tab.response ? tr`cette réponse` : tr`cette comparaison`} à côté`);
     }
     from.saveView();
     const to = this.other();
@@ -280,7 +282,7 @@ export class EditorArea {
       else await this.open(tab.path);
       return this.close(tab, group);
     }
-    if (!tab?.doc || !isMarkdown(tab.doc)) return toast('Ouvrez d’abord un fichier Markdown');
+    if (!tab?.doc || !isMarkdown(tab.doc)) return toast(tr`Ouvrez d’abord un fichier Markdown`);
     const shown = this.groups.find((g) => g.active?.preview === tab.doc);
     if (shown) this.close(shown.active!, shown);
     else this.showPreview(tab.doc);
@@ -301,7 +303,7 @@ export class EditorArea {
 
   /** Lien d'un aperçu : un autre fichier Markdown s'y affiche aussi, le reste s'ouvre à côté. */
   async followLink(from: Group, path: string, anchor?: string): Promise<void> {
-    if (!folderOf(path)) return toast('Ce lien mène hors du projet : il n’est pas suivi');
+    if (!folderOf(path)) return toast(tr`Ce lien mène hors du projet : il n’est pas suivi`);
     const doc = await this.document(path);
     if (isMarkdown(doc)) return this.showPreview(doc, from, anchor);
     const beside = this.groups.find((g) => g !== from);
@@ -692,9 +694,9 @@ export class EditorArea {
     } catch (e) {
       if (!cleanError(e).includes('CONFLICT')) return toast(cleanError(e), 'error');
       const choice = await api.confirm(
-        `« ${basename(doc.path)} » a changé sur le disque`,
-        'Le fichier a été modifié par un autre programme depuis son ouverture.',
-        ['Garder ma version', 'Prendre celle du disque', 'Annuler'],
+        tr`« ${basename(doc.path)} » a changé sur le disque`,
+        tr`Le fichier a été modifié par un autre programme depuis son ouverture.`,
+        [tr`Garder ma version`, tr`Prendre celle du disque`, tr`Annuler`],
       );
       if (choice === 0) doc.mtime = await api.writeFile(doc.path, model.getValue());
       else if (choice === 1) return void (await this.reload(doc));
@@ -708,12 +710,12 @@ export class EditorArea {
   /** Demande où ranger un nouveau fichier, l'écrit, et met le vrai fichier à sa place. Rien si l'utilisateur renonce. */
   private async saveNew(doc: Doc): Promise<Doc | undefined> {
     for (let value = doc.folder ?? ''; ; ) {
-      const answer = await ask(`Enregistrer « ${titleOf(doc.path)} » sous (chemin dans ${workspace.folders.length > 1 ? `« ${workspace.folders[0].name} », ou chemin complet` : 'le projet'})`, value);
+      const answer = await ask(tr`Enregistrer « ${titleOf(doc.path)} » sous (chemin dans ${workspace.folders.length > 1 ? tr`« ${workspace.folders[0].name} », ou chemin complet` : tr`le projet`})`, value);
       if (answer === null || doc.model.isDisposed()) return;
       value = answer.trim();
       const name = (onWindows() ? withSlashes(value) : value).replace(/^\.\//, '');
       if (!name || name.endsWith('/')) {
-        toast('Donnez un nom au fichier', 'error');
+        toast(tr`Donnez un nom au fichier`, 'error');
         continue;
       }
       const path = isAbsolute(name) ? name : `${workspace.root}/${name}`;
@@ -746,10 +748,10 @@ export class EditorArea {
     const elsewhere = (doc: Doc) => this.groups.some((g) => g !== group && g.tabs.some((t) => t.doc === doc));
     const dirty = discard ? [] : tabs.filter((t) => t.doc && this.isDirty(t.doc) && !elsewhere(t.doc));
     if (dirty.length) {
-      const names = dirty.map((t) => `« ${titleOf(t.path)} »`);
+      const names = dirty.map((t) => tr`« ${titleOf(t.path)} »`);
       const choice = dirty.length === 1
-        ? await api.confirm(`Enregistrer ${names[0]} ?`, 'Ses modifications seront perdues sinon.', ['Enregistrer', 'Ne pas enregistrer', 'Annuler'])
-        : await api.confirm(`Enregistrer ${dirty.length} fichiers ?`, `Leurs modifications seront perdues sinon : ${names.slice(0, 10).join(', ')}${names.length > 10 ? '…' : ''}`, ['Tout enregistrer', 'Ne pas enregistrer', 'Annuler']);
+        ? await api.confirm(tr`Enregistrer ${names[0]} ?`, tr`Ses modifications seront perdues sinon.`, [tr`Enregistrer`, tr`Ne pas enregistrer`, tr`Annuler`])
+        : await api.confirm(tr`Enregistrer ${dirty.length} fichiers ?`, tr`Leurs modifications seront perdues sinon : ${names.slice(0, 10).join(', ')}${names.length > 10 ? '…' : ''}`, [tr`Tout enregistrer`, tr`Ne pas enregistrer`, tr`Annuler`]);
       if (choice === 2) return;
       if (choice === 0) {
         for (const tab of dirty) {
@@ -907,7 +909,7 @@ export class EditorArea {
     if (!path || !languageOf(path)) return;
     const list = this.breakpoints.get(path) ?? [];
     const bp = list.find((b) => b.line === line);
-    const condition = await ask('Condition d’arrêt (vide : toujours)', bp?.condition);
+    const condition = await ask(tr`Condition d’arrêt (vide : toujours)`, bp?.condition);
     if (condition === null) return;
     if (bp) bp.condition = condition || undefined;
     else list.push({ line, condition: condition || undefined });

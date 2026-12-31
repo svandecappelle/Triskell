@@ -19,6 +19,7 @@ import { ensureSettingsFile, loadSettings, saveGlobalTestCommands, saveUserSetti
 import type { createAppMenu } from './app-menu';
 import type { createUpdates } from './updates';
 import { createWorkspace, type Workspace } from './workspace';
+import { tr } from '../shared/i18n';
 
 interface State extends RecentState {
   trusted: string[];
@@ -64,7 +65,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
   const sessions = new Sessions(join(userData, 'sessions'));
 
   const workspace = () => {
-    if (!root) throw new Error('Aucun dossier ouvert');
+    if (!root) throw new Error(tr`Aucun dossier ouvert`);
     return root;
   };
   /** Nom du dossier dans l'état et les sessions : un même chemin peut exister ici et sur un serveur. */
@@ -81,8 +82,8 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
   /** Chemin réel d'un dossier, ici ou sur le serveur. */
   async function realFolder(path: string, host: RemoteHost | undefined): Promise<string> {
     const real: string = host ? await host.call('folder', path) : realpath(path);
-    if (!host && !statSync(real).isDirectory()) throw new Error(`Ce n’est pas un dossier : ${path}`);
-    if (/^[A-Z]:\/$/.test(real)) throw new Error('Ouvrez un dossier du disque, pas le disque entier');
+    if (!host && !statSync(real).isDirectory()) throw new Error(tr`Ce n’est pas un dossier : ${path}`);
+    if (/^[A-Z]:\/$/.test(real)) throw new Error(tr`Ouvrez un dossier du disque, pas le disque entier`);
     return real;
   }
   /** Demande une fois si le dossier est approuvé ; un refus n'est pas retenu. */
@@ -91,10 +92,10 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     if (state.trusted.includes(key)) return true;
     const { response } = await dialog.showMessageBox(window, {
       type: 'question',
-      message: `Faire confiance au dossier « ${basename(real) || real} »${host ? ` de ${host.host}` : ''} ?`,
+      message: tr`Faire confiance au dossier « ${basename(real) || real} »${host ? tr` de ${host.host}` : ''} ?`,
       detail:
-        'Les serveurs de langage, Git, les tests et le débogueur peuvent exécuter du code contenu dans ce dossier.\n\nSans confiance, l’IDE se limite à l’édition.',
-      buttons: ['Faire confiance', 'Édition seule'],
+        tr`Les serveurs de langage, Git, les tests et le débogueur peuvent exécuter du code contenu dans ce dossier.\n\nSans confiance, l’IDE se limite à l’édition.`,
+      buttons: [tr`Faire confiance`, tr`Édition seule`],
       defaultId: 1,
       cancelId: 1,
     });
@@ -115,7 +116,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     showTitle();
     return allFolders();
   }
-  const showTitle = () => window.setTitle(`${allFolders().map((f) => f.name).join(' + ')}${remote ? ` [SSH : ${remote.host}]` : ''} — Triskell`);
+  const showTitle = () => window.setTitle(`${allFolders().map((f) => f.name).join(' + ')}${remote ? tr` [SSH : ${remote.host}]` : ''} — Triskell`);
 
   async function connect(host: string): Promise<RemoteHost> {
     for (const h of [remote, candidate]) if (h?.alive && h.host === host) return h;
@@ -165,7 +166,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     };
   }
   const connected = () => {
-    if (!remote) throw new Error('Ce dossier n’est pas sur un serveur');
+    if (!remote) throw new Error(tr`Ce dossier n’est pas sur un serveur`);
     return remote;
   };
   const closeTerms = () => {
@@ -187,7 +188,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     ...folder,
 
     // ---- dossier de travail ----
-    async pickFolder(title = 'Ouvrir un dossier'): Promise<string | null> {
+    async pickFolder(title = tr`Ouvrir un dossier`): Promise<string | null> {
       const r = await dialog.showOpenDialog(window, { properties: ['openDirectory', 'createDirectory'], title });
       return r.filePaths[0] ?? null;
     },
@@ -215,7 +216,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
       // Approbations déjà données ou refusées à l'ajout : rien n'est redemandé ici.
       extras = await Promise.all((state.folders?.[key] ?? []).map(async (path) => {
         try {
-          if ((await realFolder(path, host)) !== path) throw new Error('Ce chemin mène désormais ailleurs');
+          if ((await realFolder(path, host)) !== path) throw new Error(tr`Ce chemin mène désormais ailleurs`);
           const extra = { root: path, trusted: state.trusted.includes(address(path)) };
           await attach(path, extra.trusted);
           return extra;
@@ -231,15 +232,15 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
       const main = workspace();
       const host = remote;
       const distant = parseRemote(path);
-      if (distant?.host !== host?.host) throw new Error(host ? `Choisissez un dossier de ${host.host} : tous les dossiers doivent être sur le même serveur` : 'Choisissez un dossier de ce poste : un dossier distant s’ouvre à part');
+      if (distant?.host !== host?.host) throw new Error(host ? tr`Choisissez un dossier de ${host.host} : tous les dossiers doivent être sur le même serveur` : tr`Choisissez un dossier de ce poste : un dossier distant s’ouvre à part`);
       const real = await realFolder(distant?.path ?? path, host);
       for (const f of allFolders()) {
         if (f.root === real && f.missing) continue;
-        if (files.isInside(f.root, real)) throw new Error(f.root === real ? `« ${f.name} » est déjà ouvert` : `Ce dossier est déjà visible dans « ${f.name} »`);
-        if (files.isInside(real, f.root)) throw new Error(`Ce dossier contient « ${f.name} », déjà ouvert`);
+        if (files.isInside(f.root, real)) throw new Error(f.root === real ? tr`« ${f.name} » est déjà ouvert` : tr`Ce dossier est déjà visible dans « ${f.name} »`);
+        if (files.isInside(real, f.root)) throw new Error(tr`Ce dossier contient « ${f.name} », déjà ouvert`);
       }
       const trusted = await askTrust(real, host);
-      if (root !== main || remote !== host) throw new Error('Un autre dossier a été ouvert entre-temps');
+      if (root !== main || remote !== host) throw new Error(tr`Un autre dossier a été ouvert entre-temps`);
       await attach(real, trusted);
       const known = extras.findIndex((f) => f.root === real);
       extras.splice(known < 0 ? extras.length : known, 1, { root: real, trusted });
@@ -256,7 +257,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     lastFolder: (): string | null => state.recent.slice(0, 1).find((p) => (parseRemote(p) || existsSync(p)) && state.trusted.includes(p)) ?? null,
     sessionLoad: () => sessions.load(address(workspace())),
     sessionSave(path: string, session: Session): Promise<void> {
-      if (path !== root) throw new Error('La session ne correspond pas au dossier ouvert');
+      if (path !== root) throw new Error(tr`La session ne correspond pas au dossier ouvert`);
       return sessions.save(address(path), session);
     },
     recent: () => recentFolders(state),
@@ -273,7 +274,7 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     remoteConnect: async (host: string): Promise<void> => void propose(await connect(host)),
     remoteFolders(host: string, path: string): Promise<{ path: string; names: string[] }> {
       const found = [remote, candidate].find((h) => h?.alive && h.host === host);
-      if (!found) throw new Error(`Connexion à ${host} perdue`);
+      if (!found) throw new Error(tr`Connexion à ${host} perdue`);
       return found.call('subfolders', path);
     },
     remoteCancel(): void {
@@ -317,10 +318,11 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     setMatrixRain: (on: boolean) => saveUserSetting('matrixRain', on),
     saveGlobalTestCommands: (language: Language, value: unknown) => saveGlobalTestCommands(language, value),
     chooseKeymap: (id: Keymap) => saveUserSetting('keymap', id),
+    chooseLanguage: (id: Settings['language']) => saveUserSetting('language', id),
     /** Ajoute un thème aux réglages utilisateur et le choisit. */
     createTheme(id: string, theme: CustomTheme): void {
       const own = loadSettings(null, false).themes;
-      if (Object.hasOwn(own, id)) throw new Error(`Le thème « ${id} » existe déjà`);
+      if (Object.hasOwn(own, id)) throw new Error(tr`Le thème « ${id} » existe déjà`);
       saveUserSetting('themes', { ...own, [id]: theme });
       saveUserSetting('theme', id);
     },

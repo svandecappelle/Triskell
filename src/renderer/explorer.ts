@@ -3,6 +3,7 @@ import { api, basename, dirname, folderOf, gitAt, isAbsolute, relative, shownPat
 import { fileIconElement } from './file-icon';
 import { LABELS } from './git';
 import { ask, attempt, contextMenu, h, icon, iconButton } from './ui';
+import { tr } from '../shared/i18n';
 
 /** Du plus au moins pressant : un dossier montre l'état le plus fort de ce qu'il contient. */
 const STRENGTH = ['U', 'D', 'M', 'T', 'R', 'C', 'A', '?'];
@@ -33,11 +34,11 @@ export class Explorer {
 
   constructor() {
     this.element = h('section', { class: 'view' },
-      h('header', {}, h('h2', {}, 'Explorateur'),
-        iconButton('new-file', 'Nouveau fichier (Ctrl+N)', () => this.onNew(this.folder)),
-        iconButton('new-folder', 'Nouveau dossier', () => void this.createFolder()),
-        iconButton('root-folder', 'Ajouter un dossier à l’espace de travail', () => this.onAddFolder()),
-        iconButton('refresh', 'Actualiser', () => void this.refresh())),
+      h('header', {}, h('h2', {}, tr`Explorateur`),
+        iconButton('new-file', tr`Nouveau fichier (Ctrl+N)`, () => this.onNew(this.folder)),
+        iconButton('new-folder', tr`Nouveau dossier`, () => void this.createFolder()),
+        iconButton('root-folder', tr`Ajouter un dossier à l’espace de travail`, () => this.onAddFolder()),
+        iconButton('refresh', tr`Actualiser`, () => void this.refresh())),
       this.tree);
   }
 
@@ -153,12 +154,12 @@ export class Explorer {
       if (!status) {
         delete row.dataset.git;
         delete row.dataset.mark;
-        row.title = ignored ? `${title}\nIgnoré par Git` : title;
+        row.title = ignored ? tr`${title}\nIgnoré par Git` : title;
         continue;
       }
       row.dataset.git = status === '?' ? 'new' : status;
       row.dataset.mark = file ?? '●';
-      row.title = `${title}\n${file ? LABELS[file] ?? file : status === 'U' ? 'Contient des conflits' : 'Contient des modifications'}`;
+      row.title = `${title}\n${file ? LABELS[file] ?? file : status === 'U' ? tr`Contient des conflits` : tr`Contient des modifications`}`;
     }
   }
 
@@ -187,8 +188,8 @@ export class Explorer {
     else for (const [i, f] of workspace.folders.entries()) {
       const open = this.expanded.has(f.root);
       const entry = { name: f.name, path: f.root, dir: true };
-      const note = f.missing ? 'introuvable' : i === 0 ? 'principal' : f.trusted ? '' : 'non approuvé';
-      const title = `${f.root}${i === 0 ? '\nDossier principal : le rouvrir rouvre aussi les autres' : ''}`;
+      const note = f.missing ? tr`introuvable` : i === 0 ? tr`principal` : f.trusted ? '' : tr`non approuvé`;
+      const title = `${f.root}${i === 0 ? tr`\nDossier principal : le rouvrir rouvre aussi les autres` : ''}`;
       rows.push(h('div', {
         class: `row root ${f.missing ? 'missing' : ''} ${f.root === this.selected ? 'selected' : ''}`,
         role: 'treeitem',
@@ -224,7 +225,7 @@ export class Explorer {
       class: 'row rabbit',
       role: 'treeitem',
       tabIndex: 0,
-      title: 'Suis-moi',
+      title: tr`Suis-moi`,
       style: 'padding-left:8px',
       onclick: run,
       onkeydown: (ev: KeyboardEvent) => {
@@ -271,24 +272,24 @@ export class Explorer {
     if (folder) {
       return contextMenu(ev, [
         ...(folder.missing ? [] : [
-          { label: 'Nouveau fichier', run: () => this.onNew(this.folder) },
-          { label: 'Nouveau dossier…', run: () => void this.createFolder() },
-          ...(folder.trusted ? [{ label: 'Ouvrir un terminal ici', run: () => this.onTerminal(folder.root) }] : []),
+          { label: tr`Nouveau fichier`, run: () => this.onNew(this.folder) },
+          { label: tr`Nouveau dossier…`, run: () => void this.createFolder() },
+          ...(folder.trusted ? [{ label: tr`Ouvrir un terminal ici`, run: () => this.onTerminal(folder.root) }] : []),
         ]),
-        { label: 'Ajouter un dossier à l’espace de travail…', run: () => this.onAddFolder() },
-        { label: 'Copier le chemin', run: () => void navigator.clipboard.writeText(folder.root) },
-        ...(folder === workspace.folders[0] ? [] : [{ label: 'Retirer de l’espace de travail', run: () => this.onRemoveFolder(folder.root) }]),
+        { label: tr`Ajouter un dossier à l’espace de travail…`, run: () => this.onAddFolder() },
+        { label: tr`Copier le chemin`, run: () => void navigator.clipboard.writeText(folder.root) },
+        ...(folder === workspace.folders[0] ? [] : [{ label: tr`Retirer de l’espace de travail`, run: () => this.onRemoveFolder(folder.root) }]),
       ]);
     }
     contextMenu(ev, [
-      ...(e.dir ? [] : [{ label: 'Ouvrir de l’autre côté', run: () => this.onOpenAside(e.path) }]),
-      { label: 'Nouveau fichier', run: () => this.onNew(this.folder) },
-      { label: 'Nouveau dossier…', run: () => void this.createFolder() },
-      { label: 'Renommer…', run: () => void this.rename(e) },
-      { label: 'Copier le chemin relatif', run: () => void navigator.clipboard.writeText(e.path.slice(folderOf(e.path)!.root.length + 1)) },
-      ...(this.changes.files.get(e.path)?.compare ? [{ label: 'Voir les modifications', run: () => this.onCompare(e.path) }] : []),
-      ...(e.dir ? [] : [{ label: 'Historique Git', run: () => this.onHistory(e.path) }]),
-      { label: 'Mettre à la corbeille', run: () => void this.trash(e) },
+      ...(e.dir ? [] : [{ label: tr`Ouvrir de l’autre côté`, run: () => this.onOpenAside(e.path) }]),
+      { label: tr`Nouveau fichier`, run: () => this.onNew(this.folder) },
+      { label: tr`Nouveau dossier…`, run: () => void this.createFolder() },
+      { label: tr`Renommer…`, run: () => void this.rename(e) },
+      { label: tr`Copier le chemin relatif`, run: () => void navigator.clipboard.writeText(e.path.slice(folderOf(e.path)!.root.length + 1)) },
+      ...(this.changes.files.get(e.path)?.compare ? [{ label: tr`Voir les modifications`, run: () => this.onCompare(e.path) }] : []),
+      ...(e.dir ? [] : [{ label: tr`Historique Git`, run: () => this.onHistory(e.path) }]),
+      { label: tr`Mettre à la corbeille`, run: () => void this.trash(e) },
     ]);
   }
 
@@ -304,7 +305,7 @@ export class Explorer {
 
   private async createFolder(): Promise<void> {
     if (!workspace.root) return;
-    const name = await ask('Nom du nouveau dossier', this.folder);
+    const name = await ask(tr`Nom du nouveau dossier`, this.folder);
     if (!name) return;
     const path = isAbsolute(name) ? name : `${workspace.root}/${name}`;
     await attempt(async () => {
@@ -315,7 +316,7 @@ export class Explorer {
   }
 
   private async rename(e: Entry): Promise<void> {
-    const name = await ask('Nouveau nom', basename(e.path));
+    const name = await ask(tr`Nouveau nom`, basename(e.path));
     if (!name || name === e.name) return;
     const to = `${dirname(e.path)}/${name}`;
     await attempt(async () => {
@@ -327,7 +328,7 @@ export class Explorer {
   }
 
   private async trash(e: Entry): Promise<void> {
-    const choice = await api.confirm(`Mettre « ${e.name} » à la corbeille ?`, shownPath(e.path), ['Mettre à la corbeille', 'Annuler']);
+    const choice = await api.confirm(tr`Mettre « ${e.name} » à la corbeille ?`, shownPath(e.path), [tr`Mettre à la corbeille`, tr`Annuler`]);
     if (choice !== 0) return;
     await attempt(() => api.trashEntry(e.path));
     await this.refresh();

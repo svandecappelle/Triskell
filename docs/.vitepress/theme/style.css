@@ -1,0 +1,17 @@
+/* Couleurs des thèmes clair et sombre de Triskell. */
+:root {
+  --vp-c-brand-1: #14756a;
+  --vp-c-brand-2: #1a8a7d;
+  --vp-c-brand-3: #14756a;
+  --vp-c-brand-soft: rgb(20 117 106 / 0.14);
+}
+.dark {
+  --vp-c-brand-1: #4fb3a5;
+  --vp-c-brand-2: #6cc5b8;
+  --vp-c-brand-3: #2f8d80;
+  --vp-c-brand-soft: rgb(79 179 165 / 0.16);
+}
+/* Le logo de la page d'accueil n'a pas de taille propre. */
+.vp-doc img[src*='logo'] {
+  width: 128px;
+}

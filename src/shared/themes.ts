@@ -1,4 +1,6 @@
 /** Thèmes intégrés et thèmes décrits dans les réglages. */
+import { tr } from './i18n';
+
 export const COLOR_KEYS = ['bg', 'side', 'panel', 'line', 'text', 'muted', 'accent', 'accentText', 'hover', 'selection', 'error', 'warning', 'ok'] as const;
 export const SYNTAX_KEYS = ['comment', 'keyword', 'string', 'number', 'type', 'variable', 'operator'] as const;
 export type Colors = Record<(typeof COLOR_KEYS)[number], string>;
@@ -28,19 +30,19 @@ const theme = (label: string, base: Theme['base'], colors: string, syntax: strin
 
 // Ordre des couleurs : celui de COLOR_KEYS puis de SYNTAX_KEYS.
 export const BUILTIN: Record<string, Theme> = {
-  dark: theme('Triskell sombre', 'dark', '1b1d23 20232a 181a1f 31353f d6d9e0 98a0af 4fb3a5 0d1f1c 2a2e37 2f4a4b f0787a e2b35a 7cc77f', '6a9955 569cd6 ce9178 b5cea8 4ec9b0 9cdcfe d4d4d4'),
-  light: theme('Triskell clair', 'light', 'fdfdfc f2f3f1 f8f8f6 d5d8d4 23272e 5d6572 14756a ffffff e5e8e4 c9e3df b3292e 8a6100 2c7a34', '008000 0000ff a31515 098658 1f7189 001080 23272e'),
+  dark: theme(tr`Triskell sombre`, 'dark', '1b1d23 20232a 181a1f 31353f d6d9e0 98a0af 4fb3a5 0d1f1c 2a2e37 2f4a4b f0787a e2b35a 7cc77f', '6a9955 569cd6 ce9178 b5cea8 4ec9b0 9cdcfe d4d4d4'),
+  light: theme(tr`Triskell clair`, 'light', 'fdfdfc f2f3f1 f8f8f6 d5d8d4 23272e 5d6572 14756a ffffff e5e8e4 c9e3df b3292e 8a6100 2c7a34', '008000 0000ff a31515 098658 1f7189 001080 23272e'),
   seti: theme('Seti', 'dark', '151718 1b1e20 0e1112 2c3336 d4d7d6 8a9ba1 55b5db 0b1a21 262b2e 28414e e0666b e6cd69 9fca56', '6d8a93 e6cd69 55b5db e0666b 9fca56 55b5db 9fca56'),
   'one-dark': theme('One Dark', 'dark', '282c34 21252b 1e2227 3a3f4b d0d5de 9aa2b1 61afef 101c28 2f343e 3e4d66 e87d86 e5c07b 98c379', '8590a5 c678dd 98c379 d19a66 e5c07b e06c75 56b6c2'),
   dracula: theme('Dracula', 'dark', '282a36 21222c 1d1e27 44475a f8f8f2 a9b1d0 bd93f9 1e1a29 343746 4d5070 ff7b7b f1fa8c 50fa7b', '8b98c8 ff79c6 f1fa8c bd93f9 8be9fd f8f8f2 ff79c6'),
   nord: theme('Nord', 'dark', '2e3440 2b303b 272c36 434c5e e5e9f0 a7b1c4 88c0d0 1f2a33 3b4252 465a70 e58c95 ebcb8b a3be8c', '8f9bb3 81a1c1 a3be8c b48ead 8fbcbb d8dee9 81a1c1'),
   monokai: theme('Monokai', 'dark', '272822 1f201b 1b1c18 45463c f8f8f2 b0ae9c a6e22e 1a2305 36372e 4c4d40 ff6d95 e6db74 a6e22e', '9a957d ff5c93 e6db74 ae81ff 66d9ef f8f8f2 ff5c93'),
   gruvbox: theme('Gruvbox', 'dark', '282828 222222 1d2021 45403c ebdbb2 b5a797 fabd2f 2a2104 353230 504536 fb6a57 fabd2f b8bb26', '9f9283 fb4934 b8bb26 d3869b fabd2f 83a598 fe8019'),
-  'solarized-dark': theme('Solarized sombre', 'dark', '002b36 05313d 00252f 17505e c3cfcf 8ea3a6 2aa198 00171c 0b3d4a 11505c f0716e d3a21a a3b81b', '7f9599 a3b81b 2aa198 e07bb0 d3a21a 4aa3df 93a1a1'),
-  'solarized-light': theme('Solarized clair', 'light', 'fdf6e3 f3ecd9 f7f0dd dcd3b8 3f5259 5d6c70 1a6f9e ffffff e9e1cb d3dfd9 c22b28 8b6700 5d6e00', '6d7a7a 5d6e00 1f7a73 b0307a 8b6700 1a6f9e 4c5f66'),
-  'github-light': theme('GitHub clair', 'light', 'ffffff f6f8fa f6f8fa d1d9e0 1f2328 59636e 0969da ffffff e9edf1 cfe4ff c21c27 8a5b00 1a7f37', '59636e cf222e 0a3069 0550ae 953800 1f2328 0550ae'),
+  'solarized-dark': theme(tr`Solarized sombre`, 'dark', '002b36 05313d 00252f 17505e c3cfcf 8ea3a6 2aa198 00171c 0b3d4a 11505c f0716e d3a21a a3b81b', '7f9599 a3b81b 2aa198 e07bb0 d3a21a 4aa3df 93a1a1'),
+  'solarized-light': theme(tr`Solarized clair`, 'light', 'fdf6e3 f3ecd9 f7f0dd dcd3b8 3f5259 5d6c70 1a6f9e ffffff e9e1cb d3dfd9 c22b28 8b6700 5d6e00', '6d7a7a 5d6e00 1f7a73 b0307a 8b6700 1a6f9e 4c5f66'),
+  'github-light': theme(tr`GitHub clair`, 'light', 'ffffff f6f8fa f6f8fa d1d9e0 1f2328 59636e 0969da ffffff e9edf1 cfe4ff c21c27 8a5b00 1a7f37', '59636e cf222e 0a3069 0550ae 953800 1f2328 0550ae'),
   matrix: theme('Matrix', 'dark', '050a06 08110a 030704 1a3a22 b8f5c4 74b483 00ff66 001a08 0f2716 14532a ff6b6b e6d84a 5dff8f', '62a070 00ff66 d2ff8a 7dffd0 8df5ff c8ffd4 7fcf90'),
-  contraste: theme('Contraste élevé', 'dark', '000000 000000 000000 8a8a8a ffffff dddddd ffd400 000000 2b2b2b 004a8f ff8a8a ffd400 6dff6d', 'a8d8a8 7cc7ff ffb38a c8ffb0 5fffd7 d0ecff ffffff'),
+  contraste: theme(tr`Contraste élevé`, 'dark', '000000 000000 000000 8a8a8a ffffff dddddd ffd400 000000 2b2b2b 004a8f ff8a8a ffd400 6dff6d', 'a8d8a8 7cc7ff ffb38a c8ffb0 5fffd7 d0ecff ffffff'),
 };
 /** Absent des listes tant qu'on ne l'a pas trouvé. */
 export const SECRET_THEME = 'matrix';
@@ -54,7 +56,7 @@ export function resolveTheme(id: string, custom: Record<string, CustomTheme> = {
   const own = Object.hasOwn(custom, id) ? custom[id] : undefined;
   if (!own || trail.includes(id)) {
     if (!own && Object.hasOwn(BUILTIN, id)) return { theme: BUILTIN[id], problems: [] };
-    return { theme: BUILTIN.dark, problems: [own ? `Le thème « ${id} » s’étend lui-même` : `Thème inconnu : « ${id} »`] };
+    return { theme: BUILTIN.dark, problems: [own ? tr`Le thème « ${id} » s’étend lui-même` : tr`Thème inconnu : « ${id} »`] };
   }
   // Un thème peut reprendre le nom d'un thème intégré pour le retoucher.
   const parent = own.extends === undefined || own.extends === id ? { theme: BUILTIN[id] ?? BUILTIN.dark, problems: [] } : resolveTheme(own.extends, custom, [...trail, id]);
@@ -62,8 +64,8 @@ export function resolveTheme(id: string, custom: Record<string, CustomTheme> = {
   const apply = <T extends Record<string, string>>(from: T, over: unknown, section: string): T => {
     const out: Record<string, string> = { ...from };
     for (const [k, v] of Object.entries((over ?? {}) as Record<string, unknown>)) {
-      if (!Object.hasOwn(from, k)) problems.push(`Thème « ${id} » : ${section}.${k} n’existe pas`);
-      else if (typeof v !== 'string' || !HEX.test(v)) problems.push(`Thème « ${id} » : ${section}.${k} doit être une couleur comme #4fb3a5`);
+      if (!Object.hasOwn(from, k)) problems.push(tr`Thème « ${id} » : ${section}.${k} n’existe pas`);
+      else if (typeof v !== 'string' || !HEX.test(v)) problems.push(tr`Thème « ${id} » : ${section}.${k} doit être une couleur comme #4fb3a5`);
       else out[k] = normalize(v);
     }
     return out as T;

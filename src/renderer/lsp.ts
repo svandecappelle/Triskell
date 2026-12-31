@@ -6,6 +6,7 @@ import type { LspServer } from '../shared/types';
 import { activeFolder, api, basename, chosenLanguages, folderOf, named, on, pathOf, trustedFolders, workspace } from './context';
 import type { EditorArea } from './editor';
 import { cleanError, toast } from './ui';
+import { formatLocale, locale, tr } from '../shared/i18n';
 
 const uriOf = (model: monaco.editor.ITextModel) => model.uri.toString();
 const toPosition = (p: monaco.IPosition): lsp.Position => ({ line: p.lineNumber - 1, character: p.column - 1 });
@@ -245,7 +246,7 @@ export class LanguageClients {
       const result = await client.rpc.request<lsp.InitializeResult>('initialize', {
         processId: null,
         clientInfo: { name: 'Triskell' },
-        locale: 'fr',
+        locale: locale(),
         rootUri,
         rootPath: root,
         workspaceFolders: [{ uri: rootUri, name: basename(root) }],
@@ -259,7 +260,7 @@ export class LanguageClients {
       for (const m of monaco.editor.getModels()) this.openIn(client, m);
       this.publishState();
     } catch (e) {
-      if (current()) toast(named(root, `${server.id} : ${cleanError(e)}`), 'error');
+      if (current()) toast(named(root, tr`${server.id} : ${cleanError(e)}`), 'error');
     }
   }
 
@@ -274,7 +275,7 @@ export class LanguageClients {
     if (crashes <= 3) {
       this.clients = this.clients.filter((c) => c !== client);
       await this.start(client.server, client.root);
-    } else toast(named(client.root, `${client.server.id} s’arrête sans cesse : voir le journal`), 'error');
+    } else toast(named(client.root, tr`${client.server.id} s’arrête sans cesse : voir le journal`), 'error');
     this.publishState();
   }
 
@@ -298,13 +299,13 @@ export class LanguageClients {
     rpc.on('workspace/workspaceFolders', () => [{ uri: monaco.Uri.file(client.root).toString(), name: basename(client.root) }]);
     rpc.on('workspace/applyEdit', async (p: lsp.ApplyWorkspaceEditParams) => ({ applied: await this.applyEdit(p.edit) }));
     for (const m of ['client/registerCapability', 'client/unregisterCapability', 'window/workDoneProgress/create', 'workspace/diagnostic/refresh', 'workspace/semanticTokens/refresh', 'workspace/inlayHint/refresh', 'workspace/codeLens/refresh']) rpc.on(m, () => null);
-    rpc.on('window/showMessage', (p: lsp.ShowMessageParams) => p.type <= (server.id.startsWith('triskell-') ? 2 : 1) && toast(named(client.root, `${server.id} : ${p.message}`), 'error'));
+    rpc.on('window/showMessage', (p: lsp.ShowMessageParams) => p.type <= (server.id.startsWith('triskell-') ? 2 : 1) && toast(named(client.root, tr`${server.id} : ${p.message}`), 'error'));
     rpc.on('$/progress', ({ token, value }: { token: lsp.ProgressToken; value?: lsp.WorkDoneProgressBegin | lsp.WorkDoneProgressReport | lsp.WorkDoneProgressEnd }) => {
       if (value?.kind === 'begin') {
         if (!client.work.size) client.workStart = Date.now();
         client.work.set(token, value.title);
       } else if (value?.kind === 'end' && client.work.delete(token)) {
-        client.lastWork = `terminé à ${new Date().toLocaleTimeString('fr')}, en ${Math.max(1, Math.round((Date.now() - client.workStart) / 1000))} s`;
+        client.lastWork = tr`terminé à ${new Date().toLocaleTimeString(formatLocale())}, en ${Math.max(1, Math.round((Date.now() - client.workStart) / 1000))} s`;
       } else return;
       this.publishState();
     });
@@ -424,7 +425,7 @@ export class LanguageClients {
     for (const [uri, edits] of Object.entries(edit.changes ?? {})) files.set(uri, edits);
     for (const c of edit.documentChanges ?? []) {
       if (!('textDocument' in c)) {
-        toast('Création ou déplacement de fichier demandé par le serveur : non pris en charge', 'error');
+        toast(tr`Création ou déplacement de fichier demandé par le serveur : non pris en charge`, 'error');
         return false;
       }
       files.set(c.textDocument.uri, [...(files.get(c.textDocument.uri) ?? []), ...(c.edits as lsp.TextEdit[])]);
@@ -436,7 +437,7 @@ export class LanguageClients {
       model.pushEditOperations([], edits.map(fromEdit), () => null);
       model.pushStackElement();
     }
-    if (files.size > 1) toast(`${files.size} fichiers modifiés, à enregistrer (Ctrl+Maj+S)`);
+    if (files.size > 1) toast(tr`${files.size} fichiers modifiés, à enregistrer (Ctrl+Maj+S)`);
     return true;
   }
 
@@ -563,7 +564,7 @@ export class LanguageClients {
           const client = this.for(model, 'renameProvider')[0];
           // Monaco n'écrit la raison que dans sa console.
           const reject = (rejectReason: string) => (toast(rejectReason, 'error'), { edits: [], rejectReason });
-          if (!client) return reject('Renommage indisponible pour ce langage');
+          if (!client) return reject(tr`Renommage indisponible pour ce langage`);
           try {
             const edit = await client.rpc.request<lsp.WorkspaceEdit>('textDocument/rename', { ...at(model, position), newName });
             await this.applyEdit(edit);
@@ -636,7 +637,7 @@ const marker = (client: Client, d: lsp.Diagnostic): monaco.editor.IMarkerData =>
 function symbol(s: lsp.DocumentSymbol | lsp.SymbolInformation): monaco.languages.DocumentSymbol {
   const range = fromRange('location' in s ? s.location.range : s.range);
   return {
-    name: s.name || '(anonyme)',
+    name: s.name || tr`(anonyme)`,
     detail: 'detail' in s ? (s.detail ?? '') : '',
     kind: (s.kind - 1) as monaco.languages.SymbolKind,
     tags: [],

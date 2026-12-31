@@ -2,6 +2,7 @@
 import { api, titleOf, workspace } from './context';
 import type { EditorArea } from './editor';
 import { cleanError, toast } from './ui';
+import { tr } from '../shared/i18n';
 
 const DELAY = 700;
 
@@ -28,7 +29,7 @@ export class SessionKeeper {
       this.failed = false;
       return true;
     } catch (e) {
-      if (!this.failed) toast(`Session non sauvegardée : ${cleanError(e)}`, 'error');
+      if (!this.failed) toast(tr`Session non sauvegardée : ${cleanError(e)}`, 'error');
       this.failed = true;
       return false;
     }
@@ -44,6 +45,6 @@ export class SessionKeeper {
     const session = await api.sessionLoad();
     const recovered = session ? await this.editors.restore(session) : [];
     this.root = workspace.root;
-    if (recovered.length) toast(`Modifications non enregistrées retrouvées : ${recovered.map(titleOf).join(', ')}`);
+    if (recovered.length) toast(tr`Modifications non enregistrées retrouvées : ${recovered.map(titleOf).join(', ')}`);
   }
 }

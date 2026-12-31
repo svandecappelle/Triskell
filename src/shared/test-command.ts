@@ -1,6 +1,7 @@
 /** Commande de test choisie par l'utilisateur : remplissage de ses paramètres, et lecture de ce qu'elle affiche. */
 import { doubled, quoteFor, type ShellStyle } from './shell';
 import type { Language, Settings, TestCommand, TestEvent, TestItem, TestPurpose, TestState } from './types';
+import { tr } from './i18n';
 
 /** Commande à employer ici ; rien : le lanceur intégré. */
 export function testCommand(settings: Settings, language: Language, remote: boolean, purpose: TestPurpose = 'run'): { command: string; all?: string } | undefined {
@@ -45,7 +46,7 @@ export function fillCommand(command: string, values: Partial<TestValues>, style:
     const name = /^\{(File|Dir|TestName|FunctionName|Port|Profile)\}/.exec(command.slice(i))?.[1] as keyof TestValues | undefined;
     if (name) {
       const value = values[name];
-      if (value === undefined) throw new Error(`Réglages : {${name}} n’a pas de sens dans cette commande de test : ${command}`);
+      if (value === undefined) throw new Error(tr`Réglages : {${name}} n’a pas de sens dans cette commande de test : ${command}`);
       out += quoted === "'" ? (style === 'sh' ? value.replace(/'/g, `'\\''`) : doubled(value)) : quoted ? value.replace(special, (c) => cancel + c) : value && quoteFor(style, value);
       i += name.length + 1;
       continue;

@@ -1,5 +1,6 @@
 /** Références et renommage Perl sur tout un dossier, à partir de la lecture de chaque fichier. */
 import { isBuiltin, isSpecial, type Occurrence, type Scan, scan } from './scan';
+import { tr } from '../shared/i18n';
 
 export interface Place {
   path: string;
@@ -162,42 +163,42 @@ export class Project {
   /** `texts` : texte de chaque fichier. Lève une erreur plutôt que de changer le sens du code. */
   rename(path: string, offset: number, wanted: string, texts: Map<string, string>, where: (p: Place) => string): Rename {
     const found = this.find(path, offset);
-    if (!found?.keys.size) throw new Error('Rien à renommer ici');
+    if (!found?.keys.size) throw new Error(tr`Rien à renommer ici`);
     const { o, keys } = found;
     const variable = o.kind === 'lexical' || o.kind === 'global';
     const old = split(variable ? o.name.slice(1) : o.name)[1];
     const newName = variable && /^[$@%]/.test(wanted) ? wanted.slice(1) : wanted;
-    if (variable && wanted !== newName && wanted[0] !== o.name[0]) throw new Error(`« ${o.name[0]}${old} » ne peut pas devenir « ${wanted} » : le sigle changerait`);
-    if (!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(newName)) throw new Error(`« ${wanted} » n’est pas un nom Perl`);
+    if (variable && wanted !== newName && wanted[0] !== o.name[0]) throw new Error(tr`« ${o.name[0]}${old} » ne peut pas devenir « ${wanted} » : le sigle changerait`);
+    if (!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(newName)) throw new Error(tr`« ${wanted} » n’est pas un nom Perl`);
     const [key] = keys;
-    if (key.startsWith('package ')) throw new Error('Un paquet ne se renomme pas ici : son fichier devrait être déplacé');
-    if (found.unsure && keys.size > 1) throw new Error(`Plusieurs classes définissent « ${old} » : renommez depuis la déclaration voulue`);
-    if (key.startsWith('ailleurs ')) throw new Error(`« ${old} » est défini hors du projet`);
-    if (o.kind === 'global' && (isSpecial(old) || /^(?:ISA|EXPORT|EXPORT_OK|EXPORT_TAGS|VERSION|AUTOLOAD)$/.test(old))) throw new Error(`« ${old} » est réservé par Perl`);
-    if (!variable && (RESERVED.test(old) || RESERVED.test(newName))) throw new Error(`« ${RESERVED.test(old) ? old : newName} » est réservé par Perl`);
-    if (!variable && isBuiltin(newName)) throw new Error(`« ${newName} » est une fonction de Perl`);
+    if (key.startsWith('package ')) throw new Error(tr`Un paquet ne se renomme pas ici : son fichier devrait être déplacé`);
+    if (found.unsure && keys.size > 1) throw new Error(tr`Plusieurs classes définissent « ${old} » : renommez depuis la déclaration voulue`);
+    if (key.startsWith('ailleurs ')) throw new Error(tr`« ${old} » est défini hors du projet`);
+    if (o.kind === 'global' && (isSpecial(old) || /^(?:ISA|EXPORT|EXPORT_OK|EXPORT_TAGS|VERSION|AUTOLOAD)$/.test(old))) throw new Error(tr`« ${old} » est réservé par Perl`);
+    if (!variable && (RESERVED.test(old) || RESERVED.test(newName))) throw new Error(tr`« ${RESERVED.test(old) ? old : newName} » est réservé par Perl`);
+    if (!variable && isBuiltin(newName)) throw new Error(tr`« ${newName} » est une fonction de Perl`);
     if (newName === old) return { places: [], warnings: [] };
 
     const all = this.references(path, offset);
     if (!all.some((p) => p.decl)) {
-      if (o.kind !== 'global') throw new Error(`Déclaration de « ${old} » introuvable`);
-      if (!this.classes.has(split(o.name.slice(1))[0]) && split(o.name.slice(1))[0] !== 'main') throw new Error(`« ${o.name} » appartient à un paquet hors du projet`);
+      if (o.kind !== 'global') throw new Error(tr`Déclaration de « ${old} » introuvable`);
+      if (!this.classes.has(split(o.name.slice(1))[0]) && split(o.name.slice(1))[0] !== 'main') throw new Error(tr`« ${o.name} » appartient à un paquet hors du projet`);
     }
     const group = key.startsWith('sub ') ? key.split(' ')[1] : '';
     const members = group ? [...this.classes].filter(([id]) => this.group(id) === group) : [];
-    if (members.some(([, c]) => c.attributes.has(old))) throw new Error(`« ${old} » est un attribut (has) : son nom sert aussi au constructeur`);
+    if (members.some(([, c]) => c.attributes.has(old))) throw new Error(tr`« ${old} » est un attribut (has) : son nom sert aussi au constructeur`);
     // Un objet inconnu peut être d'une autre classe : on n'y touche que si une seule définit ce nom.
     const alone = !group || this.families.get(old)!.size === 1;
     const places = all.filter((p) => !p.unsure || alone);
     this.verify(path, offset, places, newName, texts, old);
 
     const warnings: string[] = [];
-    const list = (p: Place[]) => `${p.slice(0, 5).map(where).join(', ')}${p.length > 5 ? `… (${p.length} en tout)` : ''}`;
+    const list = (p: Place[]) => `${p.slice(0, 5).map(where).join(', ')}${p.length > 5 ? tr`… (${p.length} en tout)` : ''}`;
     const unsure = all.filter((p) => p.unsure);
-    if (unsure.length) warnings.push(alone ? `Appels renommés sans connaître la classe de l’objet, à vérifier : ${list(unsure)}` : `Appels laissés tels quels, la classe de l’objet est inconnue : ${list(unsure)}`);
+    if (unsure.length) warnings.push(alone ? tr`Appels renommés sans connaître la classe de l’objet, à vérifier : ${list(unsure)}` : tr`Appels laissés tels quels, la classe de l’objet est inconnue : ${list(unsure)}`);
     if (group) {
       const outside = new Set(members.flatMap(([, c]) => [...c.parents]).filter((p) => !this.classes.has(p) && !PLAIN_PARENTS.has(p)));
-      if (outside.size) warnings.push(`Classe parente hors du projet, qui peut appeler « ${old} » : ${[...outside].join(', ')}`);
+      if (outside.size) warnings.push(tr`Classe parente hors du projet, qui peut appeler « ${old} » : ${[...outside].join(', ')}`);
       const mine = new Set(places.map((p) => `${p.path}\0${p.start}`));
       const others: Place[] = [];
       for (const [file, s] of this.scans) {
@@ -205,7 +206,7 @@ export class Project {
         // Fonction appelée sans être trouvée : fichier chargé par « require », import fabriqué à la volée…
         for (const x of s.occurrences) if (x.kind === 'sub' && x.name === old && !mine.has(`${file}\0${x.start}`) && !this.targets(file, x).length && /^\s*\(/.test(texts.get(file)!.slice(x.end, x.end + 10))) others.push({ path: file, start: x.start, end: x.end });
       }
-      if (others.length) warnings.push(`« ${old} » figure aussi ici, sans lien certain : ${list(others)}`);
+      if (others.length) warnings.push(tr`« ${old} » figure aussi ici, sans lien certain : ${list(others)}`);
     }
     return { places, warnings };
   }
@@ -235,7 +236,7 @@ export class Project {
     const after = new Project(files).references(path, at);
     const kept = new Set(after.map((p) => `${p.path}\0${p.start}`));
     const lost = [...moved].some(([file, starts]) => [...starts].some((s) => !kept.has(`${file}\0${s}`)));
-    if (lost || after.some((p) => !p.unsure && !moved.get(p.path)?.has(p.start))) throw new Error(`« ${newName} » existe déjà : renommer « ${old} » changerait le sens du code`);
+    if (lost || after.some((p) => !p.unsure && !moved.get(p.path)?.has(p.start))) throw new Error(tr`« ${newName} » existe déjà : renommer « ${old} » changerait le sens du code`);
   }
 }
 

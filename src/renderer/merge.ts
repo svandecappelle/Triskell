@@ -2,6 +2,7 @@
 import * as monaco from 'monaco-editor';
 import { align, type Alignment, type Choice, chosen, type Conflict, parseConflicts } from '../shared/conflicts';
 import { contextMenu, h, iconButton } from './ui';
+import { tr } from '../shared/i18n';
 
 export interface Merge {
   /** Change quand Git compare d'autres versions. */
@@ -21,7 +22,7 @@ export class MergePanes {
   readonly toolbar = h('div', { class: 'diff-tools merge-tools' });
   private merge?: Merge;
   private panes: { editor: Editor; element: HTMLElement; title: HTMLElement; marks: monaco.editor.IEditorDecorationsCollection }[] = [];
-  private readonly title = h('div', { class: 'merge-title', hidden: true }, 'Résultat');
+  private readonly title = h('div', { class: 'merge-title', hidden: true }, tr`Résultat`);
   private readonly marks: monaco.editor.IEditorDecorationsCollection;
   private conflicts: Conflict[] = [];
   private alignments: Alignment[] = [];
@@ -130,7 +131,7 @@ export class MergePanes {
           { range: new monaco.Range(line, 1, line, 1), options: {
             isWholeLine: true,
             ...(r.end > r.start ? {} : { className: 'merge-none' }),
-            ...(this.conflicts[at].ambiguous ? {} : { glyphMarginClassName: `merge-take codicon codicon-arrow-${i ? 'left' : 'right'}`, glyphMarginHoverMessage: { value: r.end > r.start ? 'Garder ce bloc' : 'Garder cette version : aucune ligne' } }),
+            ...(this.conflicts[at].ambiguous ? {} : { glyphMarginClassName: `merge-take codicon codicon-arrow-${i ? 'left' : 'right'}`, glyphMarginHoverMessage: { value: r.end > r.start ? tr`Garder ce bloc` : tr`Garder cette version : aucune ligne` } }),
           } },
         ];
       }),
@@ -188,16 +189,16 @@ export class MergePanes {
     const { length } = this.conflicts;
     const at = length ? this.current : 0;
     const ambiguous = this.conflicts[at]?.ambiguous;
-    const why = ambiguous ? 'Ce bloc contient lui-même une ligne « ======= » : réglez-le à la main' : '';
+    const why = ambiguous ? tr`Ce bloc contient lui-même une ligne « ======= » : réglez-le à la main` : '';
     const button = (label: string, title: string, choice: Choice) => h('button', { disabled: ambiguous, title: why || title, onclick: () => this.take(at, choice) }, label);
     const all = (label: string, choice: Choice) => ({ label, run: () => this.apply(this.conflicts.filter((c) => !c.ambiguous), choice) });
     this.toolbar.replaceChildren(...(length ? [
-      iconButton('arrow-up', 'Conflit précédent (Maj+Alt+F5)', () => this.go(-1)), iconButton('arrow-down', 'Conflit suivant (Alt+F5)', () => this.go(1)),
-      h('span', {}, `Conflit ${at + 1} sur ${length}`), h('span', { class: 'spacer' }),
-      button('Garder la gauche', this.merge!.sides[0].title, 0), button('Garder les deux', 'La gauche, puis la droite', 'both'), button('Garder la droite', this.merge!.sides[1].title, 1),
-      iconButton('ellipsis', 'Tous les conflits restants', (e) => contextMenu(e, [all('Garder la gauche pour tous les conflits restants', 0), all('Garder la droite pour tous les conflits restants', 1)])),
-    ] : [h('span', {}, 'Aucun conflit restant : relisez le résultat.'), h('span', { class: 'spacer' })]),
-      h('button', { class: length ? '' : 'primary', title: 'Enregistre le résultat et l’indexe', onclick: () => this.merge?.onResolve() }, 'Marquer comme résolu'));
+      iconButton('arrow-up', tr`Conflit précédent (Maj+Alt+F5)`, () => this.go(-1)), iconButton('arrow-down', tr`Conflit suivant (Alt+F5)`, () => this.go(1)),
+      h('span', {}, tr`Conflit ${at + 1} sur ${length}`), h('span', { class: 'spacer' }),
+      button(tr`Garder la gauche`, this.merge!.sides[0].title, 0), button(tr`Garder les deux`, tr`La gauche, puis la droite`, 'both'), button(tr`Garder la droite`, this.merge!.sides[1].title, 1),
+      iconButton('ellipsis', tr`Tous les conflits restants`, (e) => contextMenu(e, [all(tr`Garder la gauche pour tous les conflits restants`, 0), all(tr`Garder la droite pour tous les conflits restants`, 1)])),
+    ] : [h('span', {}, tr`Aucun conflit restant : relisez le résultat.`), h('span', { class: 'spacer' })]),
+      h('button', { class: length ? '' : 'primary', title: tr`Enregistre le résultat et l’indexe`, onclick: () => this.merge?.onResolve() }, tr`Marquer comme résolu`));
   }
 
   // ---- défilement ----

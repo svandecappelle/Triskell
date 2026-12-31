@@ -5,6 +5,7 @@ import { delimiter, fileURLToPath, pathToFileURL, slash } from '../main/paths';
 import { encodeMessage, MessageDecoder } from '../shared/framing';
 import { RpcClient } from '../shared/rpc';
 import { actionsOf, lint } from './lint';
+import { tr } from '../shared/i18n';
 
 const [, , tool, goDir] = process.argv;
 const rpc = new RpcClient((msg) => process.stdout.write(encodeMessage(msg)));
@@ -34,7 +35,7 @@ async function run(): Promise<void> {
   if (running) return void (again = true);
   running = true;
   const token = `lint-${++runs}`;
-  rpc.notify('$/progress', { token, value: { kind: 'begin', title: 'Vérification du projet' } });
+  rpc.notify('$/progress', { token, value: { kind: 'begin', title: tr`Vérification du projet` } });
   try {
     const { files, skipped, problems } = await lint(tool, { PATH: `${goDir}${delimiter}${process.env.PATH}` }, root, extra, stopping.signal);
     if (stopping.signal.aborted) return;

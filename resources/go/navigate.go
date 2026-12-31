@@ -348,7 +348,7 @@ func (s *session) list(found []occurrence) []location {
 
 // ---- renommage ----
 func (s *session) rename() answer {
-	refuse := func(format string, args ...any) answer { return answer{Error: fmt.Sprintf(format, args...)} }
+	refuse := func(format string, args ...any) answer { return answer{Error: fmt.Sprintf(tr(format), args...)} }
 	to := s.req.NewName
 	if !token.IsIdentifier(to) || to == "_" {
 		return refuse("« %s » n’est pas un nom Go valide", to)
@@ -435,7 +435,7 @@ func (s *session) rename() answer {
 
 	out := answer{Locations: s.list(found)}
 	if len(s.errors) > 0 {
-		out.Warnings = append(out.Warnings, "Le projet contient des erreurs : vérifiez qu’aucune occurrence n’a été oubliée")
+		out.Warnings = append(out.Warnings, tr("Le projet contient des erreurs : vérifiez qu’aucune occurrence n’a été oubliée"))
 	}
 	var excluded []string
 	for _, name := range s.req.Ignored {
@@ -444,11 +444,11 @@ func (s *session) rename() answer {
 		}
 	}
 	if len(excluded) > 0 {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("« %s » apparaît aussi dans des fichiers exclus de cette plateforme, laissés tels quels : %s", from, strings.Join(excluded, ", ")))
+		out.Warnings = append(out.Warnings, fmt.Sprintf(tr("« %s » apparaît aussi dans des fichiers exclus de cette plateforme, laissés tels quels : %s"), from, strings.Join(excluded, ", ")))
 	}
 	if o != nil && receiver(o) {
 		if name := s.satisfies(from, k); name != "" {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("« %s » servait aussi à satisfaire %s : ce type ne la satisfait plus", from, name))
+			out.Warnings = append(out.Warnings, fmt.Sprintf(tr("« %s » servait aussi à satisfaire %s : ce type ne la satisfait plus"), from, name))
 		}
 	}
 	return out

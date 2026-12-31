@@ -18,6 +18,7 @@ import { exec, lines } from './exec';
 import { homedir, isAbsolute, join, matchesGlob, slash, tmpdir, WINDOWS } from './paths';
 import { spawn } from './spawn';
 import { resourcesDir } from './servers';
+import { locale, tr } from '../shared/i18n';
 
 export interface ConnectUi {
   progress(text: string): void;
@@ -55,10 +56,10 @@ for n in "$(command -v node 2>/dev/null)" "$d/node-${bundle.node}"; do
 done`;
 function readProbe(text: string, bundle: Bundle): { node?: string; agent: boolean } {
   const system = /^@@os (.*)$/m.exec(text)?.[1];
-  if (!system) throw new Error(`Réponse inattendue du serveur : ${text.trim().slice(-300) || 'aucune'}`);
+  if (!system) throw new Error(tr`Réponse inattendue du serveur : ${text.trim().slice(-300) || tr`aucune`}`);
   const node = /^@@node (.*)$/m.exec(text)?.[1];
   if (!node && (!bundle.node || system !== bundle.platform)) {
-    throw new Error(`Node.js ${MIN_NODE} ou plus récent est nécessaire sur ce serveur (${system})${bundle.node ? ` : Triskell ne fournit que celui de ${bundle.platform}` : ''}`);
+    throw new Error(tr`Node.js ${MIN_NODE} ou plus récent est nécessaire sur ce serveur (${system})${bundle.node ? tr` : Triskell ne fournit que celui de ${bundle.platform}` : ''}`);
   }
   return { node, agent: /^@@agent$/m.test(text) };
 }
@@ -70,7 +71,7 @@ const installNode = (bundle: Bundle, source = '') => [
 const installAgent = (bundle: Bundle, source = '') => [
   't=$(mktemp -d "$d/tmp.XXXXXX")', `trap 'rm -rf "$t"' EXIT`, `${source}tar -xzf - -C "$t"`, `{ [ -e "$d/agent-${bundle.agent}" ] || mv "$t" "$d/agent-${bundle.agent}"; }`,
 ].join(' && ');
-const noNode = (e: Error) => new Error(`Node.js ne s’installe pas sur ce serveur. Installez-y Node.js ${MIN_NODE} ou plus récent.\n${e.message}`);
+const noNode = (e: Error) => new Error(tr`Node.js ne s’installe pas sur ce serveur. Installez-y Node.js ${MIN_NODE} ou plus récent.\n${e.message}`);
 /** Efface les anciennes versions, puis laisse la place à l'agent. `node` : son chemin, déjà protégé pour le shell. */
 const launch = (bundle: Bundle, node: string) => `touch "$d/agent-${bundle.agent}"
 [ ! -e "$d/node-${bundle.node}" ] || touch "$d/node-${bundle.node}"
@@ -80,6 +81,7 @@ if p=$(ps -ww -eo args 2>/dev/null); then
     case "$p" in *"/\${f##*/}"[/\\ ]*) ;; *) rm -rf "$f" ;; esac
   done
 fi
+export TRISKELL_LANG=${locale()}
 exec ${node} "$d/agent-${bundle.agent}/dist/agent.js"`;
 
 export class RemoteHost {
@@ -103,7 +105,7 @@ export class RemoteHost {
     let remote: RemoteHost | undefined;
     let master: ChildProcess | undefined;
     try {
-      ui.progress(`Connexion à ${host}…`);
+      ui.progress(tr`Connexion à ${host}…`);
       if (!shared()) {
         remote = new RemoteHost(host, target, dir, questions);
         await remote.startSeparate(ui, stop);
@@ -132,24 +134,24 @@ export class RemoteHost {
         master?.kill();
         rmSync(dir, { recursive: true, force: true });
       }
-      if (stop.aborted) throw new Error('Connexion annulée');
+      if (stop.aborted) throw new Error(tr`Connexion annulée`);
       throw e;
     }
   }
 
   // ---- mise en place ----
   private async start(ui: ConnectUi, signal: AbortSignal): Promise<void> {
-    ui.progress('Vérification du serveur…');
+    ui.progress(tr`Vérification du serveur…`);
     const bundle = readBundle();
     let { node, agent } = readProbe(await this.run(`${DIR}\n${probe(bundle)}\nexit 0`, signal), bundle);
     if (!node) {
-      const out = await this.upload('node.gz', 'Envoi de Node.js', `${DIR}${installNode(bundle)}`, ui, signal).catch((e) => {
+      const out = await this.upload('node.gz', tr`Envoi de Node.js`, `${DIR}${installNode(bundle)}`, ui, signal).catch((e) => {
         throw noNode(e);
       });
       node = /^@@node (.*)$/m.exec(out)![1];
     }
-    if (!agent) await this.upload('agent.tgz', 'Envoi de Triskell', `${DIR}${installAgent(bundle)}`, ui, signal);
-    ui.progress('Démarrage…');
+    if (!agent) await this.upload('agent.tgz', tr`Envoi de Triskell`, `${DIR}${installAgent(bundle)}`, ui, signal);
+    ui.progress(tr`Démarrage…`);
     // Les versions inutilisées depuis un jour, sauf celles d'une autre fenêtre encore ouverte, et les envois interrompus sont effacés.
     this.agent = this.ssh(`${DIR}\n${launch(bundle, `'${node.replace(/'/g, `'\\''`)}'`)}`, 'pipe');
     await this.listen(signal);
@@ -183,9 +185,9 @@ done`, 'pipe');
         if (/^@@pret$/m.test(out)) finish();
       };
       const onErr = (d: string) => (err = (err + d).slice(-4000));
-      const onClose = () => finish(new Error(lastLines(err) || 'La connexion SSH a échoué'));
+      const onClose = () => finish(new Error(lastLines(err) || tr`La connexion SSH a échoué`));
       const onError = (e: NodeJS.ErrnoException) => finish(e.code === 'ENOENT' ? new Error(NO_SSH) : e);
-      const onAbort = () => finish(new Error('Connexion annulée'));
+      const onAbort = () => finish(new Error(tr`Connexion annulée`));
       const finish = (error?: Error) => {
         stdout!.off('data', onOut);
         stderr!.off('data', onErr);
@@ -210,11 +212,11 @@ done`, 'pipe');
     };
     const { node, agent } = readProbe(await answer(), bundle);
     this.questions.settled();
-    if (!node) await send('node', 'node.gz', 'Envoi de Node.js').catch((e) => {
+    if (!node) await send('node', 'node.gz', tr`Envoi de Node.js`).catch((e) => {
       throw signal.aborted ? e : noNode(e);
     });
-    if (!agent) await send('agent', 'agent.tgz', 'Envoi de Triskell');
-    ui.progress('Démarrage…');
+    if (!agent) await send('agent', 'agent.tgz', tr`Envoi de Triskell`);
+    ui.progress(tr`Démarrage…`);
     const listening = this.listen(signal);
     stdin!.write('start\n');
     await listening;
@@ -246,10 +248,10 @@ done`, 'pipe');
       });
       stderr!.setEncoding('utf8').on('data', (d: string) => (this.errors = (this.errors + d).slice(-4000)));
       stdin!.on('error', () => {});
-      const abort = () => reject(new Error('Connexion annulée'));
+      const abort = () => reject(new Error(tr`Connexion annulée`));
       signal.addEventListener('abort', abort);
       const lost = () => {
-        reject(new Error(`L’agent n’a pas démarré sur le serveur : ${this.errors.trim() || 'aucun message'}`));
+        reject(new Error(tr`L’agent n’a pas démarré sur le serveur : ${this.errors.trim() || tr`aucun message`}`));
         this.lost();
       };
       this.agent.on('error', lost).on('close', lost);
@@ -278,8 +280,8 @@ done`, 'pipe');
       child.on('error', reject);
       child.on('close', (code) => {
         signal.removeEventListener('abort', abort);
-        if (signal.aborted) reject(new Error('Connexion annulée'));
-        else if (code) reject(new Error(lastLines(err) || `Le serveur a répondu par une erreur (code ${code})`));
+        if (signal.aborted) reject(new Error(tr`Connexion annulée`));
+        else if (code) reject(new Error(lastLines(err) || tr`Le serveur a répondu par une erreur (code ${code})`));
         else resolve(out);
       });
       // Un envoi coupé fait échouer le script distant, dont le message est plus utile.
@@ -293,7 +295,7 @@ done`, 'pipe');
 
   // ---- usage ----
   call(method: string, ...args: unknown[]): Promise<any> {
-    if (!this.alive) return Promise.reject(new Error(`Connexion à ${this.host} perdue`));
+    if (!this.alive) return Promise.reject(new Error(tr`Connexion à ${this.host} perdue`));
     const id = ++this.next;
     return new Promise((resolve, reject) => {
       this.waiting.set(id, { resolve, reject });
@@ -343,16 +345,16 @@ done`, 'pipe');
 
   /** Ordre à la connexion principale. « -F none » : sinon les redirections de ~/.ssh/config seraient demandées ou annulées avec. */
   private control(order: 'forward' | 'cancel', spec: string): Promise<void> {
-    if (!this.alive) return Promise.reject(new Error(`Connexion à ${this.host} perdue`));
+    if (!this.alive) return Promise.reject(new Error(tr`Connexion à ${this.host} perdue`));
     return exec('ssh', ['-F', 'none', '-S', join(this.dir, 'c'), '-O', order, '-L', spec, ...this.target], { signal: AbortSignal.timeout(15_000) }).then((r) => {
-      if (r.code) throw new Error(`La redirection de port a échoué : ${lastLines(r.stderr) || `code ${r.code}`}`);
+      if (r.code) throw new Error(tr`La redirection de port a échoué : ${lastLines(r.stderr) || tr`code ${r.code}`}`);
     });
   }
 
   private readonly tunnels = new Map<string, ChildProcess>();
   /** Connexion réservée à un port. « cat » s'arrête avec l'IDE, et elle avec lui. */
   private async tunnel(target: string, local: number, spec: string): Promise<void> {
-    if (!this.alive) throw new Error(`Connexion à ${this.host} perdue`);
+    if (!this.alive) throw new Error(tr`Connexion à ${this.host} perdue`);
     const child = this.ssh("echo '@@pret'; exec cat >/dev/null", 'pipe', ['-L', spec]);
     this.tunnels.set(target, child);
     let err = '';
@@ -361,7 +363,7 @@ done`, 'pipe');
     const fail = () => {
       child.kill();
       this.tunnels.delete(target);
-      return new Error(`La redirection de port a échoué : ${lastLines(err) || 'ssh s’est arrêté'}`);
+      return new Error(tr`La redirection de port a échoué : ${lastLines(err) || tr`ssh s’est arrêté`}`);
     };
     let out = '';
     await new Promise<void>((resolve, reject) => {
@@ -387,7 +389,7 @@ done`, 'pipe');
     if (!this.alive) return;
     this.alive = false;
     clearInterval(this.ping);
-    for (const w of this.waiting.values()) w.reject(new Error(`Connexion à ${this.host} perdue`));
+    for (const w of this.waiting.values()) w.reject(new Error(tr`Connexion à ${this.host} perdue`));
     this.waiting.clear();
     // L'agent voit son entrée se fermer et arrête ce qu'il a lancé.
     this.agent?.stdin?.end();
@@ -426,8 +428,8 @@ export function answers(port: number): Promise<boolean> {
 }
 
 const NO_SSH = WINDOWS
-  ? 'Le programme ssh est introuvable : ajoutez « Client OpenSSH » dans Paramètres > Système > Fonctionnalités facultatives'
-  : 'Le programme ssh est introuvable : installez le paquet openssh-client';
+  ? tr`Le programme ssh est introuvable : ajoutez « Client OpenSSH » dans Paramètres > Système > Fonctionnalités facultatives`
+  : tr`Le programme ssh est introuvable : installez le paquet openssh-client`;
 
 const lastLines = (text: string) => text.trim().split(/\r?\n/).slice(-6).join('\n');
 
@@ -454,13 +456,13 @@ function opened(master: ChildProcess, socket: string, signal: AbortSignal): Prom
       if (error) reject(error);
       else resolve();
     };
-    const abort = () => finish(new Error('Connexion annulée'));
+    const abort = () => finish(new Error(tr`Connexion annulée`));
     signal.addEventListener('abort', abort);
     if (signal.aborted) abort();
     master.stdin!.on('error', () => {});
     master.stderr!.setEncoding('utf8').on('data', (d) => (errors = (errors + d).slice(-4000)));
     master.on('error', (e: NodeJS.ErrnoException) => finish(e.code === 'ENOENT' ? new Error(NO_SSH) : e));
-    master.on('close', () => finish(new Error(lastLines(errors) || 'La connexion SSH a échoué')));
+    master.on('close', () => finish(new Error(lastLines(errors) || tr`La connexion SSH a échoué`)));
   });
 }
 
@@ -527,7 +529,7 @@ function feed(file: string, label: string, ui: ConnectUi, to: Writable, end: boo
     transform(chunk: Buffer, _enc, done) {
       sent += chunk.length;
       const percent = Math.floor((sent / total) * 100);
-      if (percent !== shown) ui.progress(`${label} (première connexion seulement) : ${(shown = percent)} % de ${Math.ceil(total / 1e6)} Mo`);
+      if (percent !== shown) ui.progress(tr`${label} (première connexion seulement) : ${(shown = percent)} % de ${Math.ceil(total / 1e6)} Mo`);
       done(null, chunk);
     },
   });

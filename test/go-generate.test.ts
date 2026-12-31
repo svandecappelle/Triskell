@@ -53,6 +53,19 @@ const implement = async (files: Record<string, string>, name: string, path = '',
   return { ...s, r };
 };
 
+test('code écrit en anglais quand Triskell l’est', async () => {
+  process.env.TRISKELL_LANG = 'en';
+  try {
+    const { root, r } = await generateTest({ 'a/a.go': 'package a\n\nfunc Double(n int) int {\n\t¦return 2 * n\n}\n' });
+    expect(write(root, r)).toContain('\t\t// TODO: add test cases.\n');
+    const more = await implement({ 'a/a.go': 'package a\n\ntype SQL struct¦{}\n' }, 'ports.Depot', 'ex/ports');
+    expect(write(more.root, more.r)).toMatch(/\/\/ Ecrire implements ports\.Depot\.\n.*\n\tpanic\("not implemented"\)/);
+    expect((await generateTest({ 'a/a.go': 'package a\n\n¦var x = 1\n' })).r.error).toBe('Place the cursor in the function or method to test');
+  } finally {
+    delete process.env.TRISKELL_LANG;
+  }
+});
+
 describe.concurrent('test d’une fonction', () => {
   test('nouveau fichier : cas, erreur, contexte, types d’autres paquets', async () => {
     const { root, r } = await generateTest({ 'a/a.go': 'package a\n\nimport (\n\t"context"\n\t"ex/ports"\n\t"time"\n)\n\n// Charger é.\nfunc Charger(ctx context.Context, name string, t *ports.Tache, attente time.Duration, want ...int) (*ports.Tache, int, error) {\n\t¦return nil, 0, nil\n}\n' });

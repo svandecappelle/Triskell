@@ -6,8 +6,9 @@ import type { LaunchConfig, Task, TestItem } from '../shared/types';
 import { activeFolder, api, basename, folderOf, languageOf, named, on, onWindows, pathInFolder, settingsOf, trustedFolders, withSlashes, workspace } from './context';
 import type { EditorArea } from './editor';
 import { attempt, cleanError, h, icon, iconButton, toast } from './ui';
+import { tr } from '../shared/i18n';
 
-const STATES: Record<DebugState, string> = { starting: 'Démarrage…', running: 'En cours d’exécution', stopped: 'Arrêté', ended: 'Terminé' };
+const STATES: Record<DebugState, string> = { starting: tr`Démarrage…`, running: tr`En cours d’exécution`, stopped: tr`Arrêté`, ended: tr`Terminé` };
 
 /** Annoncé par Delve quand il attend un client. */
 const LISTENING = /API server listening at: /;
@@ -23,23 +24,23 @@ export class DebugView {
   private preparing?: object;
   /** La commande qui porte la session tourne encore. */
   private command?: { running: boolean };
-  private readonly config = h('select', { ariaLabel: 'Configuration de lancement' });
+  private readonly config = h('select', { ariaLabel: tr`Configuration de lancement` });
   private launches: { at: string; config: LaunchConfig }[] = [];
-  private readonly args = h('input', { type: 'text', placeholder: 'Arguments du programme', ariaLabel: 'Arguments du programme', spellcheck: false });
+  private readonly args = h('input', { type: 'text', placeholder: tr`Arguments du programme`, ariaLabel: tr`Arguments du programme`, spellcheck: false });
   private readonly controls = h('div', { class: 'debug-controls' });
   private readonly body = h('div', { class: 'scroll' });
   private session?: { client: DapClient; id: number };
   private early: { id: number; msg: any }[] = [];
   private frames: P.StackFrame[] = [];
   private frameId?: number;
-  private expanded = new Set<string>(['Variables lexicales', 'Locals', 'Arguments']);
+  private expanded = new Set<string>([tr`Variables lexicales`, 'Locals', 'Arguments']);
   private watches: string[] = [];
   private stopInfo = '';
   private renderId = 0;
 
   constructor(private readonly editors: EditorArea) {
     this.element = h('section', { class: 'view' },
-      h('header', {}, h('h2', {}, 'Débogage')),
+      h('header', {}, h('h2', {}, tr`Débogage`)),
       h('div', { class: 'form' }, this.config, this.args),
       this.controls, this.body);
     on('proc-message', (m) => {
@@ -64,7 +65,7 @@ export class DebugView {
     const old = this.launches[Number(this.config.value || NaN)];
     const folders = trustedFolders();
     this.launches = (folders.length ? folders : workspace.folders.slice(0, 1)).flatMap(({ root }) => settingsOf(root).launch.map((config) => ({ at: root, config })));
-    this.config.replaceChildren(h('option', { value: '' }, 'Fichier actif'), ...this.launches.map(({ at, config }, i) => h('option', { value: String(i) }, named(at, config.name))));
+    this.config.replaceChildren(h('option', { value: '' }, tr`Fichier actif`), ...this.launches.map(({ at, config }, i) => h('option', { value: String(i) }, named(at, config.name))));
     const same = this.launches.findIndex(({ at, config }) => old && at === old.at && config.name === old.config.name);
     this.config.value = same < 0 ? '' : String(same);
   }
@@ -75,7 +76,7 @@ export class DebugView {
     const path = this.editors.path;
     const language = path && languageOf(path);
     if (!path || !language) {
-      toast('Ouvrez un fichier Go, Python ou Perl', 'error');
+      toast(tr`Ouvrez un fichier Go, Python ou Perl`, 'error');
       return null;
     }
     return { at: activeFolder().root, config: { name: basename(path), language, program: path, args: splitArgs(this.args.value) } };
@@ -97,7 +98,7 @@ export class DebugView {
 
   /** La commande de l'utilisateur lance Delve, souvent dans un conteneur ; on s'y joint dès qu'il écoute. */
   private async debugCommand(item: TestItem, at: string): Promise<void> {
-    if (this.session || this.preparing) return toast('Une session de débogage est déjà en cours', 'error');
+    if (this.session || this.preparing) return toast(tr`Une session de débogage est déjà en cours`, 'error');
     const turn = (this.preparing = {});
     this.onOutput('', 'clear');
     this.early = [];
@@ -114,7 +115,7 @@ export class DebugView {
         void this.onCommand(task, { text: LISTENING, found: () => resolve(true) }).then(({ stopped }) => {
           command.running = false;
           if (stopped) resolve(false);
-          else reject(new Error('La commande a fini sans que Delve attende de connexion : voir le terminal'));
+          else reject(new Error(tr`La commande a fini sans que Delve attende de connexion : voir le terminal`));
         }, (e) => {
           command.running = false;
           reject(e);
@@ -138,7 +139,7 @@ export class DebugView {
   }
 
   private async launch(request: Parameters<typeof api.debugStart>[0], at: string): Promise<void> {
-    if (this.session || this.preparing) return toast('Une session de débogage est déjà en cours', 'error');
+    if (this.session || this.preparing) return toast(tr`Une session de débogage est déjà en cours`, 'error');
     await this.editors.saveAll(true);
     this.onOutput('', 'clear');
     this.early = [];
@@ -193,7 +194,7 @@ export class DebugView {
 
   private async stopped(frames: P.StackFrame[], reason: string, text?: string): Promise<void> {
     this.frames = frames;
-    this.stopInfo = reason === 'exception' ? `Exception : ${text ?? ''}` : '';
+    this.stopInfo = reason === 'exception' ? tr`Exception : ${text ?? ''}` : '';
     const top = frames.find((f) => f.source?.path && !f.source.sourceReference && f.presentationHint !== 'subtle') ?? frames[0];
     if (top) await this.selectFrame(top);
   }
@@ -220,7 +221,7 @@ export class DebugView {
 
   async evaluate(expression: string): Promise<void> {
     this.onOutput(`› ${expression}\n`, 'input');
-    if (!this.session) return this.onOutput('Aucune session de débogage\n', 'stderr');
+    if (!this.session) return this.onOutput(tr`Aucune session de débogage\n`, 'stderr');
     try {
       const r = await this.session.client.evaluate(expression, this.frameId);
       if (r.result) this.onOutput(`${r.result}\n`, 'result');
@@ -242,12 +243,12 @@ export class DebugView {
     const halted = state === 'stopped';
     this.controls.replaceChildren(
       client
-        ? button(halted ? 'debug-continue' : 'debug-pause', halted ? 'Continuer (F5)' : 'Pause', halted || state === 'running', () => void (halted ? this.startOrContinue() : attempt(() => client.pause())))
-        : button('debug-start', 'Déboguer (F5)', !state, () => void this.startOrContinue()),
-      button('debug-step-over', 'Pas à pas principal (F10)', halted, () => this.step('next')),
-      button('debug-step-into', 'Entrer (F11)', halted, () => this.step('stepIn')),
-      button('debug-step-out', 'Sortir (Maj+F11)', halted, () => this.step('stepOut')),
-      button('debug-stop', 'Arrêter (Maj+F5)', !!state, () => void this.stop()),
+        ? button(halted ? 'debug-continue' : 'debug-pause', halted ? tr`Continuer (F5)` : 'Pause', halted || state === 'running', () => void (halted ? this.startOrContinue() : attempt(() => client.pause())))
+        : button('debug-start', tr`Déboguer (F5)`, !state, () => void this.startOrContinue()),
+      button('debug-step-over', tr`Pas à pas principal (F10)`, halted, () => this.step('next')),
+      button('debug-step-into', tr`Entrer (F11)`, halted, () => this.step('stepIn')),
+      button('debug-step-out', tr`Sortir (Maj+F11)`, halted, () => this.step('stepOut')),
+      button('debug-stop', tr`Arrêter (Maj+F5)`, !!state, () => void this.stop()),
       h('span', { class: 'hint' }, state ? STATES[state] : ''),
     );
 
@@ -260,15 +261,15 @@ export class DebugView {
       for (const s of scopes) holder.append(this.variable(client, { name: s.name, value: '', variablesReference: s.variablesReference }, s.name, 0));
       parts.push(holder, await this.watchSection(client));
       if (run !== this.renderId) return;
-      parts.push(h('div', {}, h('div', { class: 'group' }, 'Pile d’appels'), ...this.frames.map((f) =>
+      parts.push(h('div', {}, h('div', { class: 'group' }, tr`Pile d’appels`), ...this.frames.map((f) =>
         h('div', { class: `row ${f.id === this.frameId ? 'selected' : ''}`, tabIndex: 0, onclick: () => void this.selectFrame(f), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && void this.selectFrame(f) },
           h('span', {}, f.name), h('small', {}, f.source?.path ? `${basename(f.source.path)}:${f.line}` : '')))));
     } else parts.push(await this.watchSection());
     if (run !== this.renderId) return;
     const all = [...this.editors.breakpoints].flatMap(([path, list]) => list.map((b) => ({ path, ...b })));
-    parts.push(h('div', {}, h('div', { class: 'group' }, 'Points d’arrêt'),
+    parts.push(h('div', {}, h('div', { class: 'group' }, tr`Points d’arrêt`),
       ...(all.length ? all.map((b) => h('div', { class: 'row', tabIndex: 0, onclick: () => void attempt(() => this.editors.open(b.path, { line: b.line })) },
-        icon('circle-filled', 't-failed'), h('span', {}, `${basename(b.path)}:${b.line}`), h('small', {}, b.condition ?? ''))) : [h('p', { class: 'hint' }, 'Cliquez dans la marge ou appuyez sur F9.')])));
+        icon('circle-filled', 't-failed'), h('span', {}, `${basename(b.path)}:${b.line}`), h('small', {}, b.condition ?? ''))) : [h('p', { class: 'hint' }, tr`Cliquez dans la marge ou appuyez sur F9.`)])));
     this.body.replaceChildren(...parts);
   }
 
@@ -284,15 +285,15 @@ export class DebugView {
         }
       }
       const el = client ? this.variable(client, { name: expression, ...v }, `watch:${expression}`, 0) : h('div', {}, h('div', { class: 'row' }, h('span', {}, expression)));
-      el.firstElementChild!.append(h('span', { class: 'row-actions' }, iconButton('close', 'Retirer', () => (this.watches.splice(i, 1), void this.render()))));
+      el.firstElementChild!.append(h('span', { class: 'row-actions' }, iconButton('close', tr`Retirer`, () => (this.watches.splice(i, 1), void this.render()))));
       return el;
     }));
-    const input = h('input', { type: 'text', placeholder: 'Ajouter une expression', ariaLabel: 'Ajouter une expression à surveiller', spellcheck: false, onkeydown: (e: KeyboardEvent) => {
+    const input = h('input', { type: 'text', placeholder: tr`Ajouter une expression`, ariaLabel: tr`Ajouter une expression à surveiller`, spellcheck: false, onkeydown: (e: KeyboardEvent) => {
       if (e.key !== 'Enter' || !input.value.trim()) return;
       this.watches.push(input.value.trim());
       void this.render();
     } });
-    return h('div', {}, h('div', { class: 'group' }, 'Expressions surveillées'), ...rows, h('div', { class: 'form' }, input));
+    return h('div', {}, h('div', { class: 'group' }, tr`Expressions surveillées`), ...rows, h('div', { class: 'form' }, input));
   }
 
   /** Nœud repliable ; `key` conserve l'ouverture d'un arrêt à l'autre. */

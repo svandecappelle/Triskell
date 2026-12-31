@@ -1,7 +1,9 @@
 /** Modes de raccourcis de l'éditeur, et partage des touches entre l'éditeur et l'application. */
+import { tr } from './i18n';
+
 export const KEYMAPS = {
-  default: { label: 'Par défaut', detail: 'raccourcis de Triskell, proches de VS Code' },
-  neovim: { label: 'Neovim', detail: 'modes normal, insertion et visuel, commandes « : »' },
+  default: { label: tr`Par défaut`, detail: tr`raccourcis de Triskell, proches de VS Code` },
+  neovim: { label: 'Neovim', detail: tr`modes normal, insertion et visuel, commandes « : »` },
   emacs: { label: 'Emacs', detail: 'C-x C-s, C-k, C-y, M-x…' },
 } as const;
 export type Keymap = keyof typeof KEYMAPS;

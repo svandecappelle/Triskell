@@ -1,6 +1,7 @@
 /** Fichiers .hurl (hurl.dev) : appels enchaînés, avec valeurs reprises des réponses et vérifications. Ce qui n'est pas pris en charge est refusé à la lecture, avant tout envoi. */
 
 import type { HttpAnswer } from './http';
+import { tr } from './i18n';
 
 /** Texte et « {{ expressions }} ». */
 export type Text = (string | Expression)[];
@@ -158,7 +159,7 @@ class Scanner {
     return n;
   }
   fail(reason: string, line = this.line()): never {
-    throw new HurlError(`Ligne ${line} : ${reason}`);
+    throw new HurlError(tr`Ligne ${line} : ${reason}`);
   }
   look(re: RegExp): RegExpExecArray | null {
     re.lastIndex = this.pos;
@@ -177,7 +178,7 @@ class Scanner {
     this.match(/(?:\s|#[^\n]*)+/y);
   }
   end(): void {
-    if (!this.match(/[ \t]*(?:#[^\n]*)?(?=\n|$)/y)) this.fail(`« ${this.look(/[^\n]{0,40}/y)![0].trim()} » n’est pas attendu ici`);
+    if (!this.match(/[ \t]*(?:#[^\n]*)?(?=\n|$)/y)) this.fail(tr`« ${this.look(/[^\n]{0,40}/y)![0].trim()} » n’est pas attendu ici`);
   }
 }
 
@@ -189,7 +190,7 @@ function toText(raw: string, line: number, escapes = true): Text {
     if (expression !== undefined) out.push(toExpression(expression, line));
     else if (!escaped || !escapes) add(all);
     else if (code) add(parseInt(code, 16) <= 0x10ffff ? String.fromCodePoint(parseInt(code, 16)) : '\ufffd');
-    else if (/[a-zA-Z0-9]/.test(escaped) && !ESCAPES[escaped]) throw new HurlError(`Ligne ${line} : « ${all} » n’est pas un caractère spécial connu`);
+    else if (/[a-zA-Z0-9]/.test(escaped) && !ESCAPES[escaped]) throw new HurlError(tr`Ligne ${line} : « ${all} » n’est pas un caractère spécial connu`);
     else add(ESCAPES[escaped] ?? escaped);
   }
   return out;
@@ -197,10 +198,10 @@ function toText(raw: string, line: number, escapes = true): Text {
 
 function toExpression(source: string, line: number): Expression {
   const s = new Scanner(source.trim(), line);
-  const name = s.match(/[A-Za-z][\w-]*/y)?.[0] ?? s.fail(`« {{${source}}} » : nom de variable attendu`);
-  if (name === 'getEnv') s.fail('« getEnv » n’est pas pris en charge');
+  const name = s.match(/[A-Za-z][\w-]*/y)?.[0] ?? s.fail(tr`« {{${source}}} » : nom de variable attendu`);
+  if (name === 'getEnv') s.fail(tr`« getEnv » n’est pas pris en charge`);
   const filters = readFilters(s);
-  if (!s.done) s.fail(`« {{${source}}} » n’est pas compris`);
+  if (!s.done) s.fail(tr`« {{${source}}} » n’est pas compris`);
   return { name, filters };
 }
 
@@ -215,7 +216,7 @@ function readFilters(s: Scanner): Filter[] {
   }
 }
 
-const readArgs = (s: Scanner, name: string, kinds: string) => [...kinds].map((kind) => (s.space(), readLiteral(s, kind) ?? s.fail(`valeur attendue après « ${name} »`)));
+const readArgs = (s: Scanner, name: string, kinds: string) => [...kinds].map((kind) => (s.space(), readLiteral(s, kind) ?? s.fail(tr`valeur attendue après « ${name} »`)));
 
 function readLiteral(s: Scanner, kind: string): Literal | undefined {
   const line = s.line();
@@ -235,7 +236,7 @@ function readLiteral(s: Scanner, kind: string): Literal | undefined {
   if (word) return { kind: 'value', value: JSON.parse(word) as boolean | null };
   const body = readBytes(s) ?? readFenced(s);
   if (!body) return undefined;
-  if (body.kind === 'graphql' || body.kind === 'json') return s.fail('valeur non prise en charge ici', line);
+  if (body.kind === 'graphql' || body.kind === 'json') return s.fail(tr`valeur non prise en charge ici`, line);
   return body.kind === 'text' ? { kind: 'text', text: body.text } : body;
 }
 
@@ -250,8 +251,8 @@ function readBytes(s: Scanner): HurlBody | undefined {
 
 function toBase64(kind: string, raw: string, line: number): string {
   const text = raw.replace(/\s/g, '');
-  if (kind === 'base64') return /^[A-Za-z\d+/]*={0,2}$/.test(text) ? text : new Scanner('', line).fail('base64 invalide');
-  if (!/^(?:[\da-fA-F]{2})*$/.test(text)) return new Scanner('', line).fail('hexadécimal invalide');
+  if (kind === 'base64') return /^[A-Za-z\d+/]*={0,2}$/.test(text) ? text : new Scanner('', line).fail(tr`base64 invalide`);
+  if (!/^(?:[\da-fA-F]{2})*$/.test(text)) return new Scanner('', line).fail(tr`hexadécimal invalide`);
   return btoa(String.fromCharCode(...(text.match(/../g) ?? []).map((b) => parseInt(b, 16))));
 }
 
@@ -261,7 +262,7 @@ function readFenced(s: Scanner): HurlBody | undefined {
   const one = s.match(/`((?:\\[^\n]|[^`\\\n])+)`/y);
   if (one) return { kind: 'text', text: toText(one[1], line) };
   const fence = s.match(/```(?:([a-zA-Z\d]*)[^\n`]*\n)?([^]*?)```/y);
-  if (!fence) return s.look(/```/y) ? s.fail('``` de fin introuvable', line) : undefined;
+  if (!fence) return s.look(/```/y) ? s.fail(tr`\`\`\` de fin introuvable`, line) : undefined;
   const [, language = '', raw] = fence;
   const at = line + 1;
   switch (language.toLowerCase()) {
@@ -275,7 +276,7 @@ function readFenced(s: Scanner): HurlBody | undefined {
       const query = raw.slice(0, split.index);
       const rest = new Scanner(raw.slice(split.index + split[0].length), at + query.split('\n').length - 1);
       const variables = readJson(rest);
-      if (rest.text.slice(rest.pos).trim()) rest.fail('fin du bloc attendue après les variables');
+      if (rest.text.slice(rest.pos).trim()) rest.fail(tr`fin du bloc attendue après les variables`);
       return { kind: 'graphql', text: toText(query, at, false), variables };
     }
     default: return { kind: 'text', text: toText(raw, at, false) };
@@ -298,7 +299,7 @@ function readJson(s: Scanner): Json {
       if (!depth && !quoted) break;
       continue;
     }
-    const [token] = s.match(quoted ? /\\[^]|"|[^"\\{]+|\{/y : /["[\]{}]|[^"[\]{}]/y) ?? s.fail('JSON invalide', line);
+    const [token] = s.match(quoted ? /\\[^]|"|[^"\\{]+|\{/y : /["[\]{}]|[^"[\]{}]/y) ?? s.fail(tr`JSON invalide`, line);
     if (token === '"') quoted = !quoted;
     else if (!quoted && /[[{]/.test(token)) depth++;
     else if (!quoted && /[\]}]/.test(token)) depth--;
@@ -309,7 +310,7 @@ function readJson(s: Scanner): Json {
   try {
     JSON.parse(sample);
   } catch {
-    s.fail('JSON invalide', line);
+    s.fail(tr`JSON invalide`, line);
   }
   return json;
 }
@@ -320,13 +321,13 @@ function readXml(s: Scanner): string {
   const start = s.pos;
   let depth = 0;
   while (!s.done) {
-    const [token] = s.match(/<!--[^]*?-->|<!\[CDATA\[[^]*?\]\]>|<\?[^]*?\?>|<![^>]*>|<(?:"[^"]*"|'[^']*'|[^"'>])*>|[^<]+/y) ?? s.fail('XML invalide', line);
+    const [token] = s.match(/<!--[^]*?-->|<!\[CDATA\[[^]*?\]\]>|<\?[^]*?\?>|<![^>]*>|<(?:"[^"]*"|'[^']*'|[^"'>])*>|[^<]+/y) ?? s.fail(tr`XML invalide`, line);
     if (!token.startsWith('<') || /^<[!?]/.test(token)) continue;
     if (token.startsWith('</')) depth--;
     else if (!token.endsWith('/>')) depth++;
     if (depth <= 0) return s.text.slice(start, s.pos);
   }
-  return s.fail('la balise de fin manque', line);
+  return s.fail(tr`la balise de fin manque`, line);
 }
 
 function readBody(s: Scanner): HurlBody | undefined {
@@ -356,8 +357,8 @@ function readPart(s: Scanner): Part | undefined {
 }
 
 function readQuery(s: Scanner): Query {
-  const name = s.match(/[a-z][A-Za-z\d]*/y)?.[0] ?? s.fail('valeur à lire attendue : status, header, jsonpath…');
-  if (!Object.hasOwn(QUERIES, name)) s.fail(`« ${name} » n’est pas pris en charge`);
+  const name = s.match(/[a-z][A-Za-z\d]*/y)?.[0] ?? s.fail(tr`valeur à lire attendue : status, header, jsonpath…`);
+  if (!Object.hasOwn(QUERIES, name)) s.fail(tr`« ${name} » n’est pas pris en charge`);
   return { name, args: readArgs(s, name, QUERIES[name]), filters: readFilters(s) };
 }
 
@@ -380,8 +381,8 @@ function readAssert(s: Scanner): Assert | undefined {
   const query = readQuery(s);
   s.space();
   const not = !!s.match(/not\b[ \t]*/y);
-  const predicate = s.match(/[=!<>]=|[<>]|[a-z][A-Za-z\d]*/y)?.[0] ?? s.fail('comparaison attendue : ==, contains, exists…');
-  if (!Object.hasOwn(PREDICATES, predicate)) s.fail(`« ${predicate} » n’est pas pris en charge`);
+  const predicate = s.match(/[=!<>]=|[<>]|[a-z][A-Za-z\d]*/y)?.[0] ?? s.fail(tr`comparaison attendue : ==, contains, exists…`);
+  if (!Object.hasOwn(PREDICATES, predicate)) s.fail(tr`« ${predicate} » n’est pas pris en charge`);
   const [value] = readArgs(s, predicate, PREDICATES[predicate]);
   const source = s.text.slice(start, s.pos).split('\n')[0];
   s.end();
@@ -400,20 +401,20 @@ function readSection(s: Scanner, name: string, entry: HurlEntry): void {
     return found;
   };
   if (name === 'Captures' || name === 'Asserts') {
-    if (!response) return s.fail(`[${name}] vient après la ligne « HTTP » de la réponse`);
+    if (!response) return s.fail(tr`[${name}] vient après la ligne « HTTP » de la réponse`);
     if (name === 'Captures') response.captures.push(...all(readCapture));
     else response.asserts.push(...all(readAssert));
     return;
   }
-  if (!Object.hasOwn(REQUEST_SECTIONS, name)) return s.fail(`section inconnue : [${name}]`);
-  if (response) return s.fail(`[${name}] vient avant la ligne « HTTP » de la réponse`);
+  if (!Object.hasOwn(REQUEST_SECTIONS, name)) return s.fail(tr`section inconnue : [${name}]`);
+  if (response) return s.fail(tr`[${name}] vient avant la ligne « HTTP » de la réponse`);
   const kind = REQUEST_SECTIONS[name];
   if (kind === 'multipart') return void entry.multipart.push(...all(readPart));
   const pairs = all(readPair);
   if (kind === 'auth') entry.auth = pairs[0];
   else entry[kind].push(...pairs);
   if (kind !== 'options') return;
-  for (const { name: option, line } of pairs) if (!OPTIONS.has(option.join(''))) s.fail(`l’option « ${option.join('')} » n’est pas prise en charge`, line);
+  for (const { name: option, line } of pairs) if (!OPTIONS.has(option.join(''))) s.fail(tr`l’option « ${option.join('')} » n’est pas prise en charge`, line);
 }
 
 const METHOD = /([A-Z]+)[ \t]+(?=[^\s:])/y;
@@ -421,8 +422,8 @@ const RESPONSE = /HTTP(?:\/([\d.]+))?(?:[ \t]+(\d+|\*))?(?=[ \t]*(?:#|\n|$))/y;
 
 function readEntry(s: Scanner, entries: HurlEntry[]): void {
   const line = s.line();
-  const method = s.match(METHOD)?.[1] ?? s.fail('appel attendu, par exemple « GET http://localhost:8080 »');
-  if (method === 'HTTP') s.fail('réponse sans appel avant elle');
+  const method = s.match(METHOD)?.[1] ?? s.fail(tr`appel attendu, par exemple « GET http://localhost:8080 »`);
+  if (method === 'HTTP') s.fail(tr`réponse sans appel avant elle`);
   const address = s.match(VALUE)![0].trim();
   const entry: HurlEntry = { line, from: line, to: line, method, url: [], address, headers: [], query: [], form: [], multipart: [], cookies: [], options: [] };
   entries.push(entry);
@@ -452,12 +453,12 @@ function readEntry(s: Scanner, entries: HurlEntry[]): void {
     const target = entry.response ?? entry;
     const pair = readPair(s);
     if (pair) {
-      if (target.body) s.fail('un en-tête vient avant le contenu', at);
+      if (target.body) s.fail(tr`un en-tête vient avant le contenu`, at);
       target.headers.push(pair);
       continue;
     }
-    const body = readBody(s) ?? s.fail(`« ${s.look(/[^\n]{0,40}/y)![0].trim()} » n’est pas compris`);
-    if (target.body) s.fail('un seul contenu est possible', at);
+    const body = readBody(s) ?? s.fail(tr`« ${s.look(/[^\n]{0,40}/y)![0].trim()} » n’est pas compris`);
+    if (target.body) s.fail(tr`un seul contenu est possible`, at);
     if (entry.response) entry.response.body = { line: at, body };
     else entry.body = body;
     s.end();

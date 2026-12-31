@@ -6,6 +6,7 @@ import { connect, type Socket } from 'node:net';
 import { encodeMessage, MessageDecoder } from '../shared/framing';
 import { WINDOWS } from './paths';
 import { spawn, stopTree } from './spawn';
+import { tr } from '../shared/i18n';
 
 export interface ProcSpec {
   command: string;
@@ -38,7 +39,7 @@ export class Processes {
   constructor(private readonly emit: Emit) {}
 
   /** `label` : nom montré dans la charge. */
-  async start(spec: ProcSpec, label = 'Débogueur'): Promise<number> {
+  async start(spec: ProcSpec, label = tr`Débogueur`): Promise<number> {
     const id = ++this.next;
     const child = spawn(spec.command, spec.args, { cwd: spec.cwd, env: { ...process.env, ...spec.env }, stdio: 'pipe', detached: !!spec.temp });
     const decoder = new MessageDecoder((msg) => this.emit('proc-message', { id, msg }));
@@ -89,13 +90,13 @@ export class Processes {
   private connectTo(child: ChildProcess, pattern: RegExp, log: (d: Buffer) => void): Promise<Socket> {
     return new Promise((resolve, reject) => {
       let text = '';
-      const timer = setTimeout(() => fail('Le débogueur ne répond pas'), 15_000);
+      const timer = setTimeout(() => fail(tr`Le débogueur ne répond pas`), 15_000);
       const fail = (m: string) => {
         clearTimeout(timer);
         stopTree(child);
         reject(new Error(m));
       };
-      child.once('exit', () => fail(text.trim() || 'Le débogueur s’est arrêté'));
+      child.once('exit', () => fail(text.trim() || tr`Le débogueur s’est arrêté`));
       let found = false;
       child.stdout!.on('data', (d: Buffer) => {
         if (found) return log(d);

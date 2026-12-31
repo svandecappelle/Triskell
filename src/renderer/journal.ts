@@ -1,6 +1,7 @@
 /** Journal des erreurs : les messages d'erreur déjà affichés, gardés sur le poste d'un lancement à l'autre. */
 import { on, workspace } from './context';
 import { cleanError, closeErrors, h, iconButton, setErrorLog, toast } from './ui';
+import { formatLocale, tr } from '../shared/i18n';
 
 const KEY = 'journal';
 const MAX_ENTRIES = 200;
@@ -37,11 +38,11 @@ export class Journal {
     // Défauts de Triskell lui-même : rien ne les montre à l'écran. Une annulation n'en est pas un.
     const internal = (e: unknown) => {
       const message = cleanError(e);
-      if (!/^Cancell?ed$|ResizeObserver loop/.test(message)) this.add(`Erreur interne : ${message}`, e instanceof Error ? e.stack : undefined);
+      if (!/^Cancell?ed$|ResizeObserver loop/.test(message)) this.add(tr`Erreur interne : ${message}`, e instanceof Error ? e.stack : undefined);
     };
     addEventListener('error', (e) => internal(e.error ?? e.message));
     addEventListener('unhandledrejection', (e) => internal(e.reason));
-    on('remote-lost', ({ host, reason }) => this.add(`Connexion à ${host} perdue.${reason ? ` ${reason}` : ''}`));
+    on('remote-lost', ({ host, reason }) => this.add(tr`Connexion à ${host} perdue.${reason ? ` ${reason}` : ''}`));
   }
 
   private get shown(): boolean {
@@ -51,7 +52,7 @@ export class Journal {
   add(message: string, detail?: string): void {
     // Relu à chaque fois : une autre fenêtre a pu y écrire.
     const list = read();
-    const folder = [workspace.remote, workspace.root].filter(Boolean).join(' : ');
+    const folder = [workspace.remote, workspace.root].filter(Boolean).join(tr` : `);
     const text = message.slice(0, MAX_TEXT);
     const [last] = list;
     if (last?.message === text && last.folder === folder) Object.assign(last, { time: Date.now(), count: last.count + 1 });
@@ -83,7 +84,7 @@ export class Journal {
     this.onChange();
   }
 
-  private text = (e: Entry) => [`${new Date(e.time).toLocaleString('fr')}${e.count > 1 ? ` (${e.count} fois)` : ''}${e.folder ? ` — ${e.folder}` : ''}`, e.message, e.detail].filter(Boolean).join('\n');
+  private text = (e: Entry) => [`${new Date(e.time).toLocaleString(formatLocale())}${e.count > 1 ? tr` (${e.count} fois)` : ''}${e.folder ? ` — ${e.folder}` : ''}`, e.message, e.detail].filter(Boolean).join('\n');
 
   copyAll(): void {
     void this.copy(read().map(this.text).join('\n\n'));
@@ -91,7 +92,7 @@ export class Journal {
 
   private async copy(text: string): Promise<void> {
     await navigator.clipboard.writeText(text);
-    toast('Copié');
+    toast(tr`Copié`);
   }
 
   private render(): void {
@@ -100,13 +101,13 @@ export class Journal {
     this.element.replaceChildren(...(list.length ? list.map((e) => {
       const date = new Date(e.time);
       return h('div', { class: 'journal-row' },
-        h('time', { title: date.toLocaleString('fr') }, date.toDateString() === today ? date.toLocaleTimeString('fr') : date.toLocaleString('fr', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })),
+        h('time', { title: date.toLocaleString(formatLocale()) }, date.toDateString() === today ? date.toLocaleTimeString(formatLocale()) : date.toLocaleString(formatLocale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })),
         h('div', {},
           h('span', {}, e.message),
-          e.count > 1 && h('small', {}, ` ${e.count} fois`),
+          e.count > 1 && h('small', {}, tr` ${e.count} fois`),
           e.folder && h('small', { class: 'journal-folder' }, e.folder),
-          e.detail && h('details', {}, h('summary', {}, 'Détail'), h('pre', {}, e.detail))),
-        iconButton('copy', 'Copier cette erreur', () => void this.copy(this.text(e))));
-    }) : [h('p', { class: 'hint' }, 'Aucune erreur enregistrée.')]));
+          e.detail && h('details', {}, h('summary', {}, tr`Détail`), h('pre', {}, e.detail))),
+        iconButton('copy', tr`Copier cette erreur`, () => void this.copy(this.text(e))));
+    }) : [h('p', { class: 'hint' }, tr`Aucune erreur enregistrée.`)]));
   }
 }

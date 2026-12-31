@@ -4,6 +4,7 @@ import type { Container, ContainerAction, ContainerPort, Task } from '../shared/
 import { exec, type ExecResult } from './exec';
 import { basename, slash, WINDOWS } from './paths';
 import { which } from './which';
+import { tr } from '../shared/i18n';
 
 const COMPOSE_DIR = 'com.docker.compose.project.working_dir';
 /**
@@ -26,7 +27,7 @@ export interface Engine {
 /** Commande d'un réglage : un texte, ou la liste de ses mots. Elle est lancée sans shell. */
 export function commandWords(value: unknown, key: string): string[] {
   const words = typeof value === 'string' ? splitArgs(value) : value;
-  if (!Array.isArray(words) || !words.every((w) => typeof w === 'string')) throw new Error(`Réglages : « ${key} » doit être une commande, ou la liste de ses mots`);
+  if (!Array.isArray(words) || !words.every((w) => typeof w === 'string')) throw new Error(tr`Réglages : « ${key} » doit être une commande, ou la liste de ses mots`);
   return words;
 }
 
@@ -41,7 +42,7 @@ export async function docker({ argv: [program, ...first], auto }: Engine, args: 
   try {
     return await exec(program, [...first, ...args], { signal, onStdout });
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(auto ? 'Ni Docker ni Podman ne sont installés sur cette machine' : `« ${program} », demandé par le réglage « containers », est introuvable sur cette machine`);
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(auto ? tr`Ni Docker ni Podman ne sont installés sur cette machine` : tr`« ${program} », demandé par le réglage « containers », est introuvable sur cette machine`);
     throw e;
   }
 }
@@ -55,8 +56,8 @@ export function namedAfter(...roots: string[]): (name: string) => boolean {
 
 function explain({ name }: Engine, { stderr }: ExecResult): string {
   const text = stderr.trim();
-  if (name === 'Docker' && /permission denied/i.test(text)) return `Votre compte n’a pas accès à Docker sur cette machine : il doit faire partie du groupe « docker ».\n${text}`;
-  return text || `${name} ne répond pas`;
+  if (name === 'Docker' && /permission denied/i.test(text)) return tr`Votre compte n’a pas accès à Docker sur cette machine : il doit faire partie du groupe « docker ».\n${text}`;
+  return text || tr`${name} ne répond pas`;
 }
 
 interface Health {
@@ -113,12 +114,12 @@ export async function containers(engine: Engine, ...roots: string[]): Promise<Co
 
 /** Un identifiant ne peut pas être pris pour une option, ni par le shell. */
 function checked(id: string): string {
-  if (!/^[a-f\d]{12,64}$/.test(id)) throw new Error(`Conteneur invalide : ${id}`);
+  if (!/^[a-f\d]{12,64}$/.test(id)) throw new Error(tr`Conteneur invalide : ${id}`);
   return id;
 }
 
 export async function containerDo(engine: Engine, id: string, action: ContainerAction): Promise<void> {
-  if (!['start', 'stop', 'restart', 'unpause'].includes(action)) throw new Error(`Action inconnue : ${action}`);
+  if (!['start', 'stop', 'restart', 'unpause'].includes(action)) throw new Error(tr`Action inconnue : ${action}`);
   const r = await docker(engine, [action, checked(id)]);
   if (r.code) throw new Error(explain(engine, r));
 }
@@ -129,8 +130,8 @@ export const programTask = (task: Pick<Task, 'name' | 'cwd' | 'container'>, argv
 
 /** Suit les journaux. `since` : date de départ, pour reprendre après un redémarrage sans répéter les précédents. */
 export function containerLogs(engine: Engine, root: string, id: string, times: boolean, since?: string): Task {
-  if (since && !/^[\d:.TZ+-]+$/.test(since)) throw new Error(`Date invalide : ${since}`);
-  return programTask({ name: 'Journaux', cwd: root }, [...engine.argv, 'logs', '-f', ...(times ? ['-t'] : []), ...(since ? ['--since', since] : ['--tail', String(TAIL)]), checked(id)]);
+  if (since && !/^[\d:.TZ+-]+$/.test(since)) throw new Error(tr`Date invalide : ${since}`);
+  return programTask({ name: tr`Journaux`, cwd: root }, [...engine.argv, 'logs', '-f', ...(times ? ['-t'] : []), ...(since ? ['--since', since] : ['--tail', String(TAIL)]), checked(id)]);
 }
 
 export function containerShell(engine: Engine, root: string, id: string, name: string): Task {
