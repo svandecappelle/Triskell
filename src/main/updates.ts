@@ -70,7 +70,7 @@ export function createUpdates(userData: string, emit: (state: UpdateState) => vo
     // Aucune version ignorée.
   }
 
-  let state: UpdateState = { current: app.getVersion(), status: 'none', automatic: kind !== 'link', needsPassword: kind === 'deb', percent: 0 };
+  let state: UpdateState = { current: app.getVersion(), status: 'none', automatic: kind !== 'link', needsPassword: kind === 'deb', closesToInstall: kind === 'nsis', percent: 0 };
   const set = (change: Partial<UpdateState>) => {
     state = { ...state, ...change };
     emit(state);
@@ -204,7 +204,8 @@ export function createUpdates(userData: string, emit: (state: UpdateState) => vo
         }
         installed = kind !== 'nsis';
         const done = await restart(() => {
-          if (kind === 'nsis') return (updater as NsisUpdater).quitAndInstall(true, true);
+          // Sans « silencieux » : l'installateur se montre pendant la copie, et rouvre Triskell (build/installer.nsh).
+          if (kind === 'nsis') return (updater as NsisUpdater).quitAndInstall(false);
           relaunch(appImage);
         });
         if (!done) set({ status: 'ready' });

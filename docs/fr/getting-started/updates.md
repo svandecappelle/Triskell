@@ -13,7 +13,7 @@ Triskell cherche une nouvelle version peu après son lancement, puis toutes les 
 |---|---|
 | AppImage | le fichier est remplacé sur place, en gardant son nom ; son dossier doit être modifiable |
 | `.deb` | installée par `apt-get`, après le mot de passe administrateur (`pkexec`) |
-| Installateur Windows | *pas encore essayée* |
+| Installateur Windows | Triskell se ferme, l'installateur affiche une barre animée pendant la copie, qui peut durer plusieurs minutes, puis Triskell se rouvre tout seul ; Windows demande une autorisation si Triskell est installé pour tous les utilisateurs |
 | `.zip` Windows, ou cas où le remplacement est impossible | lien vers la page de téléchargement |
 | Depuis les sources | aucune : `git pull`, puis `npm start` |
 
