@@ -8,7 +8,7 @@ use Cwd ();
 use File::Spec ();
 use Scalar::Util ();
 
-our (@refs, %want, $r);
+our (@refs, %want, $r, %hits, $die);
 my $LIMIT = 500;
 
 { my $old = select(STDOUT); $| = 1; select($old); }
@@ -215,6 +215,49 @@ sub set {
         goto &$orig;
     };
 }
+# ---- passages et messages, appelés dans la condition d'un point d'arrêt ----
+sub hit {
+    my ($op, $count, $condition) = @_;
+    my $n = ++$hits{ join "\0", $DB::filename, $DB::line, $op, $count, $condition };
+    return $op eq '==' ? $n == $count : $op eq '>=' ? $n >= $count : $op eq '<=' ? $n <= $count
+        : $op eq '>' ? $n > $count : $op eq '<' ? $n < $count : $n % $count == 0;
+}
+sub shown {
+    my ($values, $error) = @_;
+    if ($error) { ($error) = split /\n/, $error; $error =~ s/ at \(eval \d+\).*//; return "<$error>" }
+    return join ' ', map { !defined $_ ? 'undef' : ref $_ ? (describe(\$_))[0] : $_ } @$values;
+}
+sub note { print {$DB::OUT} "\x03" . json({ log => join '', @_ }) . "\x02"; return 0 }
+
+# ---- exceptions ----
+sub exceptions {
+    my ($which) = @_;
+    # Posé seulement s'il sert ; un programme qui a son propre $SIG{__DIE__} le remplace.
+    $SIG{__DIE__} = \&DB::triskell_died if $which && !defined $die;
+    $die = $which if $which || defined $die;
+    reply([]);
+}
+{
+    # Dans ce paquet, le débogueur ne s'arrête pas ; « goto » lui montre la ligne fautive, comme s'il y avait été appelé.
+    package DB;
+    # Le gestionnaire du débogueur, qui ajoute la pile au message.
+    my $previous = $SIG{__DIE__};
+    *DB::triskell_died = sub {
+        my $wanted = $die && defined $^S && ($die eq 'die' || !$^S);
+        # Une expression évaluée pendant un arrêt n'arrête rien.
+        for (my $i = 0; $wanted && (my @c = caller $i); $i++) { $wanted = 0 if $c[3] eq 'DB::DB' }
+        if ($wanted) {
+            my $message = "$_[0]";
+            $message =~ s/\s+\z//;
+            print {$DB::OUT} "\x03" . Triskell::DB::json({ died => $message }) . "\x02";
+            $DB::single = 1;
+            @_ = ();
+            goto &DB::DB;
+        }
+        goto &$previous if ref $previous eq 'CODE' && defined &$previous;
+    };
+}
+
 sub result {
     my ($v) = @_;
     my @list = @$v;

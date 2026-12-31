@@ -250,7 +250,9 @@ export interface Session {
   }[];
   active?: string;
   split?: { active?: string; focused: boolean; ratio: number };
-  breakpoints: { path: string; line: number; condition?: string }[];
+  breakpoints: { path: string; line: number; condition?: string; hitCondition?: string; logMessage?: string }[];
+  /** Exceptions choisies pour le débogage, par langage ; absent : celles par défaut. */
+  exceptions?: Record<string, string[]>;
   /** Langages choisis à la main, par fichier, même fermé. */
   languages?: Record<string, string>;
 }

@@ -3980,6 +3980,77 @@ else csv([['requete'], [sql]]);
     expect(errors).toEqual([]);
   });
 
+  test('points d’arrêt : condition, passages, message et exceptions, gardés à la réouverture', async (ctx) => {
+    const root = project();
+    const first = await launch(ctx, root);
+    let { page } = first;
+    const file = join(root, 'main.go');
+    const breakpoints = () => page.evaluate((p) => ((window as any).__triskell.editors.breakpoints.get(p) ?? []).map(({ line, condition, hitCondition, logMessage }: any) => [line, condition ?? '', hitCondition ?? '', logMessage ?? ''].join('|')) as string[], file);
+    const boxes = () => page.locator('.exception').evaluateAll((all) => all.map((l) => `${l.querySelector('input')!.checked ? '☑' : '☐'} ${l.textContent}`));
+    /** Clic droit dans la marge, choix, saisie. */
+    const edit = async (line: number, choice: string, text?: string) => {
+      // Monaco redessine ses lignes : l'une d'elles peut partir entre la recherche et la mesure.
+      const box = (query: string) => until(() => page.locator(query).first().boundingBox({ timeout: 1000 }).catch(() => null), query);
+      const row = await box(`.editor-group .margin-view-overlays .line-numbers:text-is("${line}")`);
+      const margin = await box('.editor-group .glyph-margin');
+      await page.mouse.click(margin.x + margin.width / 2, row.y + row.height / 2, { button: 'right' });
+      await page.locator('.pick-item', { hasText: choice }).click();
+      if (text === undefined) return;
+      await page.locator('.pick input').fill(text);
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.pick', { state: 'detached' });
+    };
+    await openFile(page, 'main.go');
+    await page.click('.activity [title="Débogage"]');
+    // Une saisie que les débogueurs ne comprendraient pas est refusée, sans rien poser.
+    await edit(5, 'N-ième passage', 'trois');
+    await page.waitForSelector('.toast:has-text("« trois »")');
+    expect(await breakpoints()).toEqual([]);
+    await edit(5, 'N-ième passage', '>=3');
+    await edit(5, 'S’arrêter si', 'a > 1');
+    await edit(6, 'Écrire un message', 'a vaut {a}');
+    await edit(7, 'S’arrêter si', 'b == 2');
+    expect(await breakpoints()).toEqual(['5|a > 1|>=3|', '6|||a vaut {a}', '7|b == 2||']);
+    // Une saisie vidée retire la règle, « Toujours » les retire toutes ; Échap ne change rien.
+    await edit(7, 'S’arrêter si', '');
+    await edit(5, 'Toujours s’arrêter');
+    await until(async () => (await breakpoints()).join() === '5|||,6|||a vaut {a},7|||', 'règles retirées');
+    await edit(5, 'S’arrêter si', 'a > 1');
+    await edit(5, 'N-ième passage');
+    await page.locator('.pick input').press('Escape');
+    expect((await breakpoints())[0]).toBe('5|a > 1||');
+    const shapes = () => Promise.all(['.bp-condition', '.bp-log', '.bp:not(.bp-condition):not(.bp-log):not(.bp-hint)'].map((q) => page.locator(q).count()));
+    expect(await shapes()).toEqual([1, 1, 1]);
+    await page.locator('.view:not([hidden]) .row:has-text("main.go:5"):has-text("si a > 1")').waitFor();
+    await page.locator('.view:not([hidden]) .row:has-text("main.go:6"):has-text("écrit « a vaut {a} »")').waitFor();
+
+    // Les exceptions suivent le langage du fichier affiché.
+    expect(await boxes()).toEqual(['☑ Panic non rattrapé', '☑ Erreur fatale de Go']);
+    await openFile(page, 'app.py');
+    const python = ['☑ Toutes, même rattrapées', '☐ Non rattrapées par votre code', '☐ Celles qui arrêtent le programme'];
+    await until(async () => (await boxes()).length === 3, 'exceptions de Python');
+    await page.locator('.exception:has-text("même rattrapées")').click();
+    await page.locator('.exception:has-text("arrêtent le programme")').click();
+    expect(await boxes()).toEqual(python);
+    await openFile(page, 'main.go');
+    await until(async () => (await boxes()).length === 2, 'exceptions de Go');
+    await openFile(page, 'app.py');
+    await until(async () => (await boxes()).join() === python.join(), 'choix gardé');
+    await first.shot('points-d-arret');
+    expect(first.errors).toEqual([]);
+
+    const sessions = join(first.home, 'sessions');
+    // Sans « .new », renommé pendant la lecture.
+    await until(() => existsSync(sessions) && readdirSync(sessions).some((f) => f.endsWith('.json') && /"python":\["raised"\]/.test(readFileSync(join(sessions, f), 'utf8'))), 'session enregistrée');
+    await crash(first.app);
+    const second = await launch(ctx, root, { home: first.home });
+    ({ page } = second);
+    await until(async () => (await breakpoints()).join() === '5|a > 1||,6|||a vaut {a},7|||', 'points d’arrêt repris');
+    await page.click('.activity [title="Débogage"]');
+    await until(async () => (await boxes()).join() === python.join(), 'exceptions reprises');
+    expect(second.errors).toEqual([]);
+  });
+
   test.skipIf(!PYTEST_PATH)('boutons au-dessus des tests Python : classe, test paramétré, fichier entier', async (ctx) => {
     const root = project();
     writeFileSync(join(root, 'test_app.py'), 'import pytest\n\n\nclass TestCas:\n    def test_a(self):\n        assert True\n\n\n@pytest.mark.parametrize("n", [1, 2])\ndef test_param(n):\n    assert n == 1\n');

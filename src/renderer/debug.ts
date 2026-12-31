@@ -1,5 +1,5 @@
 import type { DebugProtocol as P } from '@vscode/debugprotocol';
-import { DapClient, type DebugState } from '../shared/dap';
+import { chosenExceptions, DapClient, type DebugState, describeRule, EXCEPTIONS } from '../shared/dap';
 import { testCommand } from '../shared/test-command';
 import { splitArgs } from '../shared/text';
 import type { LaunchConfig, Task, TestItem } from '../shared/types';
@@ -29,7 +29,9 @@ export class DebugView {
   private readonly args = h('input', { type: 'text', placeholder: tr`Arguments du programme`, ariaLabel: tr`Arguments du programme`, spellcheck: false });
   private readonly controls = h('div', { class: 'debug-controls' });
   private readonly body = h('div', { class: 'scroll' });
-  private session?: { client: DapClient; id: number };
+  private session?: { client: DapClient; id: number; language: string };
+  /** Langage dont la vue montre les exceptions. */
+  private shownLanguage?: string;
   private early: { id: number; msg: any }[] = [];
   private frames: P.StackFrame[] = [];
   private frameId?: number;
@@ -54,6 +56,7 @@ export class DebugView {
       if (s) void s.client.syncBreakpoints(path).catch(() => {});
       void this.render();
     };
+    this.config.addEventListener('change', () => this.languageChanged());
     void this.render();
   }
 
@@ -68,6 +71,19 @@ export class DebugView {
     this.config.replaceChildren(h('option', { value: '' }, tr`Fichier actif`), ...this.launches.map(({ at, config }, i) => h('option', { value: String(i) }, named(at, config.name))));
     const same = this.launches.findIndex(({ at, config }) => old && at === old.at && config.name === old.config.name);
     this.config.value = same < 0 ? '' : String(same);
+    this.languageChanged();
+  }
+
+  /** Langage de la session, sinon celui que lancerait F5. */
+  private get language(): string | undefined {
+    if (this.session) return this.session.language;
+    if (this.config.value !== '') return this.launches[Number(this.config.value)]?.config.language;
+    const { path } = this.editors;
+    return (path && languageOf(path)) || undefined;
+  }
+  /** Un autre fichier est affiché, ou une autre configuration choisie. */
+  languageChanged(): void {
+    if (this.language !== this.shownLanguage) void this.render();
   }
 
   /** Ce que lancent F5 et Ctrl+F5, et le projet `at` où le faire. */
@@ -159,8 +175,8 @@ export class DebugView {
         this.editors.renderBreakpoints();
         void this.render();
       },
-    }, onWindows() ? withSlashes : undefined);
-    this.session = { client, id };
+    }, onWindows() ? withSlashes : undefined, this.editors.exceptions);
+    this.session = { client, id, language: adapter };
     void this.render();
     for (const m of this.early.splice(0)) if (m.id === id) void client.receive(m.msg);
     try {
@@ -269,8 +285,26 @@ export class DebugView {
     const all = [...this.editors.breakpoints].flatMap(([path, list]) => list.map((b) => ({ path, ...b })));
     parts.push(h('div', {}, h('div', { class: 'group' }, tr`Points d’arrêt`),
       ...(all.length ? all.map((b) => h('div', { class: 'row', tabIndex: 0, onclick: () => void attempt(() => this.editors.open(b.path, { line: b.line })) },
-        icon('circle-filled', 't-failed'), h('span', {}, `${basename(b.path)}:${b.line}`), h('small', {}, b.condition ?? ''))) : [h('p', { class: 'hint' }, tr`Cliquez dans la marge ou appuyez sur F9.`)])));
+        icon(b.logMessage ? 'comment' : 'circle-filled', 't-failed'), h('span', {}, `${basename(b.path)}:${b.line}`), h('small', { title: describeRule(b) }, describeRule(b)))) : [h('p', { class: 'hint' }, tr`Cliquez dans la marge ou appuyez sur F9.`)])));
+    parts.push(...this.exceptionSection());
     this.body.replaceChildren(...parts);
+  }
+
+  /** Sur quelles exceptions s'arrêter ; le choix vaut aussitôt, et pour les lancements suivants. */
+  private exceptionSection(): HTMLElement[] {
+    const language = (this.shownLanguage = this.language);
+    const filters = language ? EXCEPTIONS[language] : undefined;
+    if (!language || !filters) return [];
+    const chosen = chosenExceptions(this.editors.exceptions, language);
+    return [h('div', {}, h('div', { class: 'group' }, tr`S’arrêter sur les exceptions`), ...filters.map((f) => {
+      const box = h('input', { type: 'checkbox', checked: chosen.includes(f.id), onchange: () => {
+        const now = chosenExceptions(this.editors.exceptions, language);
+        this.editors.exceptions.set(language, box.checked ? [...now, f.id] : now.filter((id) => id !== f.id));
+        this.editors.onSession();
+        void attempt(() => this.session?.client.syncExceptions());
+      } });
+      return h('label', { class: 'exception' }, box, f.label);
+    }))];
   }
 
   private async watchSection(client?: DapClient): Promise<HTMLElement> {

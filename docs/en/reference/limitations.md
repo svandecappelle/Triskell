@@ -11,6 +11,6 @@ description: "What Triskell cannot do yet, language by language and tool by tool
 - HTTP requests: no environments (`http-client.env.json`), `{% … %}` scripts or proxy. Reusing a value from a response, or accepting a self-signed or company certificate, requires a `.hurl` file.
 - `.hurl` files: no `xpath`, no `certificate`, and no proxy, client certificate or output options; no `repeat` either.
 - SSH: Linux servers only. Without Node.js 22 on the server, it must be an x86-64 with glibc 2.28 or later (Debian 10, RHEL 8, Ubuntu 20.04). No automatic port forwarding: use the **Ports** button or, on Linux, `LocalForward` in `~/.ssh/config`.
-- Perl: expressions are evaluated in the function at the top of the stack; a breakpoint added while the program runs takes effect at the next stop; standard input is not read while debugging.
+- Perl: expressions are evaluated in the function at the top of the stack; a breakpoint added while the program runs takes effect at the next stop; a program that installs its own `$SIG{__DIE__}` no longer stops on exceptions; standard input is not read while debugging.
 - Go without gopls: quick fixes limited to imports; packages of a dependency missing from the machine are not offered; a package cannot be renamed; files reserved for another platform are reported, not changed.
 - Perl, references and renaming: the code is read, not run. A call on an object of unknown class or a name built at run time is reported, to be checked. A package or a `has` attribute cannot be renamed.

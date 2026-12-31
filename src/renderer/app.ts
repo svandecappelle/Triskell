@@ -179,6 +179,7 @@ editors.onActive = (path) => {
   updateCursor();
   showBranch();
   lsp.publishState();
+  debug.languageChanged();
   if (path) void api.fileShown(path);
 };
 editors.onSaved = (path) => {
