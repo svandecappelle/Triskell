@@ -1577,6 +1577,97 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
+  test('fichier en Latin-1 : enregistrement, caractère absent, conversion, remplacement, renommage, session', async (ctx) => {
+    const root = project();
+    const path = join(root, 'main.pl');
+    const lib = join(root, 'lib', 'Calc.pm');
+    const latin = (text: string) => Buffer.from(text, 'latin1');
+    writeFileSync(path, latin(readFileSync(path, 'utf8').replace('"perl"', '"été"')));
+    writeFileSync(lib, latin(readFileSync(lib, 'utf8')));
+    const first = await launch(ctx, root);
+    let { page } = first;
+    const encoding = () => page.locator('.status button[title^="Encodage du fichier"]').textContent();
+    const answer = (response: number) => first.app.evaluate(({ dialog }, r) => {
+      dialog.showMessageBox = (async (...a: any[]) => ((globalThis as any).question = a.at(-1).message, { response: r, checkboxChecked: false })) as any;
+    }, response);
+    const type = async (line: number, column: number, text: string) => {
+      await cursor(page, line, column);
+      await page.keyboard.insertText(text);
+      await page.keyboard.press('Control+s');
+    };
+    await openFile(page, 'app.py');
+    expect(await encoding()).toBe('');
+    await openFile(page, 'main.pl');
+    expect(await encoding()).toBe('Windows-1252');
+    expect(await value(page)).toContain('"été"');
+    await type(7, 17, ' à 5 €');
+    await until(() => readFileSync(path).includes(Buffer.concat([latin('"été à 5 '), Buffer.from([0x80])])), 'enregistré en Windows-1252');
+    await first.shot('encodage');
+
+    // Un caractère que l'encodage n'a pas : rien n'est écrit sans accord.
+    const before = readFileSync(path);
+    await answer(1);
+    await type(7, 17, '→');
+    await until(() => first.app.evaluate(() => (globalThis as any).question?.includes('→')), 'question');
+    expect(readFileSync(path).equals(before)).toBe(true);
+    expect([await encoding(), await page.locator('.tab.active.dirty').count()]).toEqual(['Windows-1252', 1]);
+    await answer(0);
+    await page.keyboard.press('Control+s');
+    await until(() => readFileSync(path, 'utf8').includes('"été→ à 5 €"'), 'enregistré en UTF-8');
+    await until(async () => (await encoding()) === '', 'encodage oublié');
+
+    // Retour à Windows-1252 : refusé tant que ce caractère est là.
+    const choose = async (label: string) => {
+      void page.evaluate(() => void (window as any).__triskell.runCommand('editor.encoding'));
+      await page.waitForSelector('.pick-item.active:has-text("UTF-8")');
+      await page.fill('.pick input', label);
+      await page.keyboard.press('Enter');
+    };
+    await choose('Windows');
+    await page.waitForSelector('.toast.error:has-text("ligne 7")');
+    await cursor(page, 7, 18);
+    await page.keyboard.press('Backspace');
+    await choose('Windows');
+    await until(() => readFileSync(path).equals(before), 'de nouveau en Windows-1252');
+    expect(await encoding()).toBe('Windows-1252');
+
+    // Renommage dans un fichier fermé, lui aussi en Latin-1.
+    await ready(page, 'triskell-perl');
+    await cursor(page, 9, 20);
+    await page.keyboard.press('F2');
+    await page.fill('.rename-box input', 'plus');
+    await page.keyboard.press('Enter');
+    await until(async () => (await value(page)).includes('Calc::plus($i, 10)'), 'renommage');
+    await page.keyboard.press('Control+Shift+S');
+    await until(() => readFileSync(lib).includes('sub plus {'), 'module enregistré');
+    expect(readFileSync(lib).includes(latin('deep => "é"'))).toBe(true);
+
+    // Remplacement sur le disque : le fichier n'a rien en cours.
+    await page.keyboard.press('Control+Shift+h');
+    await page.waitForSelector('input[type=search]:focus');
+    await page.keyboard.type('à 5');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.search-hit');
+    await page.fill('[aria-label="Remplacer par"]', 'à 6 œufs, 5');
+    await page.locator('.search-hit').first().hover();
+    await page.locator('.search-hit').first().locator('[title="Remplacer"]').click();
+    await until(() => readFileSync(path).includes(Buffer.concat([latin('à 6 '), Buffer.from([0x9c]), latin('ufs, 5 '), Buffer.from([0x80])])), 'remplacé en Windows-1252');
+
+    // Texte non enregistré : il revient avec son encodage.
+    await openFile(page, 'main.pl');
+    await cursor(page, 7, 17);
+    await page.keyboard.insertText('ç');
+    await page.waitForTimeout(1500);
+    await first.app.close();
+    const second = await launch(ctx, root, { home: first.home });
+    page = second.page;
+    await until(async () => (await value(page)).includes('étéç'), 'texte retrouvé');
+    expect(await encoding()).toBe('Windows-1252');
+    await page.keyboard.press('Control+s');
+    await until(() => readFileSync(path).includes(latin('"étéç')), 'enregistré après reprise');
+    expect([...first.errors, ...second.errors]).toEqual([]);
+  });
+
   test('langage du fichier : choisi à la main, serveurs, lancement, session, nouveau fichier', async (ctx) => {
     const root = project();
     writeFileSync(join(root, 'outil'), 'import os\nprint("sortie-outil")\n');

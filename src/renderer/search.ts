@@ -196,10 +196,10 @@ export class SearchView {
       this.editors.edit(path, change(text).edits);
       return text;
     }
-    const { text, mtime } = disk ?? (await api.readFile(path));
+    const { text, mtime, encoding } = disk ?? (await api.readFile(path));
     const next = change(text).text;
     if (next !== text) {
-      await api.writeFile(path, next, mtime);
+      await api.writeFile(path, next, mtime, encoding);
       await this.editors.externalChange([path]);
     }
     return text;

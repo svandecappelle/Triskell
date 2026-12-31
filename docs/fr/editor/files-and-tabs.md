@@ -1,6 +1,6 @@
 ---
 title: "Fichiers et onglets"
-description: "Créer un fichier, retrouver les récents, partager l'éditeur, choisir le langage d'un fichier et reprendre sa session."
+description: "Créer un fichier, retrouver les récents, partager l'éditeur, choisir le langage et l'encodage d'un fichier et reprendre sa session."
 ---
 
 # Fichiers et onglets
@@ -29,6 +29,15 @@ Triskell devine le langage d'après le nom du fichier, ou sa première ligne (`#
 
 - Les couleurs, la complétion et les erreurs changent aussitôt. En Go, Python et Perl, exécuter, déboguer et poser des points d'arrêt suivent aussi ce choix.
 - Le choix vaut pour ce fichier seul et revient avec la session du dossier. **Détection automatique** l'annule.
+
+## Encodage d'un fichier
+
+Un fichier s'ouvre en UTF-8 ou, s'il n'en est pas, en Windows-1252, qui contient Latin-1 (ISO-8859-1). Il s'enregistre dans le même encodage, et ce que vous n'avez pas touché reste identique à l'octet près. La recherche, le remplacement, Git et le renommage Perl suivent.
+
+- La barre d'état affiche **Windows-1252** pour un tel fichier, et rien pour UTF-8.
+- **Changer d'encodage** : cliquez sur ce nom, ou **Édition > Encodage du fichier…**. Le fichier est enregistré aussitôt dans l'encodage choisi.
+- **Caractère absent de Windows-1252** (`→`, un emoji…) : à l'enregistrement, Triskell propose de passer le fichier en UTF-8, ou d'annuler.
+- Un fichier sans aucun accent est le même dans les deux encodages : Triskell le tient pour de l'UTF-8. Dans un projet en Latin-1, choisissez Windows-1252 avant d'y écrire un premier accent.
 
 ## Reprise de session
 

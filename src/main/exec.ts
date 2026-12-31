@@ -9,7 +9,9 @@ export interface ExecResult {
 export interface ExecOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
-  input?: string;
+  input?: string | Buffer;
+  /** De la sortie ; « latin1 » garde chaque octet, pour un texte dont on ignore l'encodage. */
+  encoding?: BufferEncoding;
   onStdout?: (text: string) => void;
   onStderr?: (text: string) => void;
   signal?: AbortSignal;
@@ -30,7 +32,7 @@ export function exec(command: string, args: string[], options: ExecOptions = {})
     if (WINDOWS && options.signal?.aborted) stop();
     let stdout = '';
     let stderr = '';
-    child.stdout!.setEncoding('utf8').on('data', (d: string) => {
+    child.stdout!.setEncoding(options.encoding ?? 'utf8').on('data', (d: string) => {
       stdout += d;
       options.onStdout?.(d);
     });

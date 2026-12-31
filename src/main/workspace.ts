@@ -10,6 +10,7 @@ import { sendHttp } from './http';
 import { runHurl } from './hurl';
 import { type HttpAnswer, parseHttp, requestAt } from '../shared/http';
 import { parseHurl } from '../shared/hurl';
+import type { Encoding } from '../shared/encoding';
 import type { SearchOptions, SearchResult } from '../shared/search';
 import { chain, commandLine, enter, withEnv } from '../shared/shell';
 import { quote } from '../shared/text';
@@ -150,7 +151,7 @@ export function createWorkspace(host: WorkspaceHost) {
       if (!everywhere().some((f) => files.isInside(f.root, p))) throw new Error(tr`Image hors des dossiers ouverts`);
       return files.readImage(p);
     },
-    writeFile: (path: string, text: string, expected?: number) => files.writeText(writable(path), text, expected),
+    writeFile: (path: string, text: string, expected?: number, encoding?: Encoding) => files.writeText(writable(path), text, expected, encoding),
     createEntry: (path: string, dir: boolean) => files.create(writable(path), dir),
     renameEntry: (from: string, to: string) => files.move(writable(from), writable(to)),
     trashEntry: (path: string) => host.trash(writable(path)),

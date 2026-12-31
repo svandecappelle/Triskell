@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitComparison, GitFile, GitHunk, GitLines, GitOperation, GitStash, GitStatus, GitVersion } from '../shared/types';
+import { missing } from '../shared/encoding';
+import { decode, encode } from './encoding';
 import { exec } from './exec';
 import { join, relative, slash } from './paths';
 import { tr } from '../shared/i18n';
@@ -15,10 +18,10 @@ function revision(value: string): string {
   return value;
 }
 
-async function git(cwd: string, args: string[], input?: string): Promise<string> {
+async function git(cwd: string, args: string[], input?: string | Buffer, encoding?: BufferEncoding): Promise<string> {
   // Un fichier nommé « *.py » ne désigne que lui. Sans chemin, rien à protéger, et « git stash » s'en trouverait faussé.
   const literal = args.includes('--') ? { GIT_LITERAL_PATHSPECS: '1' } : {};
-  const r = await exec('git', args, { cwd, input, env: { GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', LC_ALL: 'C.UTF-8', ...literal } });
+  const r = await exec('git', args, { cwd, input, encoding, env: { GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', LC_ALL: 'C.UTF-8', ...literal } });
   if (r.code !== 0) throw new Error(`${r.stdout}${r.stderr}`.trim() || tr`git ${args[0]} a échoué`);
   return r.stdout;
 }
@@ -250,8 +253,8 @@ export async function finish(root: string, action: 'continue' | 'abort'): Promis
 }
 /** Textes de la version actuelle et de la version entrante d'un fichier en conflit. */
 export async function versions(root: string, path: string): Promise<[string, string]> {
-  const [current, incoming] = await Promise.all([2, 3].map((n) => git(root, ['show', `:${n}:${path}`])));
-  if (`${current}${incoming}`.includes('\0')) throw new Error(tr`Fichier binaire : gardez une des deux versions avec les flèches`);
+  const [current, incoming] = await Promise.all([2, 3].map(async (n) => textOf(await git(root, ['show', `:${n}:${path}`], undefined, 'latin1'))));
+  if (current === null || incoming === null) throw new Error(tr`Fichier binaire : gardez une des deux versions avec les flèches`);
   return [current, incoming];
 }
 /** Garde entièrement une des deux versions d'un fichier en conflit, y compris si elle l'a supprimé. */
@@ -311,21 +314,25 @@ export async function stashShow(root: string, hash: string): Promise<GitChange[]
 }
 
 // ---- contenu et blocs ----
+/** Texte d'une sortie lue octet par octet, dans l'encodage qu'avait cette version du fichier ; null si elle est binaire. */
+const textOf = (raw: string): string | null => (raw.includes('\0') ? null : (decode(Buffer.from(raw, 'latin1'))?.text ?? null));
+
 /** Texte d'un fichier dans une révision, « HEAD » ou l'index (« ») ; vide s'il n'y est pas. */
 export async function content(root: string, rev: string, path: string): Promise<string> {
   const at = rev === '' || rev === 'HEAD' ? rev : revision(rev);
-  const r = await exec('git', ['show', `${at}:${path}`], { cwd: root });
-  if (r.stdout.includes('\0')) throw new Error(tr`Fichier binaire : comparaison impossible`);
-  return r.code === 0 ? r.stdout : '';
+  const r = await exec('git', ['show', `${at}:${path}`], { cwd: root, encoding: 'latin1' });
+  if (r.code !== 0) return '';
+  const text = textOf(r.stdout);
+  if (text === null) throw new Error(tr`Fichier binaire : comparaison impossible`);
+  return text;
 }
 
 interface Patch extends GitHunk {
+  /** Un caractère par octet : le fichier garde son encodage. */
   text: string;
 }
 async function patches(root: string, path: string, staged: boolean): Promise<Patch[]> {
-  const raw = await git(root, ['diff', ...(staged ? ['--cached'] : []), '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--', path]);
-  // Un texte qui n'est pas en UTF-8 serait abîmé par l'aller-retour.
-  if (raw.includes('\ufffd')) return [];
+  const raw = await git(root, ['diff', ...(staged ? ['--cached'] : []), '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--', path], undefined, 'latin1');
   const [head, ...hunks] = raw.split(/^(?=@@ )/m);
   // Création et suppression se traitent fichier par fichier.
   if (/^(new|deleted) file mode/m.test(head)) return [];
@@ -341,18 +348,21 @@ export const hunks = async (root: string, path: string, staged: boolean): Promis
 export async function applyHunk(root: string, path: string, staged: boolean, id: string, action: 'stage' | 'unstage' | 'discard'): Promise<void> {
   const patch = (await patches(root, path, staged)).find((p) => p.id === id);
   if (!patch) throw new Error(tr`Le fichier a changé depuis l’affichage : comparaison actualisée`);
-  await git(root, ['apply', '--unidiff-zero', '--whitespace=nowarn', ...{ stage: ['--cached'], unstage: ['--cached', '-R'], discard: ['-R'] }[action], '-'], patch.text);
+  await git(root, ['apply', '--unidiff-zero', '--whitespace=nowarn', ...{ stage: ['--cached'], unstage: ['--cached', '-R'], discard: ['-R'] }[action], '-'], Buffer.from(patch.text, 'latin1'));
 }
 
 /** Texte dans l'index, ou null si le fichier n'y est pas ou n'est pas du texte. */
 export async function base(root: string, path: string): Promise<string | null> {
-  const r = await exec('git', ['show', `:${path}`], { cwd: root });
-  return r.code === 0 && !r.stdout.includes('\0') ? r.stdout : null;
+  const r = await exec('git', ['show', `:${path}`], { cwd: root, encoding: 'latin1' });
+  return r.code === 0 ? textOf(r.stdout) : null;
 }
 
 /** Commit d'origine de chaque ligne du texte donné, enregistré ou non : `lines` renvoie à `commits`, `origins` donne son numéro dans ce commit. */
 export async function blame(root: string, path: string, text: string): Promise<{ commits: GitBlameCommit[]; lines: number[]; origins: number[] }> {
-  const raw = await git(root, ['-c', 'core.quotePath=false', 'blame', '--porcelain', '--contents', '-', '--', path], text);
+  // Comparé octet par octet : dans un autre encodage, chaque ligne accentuée passerait pour modifiée.
+  const encoding = await readFile(join(root, path)).then((data) => decode(data)?.encoding, () => undefined);
+  const input = encode(text, missing(text) ? undefined : encoding);
+  const raw = await git(root, ['-c', 'core.quotePath=false', 'blame', '--porcelain', '--contents', '-', '--', path], input);
   const commits: GitBlameCommit[] = [];
   const known = new Map<string, number>();
   const lines: number[] = [];

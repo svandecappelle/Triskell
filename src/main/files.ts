@@ -1,7 +1,9 @@
 import { mkdir, readdir, readFile, rename, stat, writeFile, access } from 'node:fs/promises';
 import { type FileHits, fingerprint, findHits, matcher, type SearchOptions, type SearchResult } from '../shared/search';
+import type { Encoding } from '../shared/encoding';
 import { imageType } from '../shared/markdown';
 import type { Entry, FileData } from '../shared/types';
+import { decode, encode } from './encoding';
 import { dirname, join, matchesGlob, relative, isAbsolute } from './paths';
 import { tr } from '../shared/i18n';
 
@@ -27,16 +29,9 @@ export async function readText(path: string): Promise<FileData> {
   const info = await stat(path);
   if (!info.isFile()) throw new Error(tr`Ce n’est pas un fichier`);
   if (info.size > MAX_SIZE) throw new Error(tr`Fichier trop volumineux (plus de 20 Mo)`);
-  const data = await readFile(path);
-  if (data.subarray(0, 8000).includes(0)) throw new Error(tr`Fichier binaire : affichage impossible`);
-  // Refuser plutôt que d'abîmer un fichier latin-1 à l'enregistrement.
-  let text: string;
-  try {
-    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
-  } catch {
-    throw new Error(tr`Encodage non pris en charge : seul UTF-8 est accepté`);
-  }
-  return { text, mtime: info.mtimeMs };
+  const decoded = decode(await readFile(path));
+  if (!decoded) throw new Error(tr`Fichier binaire : affichage impossible`);
+  return { ...decoded, mtime: info.mtimeMs };
 }
 
 /** Image sous forme d'adresse « data: », la seule que la page accepte en dehors des siennes ; passe aussi par SSH. */
@@ -50,12 +45,13 @@ export async function readImage(path: string): Promise<string> {
 }
 
 /** `expected` : date de la version connue de l'éditeur, pour ne pas écraser une modification externe. */
-export async function writeText(path: string, text: string, expected?: number): Promise<number> {
+export async function writeText(path: string, text: string, expected?: number, encoding?: Encoding): Promise<number> {
+  const data = encode(text, encoding);
   if (expected !== undefined) {
     const current = await stat(path).then((s) => s.mtimeMs, () => undefined);
     if (current !== undefined && current !== expected) throw new Error('CONFLICT');
   }
-  await writeFile(path, text);
+  await writeFile(path, data);
   return (await stat(path)).mtimeMs;
 }
 
@@ -141,8 +137,9 @@ export async function search(root: string, query: string, options: SearchOptions
       const info = await stat(path).catch(() => null);
       if (!info || info.size > 2 << 20) continue;
       const data = await readFile(path).catch(() => null);
-      if (!data || data.subarray(0, 8000).includes(0)) continue;
-      text = data.toString('utf8');
+      // Le même texte que dans l'éditeur : le remplacement en compare l'empreinte.
+      text = data ? decode(data)?.text : undefined;
+      if (text === undefined) continue;
     }
     const hits = findHits(text, re, limit + 1 - count);
     if (!hits.length) continue;

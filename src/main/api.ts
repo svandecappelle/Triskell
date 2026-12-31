@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import * as pty from 'node-pty';
 import { parseRemote, remoteUri, sshTarget } from '../shared/remote';
 import type { Language, FileData, Folder, Forward, Load, MainEvents, ServerPort, Session, Settings, Task } from '../shared/types';
+import type { Encoding } from '../shared/encoding';
 import type { Keymap } from '../shared/keymap';
 import type { CustomTheme } from '../shared/themes';
 import * as files from './files';
@@ -334,8 +335,8 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     async readFile(path: string): Promise<FileData> {
       return isUserSettings(path) ? files.readText(path) : folder.readFile(path);
     },
-    async writeFile(path: string, text: string, expected?: number): Promise<number> {
-      return isUserSettings(path) ? files.writeText(path, text, expected) : folder.writeFile(path, text, expected);
+    async writeFile(path: string, text: string, expected?: number, encoding?: Encoding): Promise<number> {
+      return isUserSettings(path) ? files.writeText(path, text, expected, encoding) : folder.writeFile(path, text, expected, encoding);
     },
     async confirm(message: string, detail: string, buttons: string[]): Promise<number> {
       const r = await dialog.showMessageBox(window, { type: 'warning', message, detail, buttons, defaultId: 0, cancelId: buttons.length - 1 });

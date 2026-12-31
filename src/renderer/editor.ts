@@ -3,8 +3,9 @@ import { KEYMAPS } from '../shared/keymap';
 import type { Breakpoints } from '../shared/dap';
 import { BUILTIN, COLOR_KEYS, SECRET_THEME, SYNTAX_KEYS } from '../shared/themes';
 import { parseConflicts } from '../shared/conflicts';
+import { type Encoding, isAscii, missing } from '../shared/encoding';
 import type { Edit } from '../shared/search';
-import type { Session } from '../shared/types';
+import type { FileData, Session } from '../shared/types';
 import { api, basename, chosenLanguages, folderOf, isAbsolute, isUntitled, languageOf, onWindows, pathOf, settingsOf, titleOf, untitled, withSlashes, workspace } from './context';
 import { type Doc, Group, isMarkdown, isReadOnly, previewKey, responseKey, type Tab } from './editor-group';
 import type { HttpRun } from './http';
@@ -476,8 +477,9 @@ export class EditorArea {
     return pending;
   }
 
-  private async createDoc(path: string, unsaved?: { text: string; mtime: number }): Promise<Doc> {
-    const { text, mtime } = await api.readFile(path).catch((e) => {
+  /** `unsaved`, `remembered` : texte et encodage gardés par la session. */
+  private async createDoc(path: string, unsaved?: { text: string; mtime: number }, remembered?: Encoding): Promise<Doc> {
+    const { text, mtime, encoding } = await api.readFile(path).catch((e): FileData => {
       if (unsaved) return { text: '', mtime: unsaved.mtime };
       throw e;
     });
@@ -485,7 +487,7 @@ export class EditorArea {
     let model = monaco.editor.getModel(uri);
     if (!model) model = this.createModel(uri, text);
     else if (model.getValue() !== text) model.setValue(text);
-    const doc: Doc = { path, model, saved: model.getAlternativeVersionId(), mtime, readOnly: isReadOnly(path) };
+    const doc: Doc = { path, model, saved: model.getAlternativeVersionId(), mtime, readOnly: isReadOnly(path), encoding: isAscii(text) ? remembered : encoding };
     model.onDidChangeContent(() => this.changed());
     if (unsaved && unsaved.text !== model.getValue()) {
       // Annuler (Ctrl+Z) ramène au texte du disque ; la date d'origine fait signaler un conflit s'il a changé entre-temps.
@@ -539,6 +541,7 @@ export class EditorArea {
           folder: doc.folder,
           // Un nouveau fichier n'existe que là, même vide.
           unsaved: first && (isUntitled(t.path) || this.isDirty(doc)) ? { text: doc.model.getValue(), mtime: doc.mtime } : undefined,
+          encoding: doc.encoding,
         };
       })),
       active: shown(this.groups[0]),
@@ -555,9 +558,9 @@ export class EditorArea {
     for (const { path, line, condition } of session.breakpoints) this.breakpoints.set(path, [...(this.breakpoints.get(path) ?? []), { line, condition }]);
     const [left] = this.groups;
     if (session.split) this.ratio = session.split.ratio;
-    for (const { path, side, view, unsaved, folder, preview } of session.tabs) {
+    for (const { path, side, view, unsaved, folder, preview, encoding } of session.tabs) {
       // Un fichier supprimé depuis ne revient que s'il portait du texte à sauver.
-      const doc = this.docs.get(path) ?? (isUntitled(path) ? this.createUntitled(path, unsaved?.text ?? '', folder) : await this.createDoc(path, unsaved).catch(() => undefined));
+      const doc = this.docs.get(path) ?? (isUntitled(path) ? this.createUntitled(path, unsaved?.text ?? '', folder) : await this.createDoc(path, unsaved, encoding).catch(() => undefined));
       if (!doc) continue;
       (side ? this.other() : left).add(preview ? { key: previewKey(path), path, preview: doc } : { key: path, path, doc, view: view as Tab['view'] });
       if (unsaved && this.isDirty(doc)) recovered.push(path);
@@ -682,29 +685,70 @@ export class EditorArea {
   }
 
   // ---- enregistrer et fermer ----
-  async save(doc = this.current.active?.doc ?? this.current.active?.preview): Promise<void> {
-    if (!doc || doc.readOnly) return;
-    if (isUntitled(doc.path)) return void (await this.saveNew(doc));
+  /** Faux si rien n'a été écrit : enregistrement refusé, ou abandonné par l'utilisateur. */
+  async save(doc = this.current.active?.doc ?? this.current.active?.preview): Promise<boolean> {
+    if (!doc || doc.readOnly) return false;
+    if (isUntitled(doc.path)) return !!(await this.saveNew(doc));
     const { model } = doc;
     // Aucun outil de mise en forme ne lit des marques de conflit.
     if (settingsOf(doc.path).formatOnSave && !parseConflicts(model.getLinesContent()).length) await this.formatter(model).catch((e) => toast(cleanError(e), 'error'));
+    let { encoding } = doc;
+    const lost = encoding && this.missing(doc);
+    if (lost) {
+      const choice = await api.confirm(
+        tr`« ${lost.char} » n’existe pas en Windows-1252`,
+        tr`« ${basename(doc.path)} » est dans cet encodage, et ce caractère est à la ligne ${lost.line}. UTF-8 les accepte tous, mais les programmes qui lisent ce fichier doivent s’y attendre.`,
+        [tr`Enregistrer en UTF-8`, tr`Annuler`],
+      );
+      if (choice !== 0) return false;
+      encoding = undefined;
+    }
     const version = model.getAlternativeVersionId();
     try {
-      doc.mtime = await api.writeFile(doc.path, model.getValue(), doc.mtime);
+      doc.mtime = await api.writeFile(doc.path, model.getValue(), doc.mtime, encoding);
     } catch (e) {
-      if (!cleanError(e).includes('CONFLICT')) return toast(cleanError(e), 'error');
+      if (!cleanError(e).includes('CONFLICT')) return toast(cleanError(e), 'error'), false;
       const choice = await api.confirm(
         tr`« ${basename(doc.path)} » a changé sur le disque`,
         tr`Le fichier a été modifié par un autre programme depuis son ouverture.`,
         [tr`Garder ma version`, tr`Prendre celle du disque`, tr`Annuler`],
       );
-      if (choice === 0) doc.mtime = await api.writeFile(doc.path, model.getValue());
-      else if (choice === 1) return void (await this.reload(doc));
-      else return;
+      if (choice === 0) doc.mtime = await api.writeFile(doc.path, model.getValue(), undefined, encoding);
+      else if (choice === 1) return await this.reload(doc), true;
+      else return false;
     }
     doc.saved = version;
+    doc.encoding = encoding;
     this.changed();
+    this.onCursor();
     this.onSaved(doc.path);
+    return true;
+  }
+
+  /** Premier caractère que l'encodage du fichier ne sait pas écrire. */
+  private missing({ model }: Doc): { char: string; line: number } | undefined {
+    const found = missing(model.getValue());
+    return found && { char: found.char, line: model.getPositionAt(found.index).lineNumber };
+  }
+
+  /** Encodage du fichier affiché ; absent si aucun ne l'est. */
+  get encoding(): { value?: Encoding } | undefined {
+    const doc = this.current.active?.doc;
+    return doc && { value: doc.encoding };
+  }
+
+  /** Enregistre aussitôt le fichier affiché dans un autre encodage. */
+  async setEncoding(encoding?: Encoding): Promise<void> {
+    const doc = this.current.active?.doc;
+    if (!doc || doc.encoding === encoding) return;
+    if (isUntitled(doc.path)) return toast(tr`Enregistrez d’abord ce fichier`, 'error');
+    if (doc.readOnly) return toast(tr`Ce fichier est hors des dossiers ouverts`, 'error');
+    const lost = encoding && this.missing(doc);
+    if (lost) return toast(tr`« ${lost.char} », ligne ${lost.line}, n’existe pas en Windows-1252`, 'error');
+    const before = doc.encoding;
+    doc.encoding = encoding;
+    if (!(await this.save(doc))) doc.encoding = before;
+    this.onCursor();
   }
 
   /** Demande où ranger un nouveau fichier, l'écrit, et met le vrai fichier à sa place. Rien si l'utilisateur renonce. */
@@ -841,6 +885,7 @@ export class EditorArea {
   private async replace(doc: Doc, path: string): Promise<Doc> {
     this.moveLanguage(doc.path, path);
     const next = await this.document(path);
+    if (isAscii(next.model.getValue())) next.encoding = doc.encoding;
     if (this.isDirty(doc)) next.model.setValue(doc.model.getValue());
     const tabs = this.groups.flatMap((g) => g.tabs.filter((t) => (t.doc ?? t.preview) === doc).map((tab) => ({ g, tab })));
     for (const { g, tab } of tabs) {
@@ -861,14 +906,17 @@ export class EditorArea {
   }
 
   private async reload(doc: Doc, onlyIfClean = false): Promise<void> {
-    const { text, mtime } = await api.readFile(doc.path);
+    const { text, mtime, encoding } = await api.readFile(doc.path);
     const { model } = doc;
     // L'utilisateur a pu taper pendant la lecture.
     if (model.isDisposed() || (onlyIfClean && this.isDirty(doc))) return;
     doc.mtime = mtime;
     if (model.getValue() !== text) model.pushEditOperations([], [{ range: model.getFullModelRange(), text }], () => null);
     doc.saved = model.getAlternativeVersionId();
+    // Sans accent, le fichier ne dit plus son encodage : garder celui qu'il avait.
+    if (!isAscii(text)) doc.encoding = encoding;
     this.changed();
+    this.onCursor();
   }
 
   /** Modifications externes : recharge les fichiers intacts, laisse les autres au contrôle de conflit. */
