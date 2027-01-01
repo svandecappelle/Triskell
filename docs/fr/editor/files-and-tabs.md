@@ -51,6 +51,7 @@ indent_size = 2
 - **Go** garde ses tabulations, comme `gofmt` ; seule leur largeur à l'écran suit.
 - Les fichiers `.editorconfig` des dossiers au-dessus comptent aussi, jusqu'à celui qui porte `root = true`. Une modification vaut aussitôt pour les fichiers ouverts, si elle a lieu dans un dossier ouvert.
 - **Mettre en forme** emploie ruff, perltidy ou gofmt, qui ont leur propre configuration.
+- **Mettre en forme la sélection** (Ctrl+K puis Ctrl+F, ou clic droit) laisse le reste du fichier tel quel ; sans sélection, seule la ligne du curseur compte. Ce qui va ensemble n'est pas coupé : toucher un import Go mal rangé trie les imports voisins, et ruff traite des instructions entières.
 
 ## Encodage d'un fichier
 

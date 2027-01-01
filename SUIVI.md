@@ -35,7 +35,8 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [x] **40. Débogage : points d’arrêt plus riches** : message sans arrêt, arrêt au N-ième passage, arrêt sur exception au choix.
 - [x] **41. `.editorconfig`** : indentation et fins de ligne demandées par le projet.
   - [ ] plus tard, si besoin : `charset`, espaces en fin de ligne et dernière ligne
-- [ ] **43. Mettre en forme la sélection seulement**, pour ne pas reformater un vieux fichier en entier.
+- [x] **43. Mettre en forme la sélection seulement**, pour ne pas reformater un vieux fichier en entier.
+  - [ ] essai avec un vrai perltidy
 - [ ] **45. Vue SQL : SQLite et MySQL**, en plus de PostgreSQL.
 
 ## Par langage
@@ -47,7 +48,9 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [ ] **21. Extraire une fonction ou une variable** à partir d'une sélection. *Délicat sans gopls.*
 - [ ] **26. Profilage Go** : lancer un test ou un benchmark avec `pprof`, et voir le temps passé en marge du code.
 - [ ] **27. Hiérarchie des appels** : qui appelle une fonction, et ce qu'elle appelle, en arbre.
-- [ ] **42. Aller à l’implémentation ou au type**, surtout pour les interfaces Go. *Avec gopls d’abord.*
+- [x] **42. Aller à l’implémentation ou au type**, surtout pour les interfaces Go : avec gopls, et en Python.
+  - [ ] essai avec un vrai gopls
+  - [ ] plus tard, si besoin : sans gopls
 - [ ] **44. Dépendances du projet** : créer un `.venv`, lancer `go mod tidy` ou installer un `cpanfile` depuis Triskell.
 
 ## Git et équipe
@@ -104,5 +107,5 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - Journal des erreurs, gardé d'un lancement à l'autre.
 - Raccourcis Neovim ou Emacs au choix.
 - Réglages globaux, y compris les commandes de test, que chaque projet peut redéfinir.
-- Windows sans WSL, essayé sous Wine seulement.
+- Windows sans WSL.
 - Un secret, à trouver.

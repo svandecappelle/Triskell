@@ -1039,6 +1039,7 @@ export class EditorArea {
 
   action(id: string): void {
     this.editor.focus();
-    void this.editor.getAction(id)?.run();
+    // « getAction » ne connaît pas les actions de navigation : définition, références, implémentation, type.
+    this.editor.trigger('triskell', id, null);
   }
 }

@@ -209,6 +209,7 @@ export const EN: Record<string, string> = {
   'Copier': 'Copy',
   'Coller': 'Paste',
   'Mettre en forme': 'Format',
+  'Mettre en forme la sélection': 'Format selection',
   'Renommer le symbole': 'Rename the symbol',
   'Langage du fichier…': 'File language…',
   'Encodage du fichier…': 'File encoding…',
@@ -222,6 +223,8 @@ export const EN: Record<string, string> = {
   'Rechercher dans le projet': 'Search in the project',
   'Remplacer dans le projet': 'Replace in the project',
   'Aller à la définition': 'Go to definition',
+  'Aller à l’implémentation': 'Go to implementation',
+  'Aller à la définition du type': 'Go to type definition',
   'Trouver les références': 'Find references',
   'Exécution': 'Run',
   'Exécuter le fichier': 'Run the file',
@@ -427,6 +430,8 @@ export const EN: Record<string, string> = {
   'Auteur inconnu pour cette ligne': 'Unknown author for this line',
   'Cette ligne n’est pas encore validée': 'This line is not committed yet',
   // src/renderer/app.ts
+  'Mettre en forme la sélection (Ctrl+K Ctrl+F)': 'Format selection (Ctrl+K Ctrl+F)',
+  'Indisponible pour ce langage': 'Not available for this language',
   'Explorateur': 'Explorer',
   'Recherche (Ctrl+Maj+F)': 'Search (Ctrl+Shift+F)',
   'Vues': 'Views',
@@ -1050,6 +1055,7 @@ export const EN: Record<string, string> = {
   'terminé à {0}, en {1} s': 'finished at {0}, in {1} s',
   'Création ou déplacement de fichier demandé par le serveur : non pris en charge': 'File creation or move requested by the server: not supported',
   '{0} fichiers modifiés, à enregistrer (Ctrl+Maj+S)': '{0} files changed, to be saved (Ctrl+Shift+S)',
+  'Aller à l’implémentation ou au type demande gopls : ajoutez-le depuis « Outils de langage »': 'Going to the implementation or the type needs gopls: add it from “Language tools”',
   'Renommage indisponible pour ce langage': 'Renaming is not available for this language',
   '(anonyme)': '(anonymous)',
   // src/renderer/markdown.ts

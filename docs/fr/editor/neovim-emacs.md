@@ -15,9 +15,9 @@ C'est une émulation de Vim ([monaco-vim](https://github.com/brijeshb42/monaco-v
 | Raccourci | Action |
 |---|---|
 | `:w` `:q` `:q!` `:wq` `:qa` `:e fichier` `:vs` `:only` `:bn` `:ls` | enregistrer, fermer l'onglet, ouvrir, partager, onglets |
-| `gd` `grr` `gri` `grn` `gra` `K` `gO` | définition, références, implémentations, renommer, corrections, aide, symboles |
+| `gd` `grr` `gri` `grt` `grn` `gra` `K` `gO` | définition, références, implémentations, type, renommer, corrections, aide, symboles |
 | `]d` `[d` / `]c` `[c` | problème / modification Git suivants et précédents |
-| `gcc`, `gc` (visuel) / `"+y`, `"+p` | commenter / presse-papiers du système |
+| `gcc`, `gc` (visuel) / `gq` (visuel) / `"+y`, `"+p` | commenter / mettre en forme la sélection / presse-papiers du système |
 | Ctrl+O, Ctrl+I / Ctrl+W puis `v` `h` `l` `w` `c` `o` | revenir, avancer, d'un fichier à l'autre / côtés de l'éditeur |
 
 Seuls Ctrl+O et Ctrl+W sont repris à Triskell (et Ctrl+N, Ctrl+P en insertion, pour la complétion) : Ctrl+P et Ctrl+S gardent leur rôle.
@@ -33,6 +33,7 @@ Ce mode couvre l'essentiel ; `M-` est la touche Alt.
 | `C-SPC` `C-w` `M-w` `C-k` `C-y` `M-y` | marque, couper, copier, couper la fin de ligne, coller, texte précédent |
 | `C-s` `C-r` `M-%` | rechercher (Entrée s'arrête, `C-g` revient au départ), remplacer |
 | `M-.` `M-,` `M-?` `M-g g` `M-g n` `M-;` `M-/` | définition, retour, références, ligne, problème suivant, commenter, compléter |
+| `C-M-\` | mettre en forme la sélection |
 | `M-x` / `C-u 8` ou `M-8` / `C-g` | toutes les commandes / argument numérique / abandonner |
 
 Ctrl+X y est un préfixe et Ctrl+V descend d'une page : pour couper et coller, `C-w` et `C-y`. Ctrl+C copie toujours.

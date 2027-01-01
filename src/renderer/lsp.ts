@@ -1,6 +1,7 @@
 /** Relie les serveurs de langage aux fournisseurs Monaco. */
 import * as monaco from 'monaco-editor';
 import type * as lsp from 'vscode-languageserver-protocol';
+import { applyEdits, formatLines } from '../shared/format-range';
 import { RpcClient } from '../shared/rpc';
 import type { LspServer } from '../shared/types';
 import { activeFolder, api, basename, chosenLanguages, folderOf, named, on, pathOf, trustedFolders, workspace } from './context';
@@ -60,9 +61,12 @@ const CAPABILITIES: lsp.ClientCapabilities = {
     hover: { contentFormat: ['markdown', 'plaintext'] },
     signatureHelp: { signatureInformation: { documentationFormat: ['markdown', 'plaintext'], parameterInformation: { labelOffsetSupport: true } } },
     definition: {},
+    implementation: {},
+    typeDefinition: {},
     references: {},
     rename: { prepareSupport: false },
     formatting: {},
+    rangeFormatting: {},
     documentSymbol: { hierarchicalDocumentSymbolSupport: true, symbolKind: { valueSet: symbolKinds as any } },
     codeAction: {
       codeActionLiteralSupport: { codeActionKind: { valueSet: ['quickfix', 'refactor', 'source', 'source.organizeImports'] } },
@@ -104,6 +108,8 @@ interface Project {
   failed?: boolean;
 }
 const LANGUAGES = new Set(['go', 'python', 'perl']);
+/** Langages où aller à l'implémentation et au type : PerlNavigator ne propose ni l'un ni l'autre. */
+export const BEYOND = new Set(['go', 'python']);
 
 export class LanguageClients {
   onState: (states: ServerState[]) => void = () => {};
@@ -139,6 +145,8 @@ export class LanguageClients {
       void this.runCodeAction(clientId, action).catch((e) => toast(cleanError(e), 'error'));
     });
     for (const language of LANGUAGES) this.register(language);
+    // Monaco donne aussi Ctrl+F12 à la définition, qui a déjà F12.
+    monaco.editor.addKeybindingRule({ keybinding: monaco.KeyMod.CtrlCmd | monaco.KeyCode.F12, command: '-editor.action.revealDefinition' });
   }
 
   /** Arrête tout, sans relancer. */
@@ -467,6 +475,26 @@ export class LanguageClients {
     return out.filter((l) => loaded.has(l.uri.toString()));
   }
 
+  private async beyond(model: monaco.editor.ITextModel, position: monaco.IPosition, what: 'implementation' | 'typeDefinition', token: monaco.CancellationToken): Promise<monaco.languages.Location[]> {
+    const [client] = this.for(model, `${what}Provider`);
+    if (!client && this.clients.some((c) => c.server.id === 'triskell-go' && c.versions.has(uriOf(model)))) toast(tr`Aller à l’implémentation ou au type demande gopls : ajoutez-le depuis « Outils de langage »`, 'error');
+    return this.locations(await this.ask<any>(client, `textDocument/${what}`, { textDocument: { uri: uriOf(model) }, position: toPosition(position) }, token));
+  }
+
+  /** Mise en forme des lignes choisies. */
+  private async formatRange(model: monaco.editor.ITextModel, range: monaco.Range, options: monaco.languages.FormattingOptions, token: monaco.CancellationToken): Promise<monaco.languages.TextEdit[]> {
+    const textDocument = { uri: uriOf(model) };
+    const [able] = this.for(model, 'documentRangeFormattingProvider');
+    if (able) return ((await this.ask<lsp.TextEdit[]>(able, 'textDocument/rangeFormatting', { textDocument, range: toRange(range), options }, token)) ?? []).map(fromEdit);
+    // gofmt, avec ou sans gopls, ne traite que le fichier entier : n'en garder que ce qui touche la sélection.
+    const before = model.getLinesContent();
+    const edits = await this.ask<lsp.TextEdit[]>(this.for(model, 'documentFormattingProvider')[0], 'textDocument/formatting', { textDocument, options }, token);
+    if (!edits?.length || token.isCancellationRequested) return [];
+    // Une sélection qui s'arrête au début d'une ligne ne comprend pas cette ligne.
+    const last = range.endColumn === 1 && range.endLineNumber > range.startLineNumber ? range.endLineNumber - 1 : range.endLineNumber;
+    return formatLines(before, applyEdits(before, edits), range.startLineNumber - 1, last - 1).map(fromEdit);
+  }
+
   private register(language: string): void {
     const at = (model: monaco.editor.ITextModel, position: monaco.IPosition) => ({ textDocument: { uri: uriOf(model) }, position: toPosition(position) });
     const L = monaco.languages;
@@ -557,6 +585,10 @@ export class LanguageClients {
         provideDefinition: async (model, position, token) =>
           this.locations(await this.ask<any>(this.for(model, 'definitionProvider')[0], 'textDocument/definition', at(model, position), token)),
       }),
+      ...(!BEYOND.has(language) ? [] : [
+        L.registerImplementationProvider(language, { provideImplementation: (model, position, token) => this.beyond(model, position, 'implementation', token) }),
+        L.registerTypeDefinitionProvider(language, { provideTypeDefinition: (model, position, token) => this.beyond(model, position, 'typeDefinition', token) }),
+      ]),
       L.registerReferenceProvider(language, {
         provideReferences: async (model, position, context, token) =>
           this.locations(await this.ask<any>(this.for(model, 'referencesProvider')[0], 'textDocument/references', { ...at(model, position), context }, token)),
@@ -579,6 +611,9 @@ export class LanguageClients {
       L.registerDocumentFormattingEditProvider(language, {
         provideDocumentFormattingEdits: async (model, options, token) =>
           ((await this.ask<lsp.TextEdit[]>(this.for(model, 'documentFormattingProvider')[0], 'textDocument/formatting', { textDocument: { uri: uriOf(model) }, options }, token)) ?? []).map(fromEdit),
+      }),
+      L.registerDocumentRangeFormattingEditProvider(language, {
+        provideDocumentRangeFormattingEdits: (model, range, options, token) => this.formatRange(model, range, options, token),
       }),
       L.registerDocumentSymbolProvider(language, {
         provideDocumentSymbols: async (model, token) => {

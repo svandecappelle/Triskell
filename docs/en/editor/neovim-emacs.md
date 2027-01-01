@@ -15,9 +15,9 @@ This is a Vim emulation ([monaco-vim](https://github.com/brijeshb42/monaco-vim))
 | Shortcut | Action |
 |---|---|
 | `:w` `:q` `:q!` `:wq` `:qa` `:e file` `:vs` `:only` `:bn` `:ls` | save, close the tab, open, split, tabs |
-| `gd` `grr` `gri` `grn` `gra` `K` `gO` | definition, references, implementations, rename, fixes, help, symbols |
+| `gd` `grr` `gri` `grt` `grn` `gra` `K` `gO` | definition, references, implementations, type, rename, fixes, help, symbols |
 | `]d` `[d` / `]c` `[c` | next and previous problem / Git change |
-| `gcc`, `gc` (visual) / `"+y`, `"+p` | comment / system clipboard |
+| `gcc`, `gc` (visual) / `gq` (visual) / `"+y`, `"+p` | comment / format the selection / system clipboard |
 | Ctrl+O, Ctrl+I / Ctrl+W then `v` `h` `l` `w` `c` `o` | go back, go forward, across files / sides of the editor |
 
 Only Ctrl+O and Ctrl+W are taken over from Triskell (and Ctrl+N, Ctrl+P in insert mode, for completion): Ctrl+P and Ctrl+S keep their role.
@@ -33,6 +33,7 @@ This mode covers the essentials; `M-` is the Alt key.
 | `C-SPC` `C-w` `M-w` `C-k` `C-y` `M-y` | mark, cut, copy, cut to the end of the line, paste, previous text |
 | `C-s` `C-r` `M-%` | search (Enter stops, `C-g` returns to the start), replace |
 | `M-.` `M-,` `M-?` `M-g g` `M-g n` `M-;` `M-/` | definition, back, references, line, next problem, comment, complete |
+| `C-M-\` | format the selection |
 | `M-x` / `C-u 8` or `M-8` / `C-g` | all commands / numeric argument / cancel |
 
 In this mode Ctrl+X is a prefix and Ctrl+V moves down one page: to cut and paste, use `C-w` and `C-y`. Ctrl+C still copies.

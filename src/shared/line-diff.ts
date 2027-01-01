@@ -63,3 +63,25 @@ export function diffLines(a: string[], b: string[]): LineChange[] {
   }
   return out;
 }
+
+/** Modification au format des serveurs de langage. */
+export interface LineEdit {
+  range: { start: { line: number; character: number }; end: { line: number; character: number } };
+  newText: string;
+}
+
+/** Modifications à faire dans `before` pour y porter ces différences avec `after`. */
+export function lineEdits(before: string[], after: string[], changes: LineChange[]): LineEdit[] {
+  const end = { line: before.length - 1, character: before.at(-1)!.length };
+  return changes.map((c) => {
+    const lines = after.slice(c.start, c.start + c.count);
+    const last = c.oldStart + c.oldCount === before.length;
+    if (last && c.oldCount && (lines.length || !c.oldStart)) return { range: { start: { line: c.oldStart, character: 0 }, end }, newText: lines.join('\n') };
+    // En fin de texte, la dernière ligne n'a pas de retour : on part de la fin de la ligne précédente.
+    if (last) {
+      const line = c.oldStart - 1;
+      return { range: { start: { line, character: before[line].length }, end }, newText: lines.map((l) => `\n${l}`).join('') };
+    }
+    return { range: { start: { line: c.oldStart, character: 0 }, end: { line: c.oldStart + c.oldCount, character: 0 } }, newText: lines.map((l) => `${l}\n`).join('') };
+  });
+}

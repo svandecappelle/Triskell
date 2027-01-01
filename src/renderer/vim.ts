@@ -119,6 +119,7 @@ function setup(host: Host): void {
   });
   leap('gd', 'editor.action.revealDefinition');
   leap('gri', 'editor.action.goToImplementation');
+  leap('grt', 'editor.action.goToTypeDefinition');
   leap('grr', 'editor.action.goToReferences');
   action('grn', 'editor.action.rename');
   action('gra', 'editor.action.quickFix');
@@ -145,6 +146,15 @@ function setup(host: Host): void {
     cm.editor.trigger('vim', 'editor.action.commentLine', null);
     api.exitVisualMode(cm);
     cm.editor.setPosition({ lineNumber: startLineNumber, column: 1 });
+  }, 'visual');
+
+  map('gq', 'triskell:gq', (cm) => {
+    const { startLineNumber } = cm.editor.getSelection()!;
+    // Déplacer le curseur avant la fin annulerait la mise en forme.
+    void cm.editor.getAction('editor.action.formatSelection')!.run().then(() => {
+      api.exitVisualMode(cm);
+      cm.editor.setPosition({ lineNumber: startLineNumber, column: 1 });
+    });
   }, 'visual');
 
   // Seul, Ctrl+W ne fait rien dans monaco-vim, mais il masquerait les suites ci-dessous.

@@ -25,6 +25,7 @@ Tout va dans `~/.local/share/triskell/tools`, ou `%LOCALAPPDATA%\triskell\tools`
 | Erreurs de syntaxe, références introuvables | intégré (`go list`), ou gopls* | basedpyright (intégré), ruff* | PerlNavigator (intégré), `perl -c` |
 | Complétion | intégrée (`go/types`), ou gopls* | basedpyright (intégré) | PerlNavigator (intégré) |
 | Définition, références, survol | intégrés (`go/types`), ou gopls* | basedpyright (intégré) | PerlNavigator (intégré), références intégrées |
+| Implémentation, type | gopls* | basedpyright (intégré) | |
 | Renommage | intégré, vérifié avant d'être appliqué, ou gopls* | basedpyright (intégré) | intégré, vérifié avant d'être appliqué |
 | Aide sur les paramètres | intégrée, ou gopls* | basedpyright (intégré) | PerlNavigator (intégré) |
 | Imports ajoutés et triés | intégré, ou gopls* | basedpyright (intégré), ruff* | |
