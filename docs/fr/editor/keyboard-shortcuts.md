@@ -15,6 +15,7 @@ Pour les raccourcis Neovim ou Emacs, voir [Neovim et Emacs](neovim-emacs.md).
 | Ctrl+Maj+F / Ctrl+Maj+H | rechercher / remplacer dans le projet |
 | F12, Maj+F12, F2 | définition, références, renommer |
 | Ctrl+F12 | implémentation (Python, et Go avec gopls) ; le type est au clic droit |
+| Maj+Alt+H | hiérarchie des appels (Python, et Go avec gopls) : qui appelle la fonction, ou ce qu'elle appelle |
 | Maj+Alt+O / Ctrl+. | organiser les imports / corrections rapides |
 | Ctrl+F5 / F5 | exécuter / déboguer le fichier actif |
 | Ctrl+Maj+B | lancer une tâche du projet |

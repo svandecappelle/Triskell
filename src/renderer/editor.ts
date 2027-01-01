@@ -115,6 +115,7 @@ export class EditorArea {
   suggestFolder: () => string = () => '';
   /** Fichier à montrer dans l'explorateur, demandé au clic droit. */
   onReveal: () => void = () => {};
+  onCalls: () => void = () => {};
   /** Génération de Go demandée au clic droit. */
   onGenerate: (what: 'test' | 'implement') => void = () => {};
   /** Onglets, curseur, défilement, texte ou points d'arrêt : la session a changé. */

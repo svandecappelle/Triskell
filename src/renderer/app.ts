@@ -17,6 +17,7 @@ import { Keymaps } from './keymap';
 import { BEYOND, LanguageClients } from './lsp';
 import { LoadView } from './load';
 import { pour, RainBackground, unlocked, wakeUp } from './matrix';
+import { CallsView } from './calls';
 import { Panel } from './panel';
 import { Ports } from './ports';
 import { RemoteAccess } from './remote';
@@ -52,7 +53,7 @@ const goGenerator = new GoGenerator(editors);
 const http = new HttpClient(editors);
 const sqlFiles = new SqlFiles(editors);
 const tools = new ToolsView();
-const panel = new Panel();
+const panel = new Panel(new CallsView(lsp, (uri) => editors.ensureModel(uri)));
 const session = new SessionKeeper(editors);
 const remote = new RemoteAccess();
 const keymaps = new Keymaps(editors, (id) => runCommand(id));
@@ -195,6 +196,7 @@ editors.onSaved = (path) => {
   void git.refresh([path]);
   if (path.endsWith('/settings.json') && /\.?triskell\/settings\.json$/.test(path)) void loadSettings().then(() => attempt(() => lsp.restart()));
 };
+editors.onCalls = () => runCommand('editor.calls');
 editors.onReveal = () => runCommand('view.reveal');
 editors.formatter = async (model) => {
   await editors.showing(model)?.getAction('editor.action.formatDocument')?.run();
@@ -211,6 +213,7 @@ sqlFiles.onRun = (sql) => {
   void attempt(() => panel.database.runText(sql));
 };
 panel.database.onOpenText = (text, language) => editors.newFile(undefined, text, language === 'csv' ? undefined : language);
+panel.calls.onOpen = (path, line, column) => void attempt(() => editors.open(path, { line, column }));
 panel.onOpenProblem = (path, line, column) => void attempt(() => editors.open(path, { line, column }));
 panel.onOpenLink = (paths, { line, column }) => void attempt(async () => {
   const path = paths.length > 1 ? await pick(tr`Plusieurs fichiers portent ce nom`, paths.map((p) => ({ label: basename(p), detail: shownPath(p), value: p }))) : paths[0];
@@ -349,6 +352,7 @@ async function openFolder(path?: string | null): Promise<void> {
     panel.closeTerminals();
     panel.database.reset();
     panel.docker.reset();
+    panel.calls.reset();
     lastTask = '';
     tests.reset();
     git.reset();
@@ -422,6 +426,14 @@ function goBeyond(action: string): void {
   if (BEYOND.has(model.getLanguageId())) editors.action(action);
   else toast(tr`Indisponible pour ce langage`, 'error');
 }
+async function showCalls(): Promise<void> {
+  const { editor } = editors;
+  const model = editor.getModel();
+  const position = editor.getPosition();
+  if (!model || !position) return;
+  if (!BEYOND.has(model.getLanguageId())) return toast(tr`Indisponible pour ce langage`, 'error');
+  if (await panel.calls.show(model, position)) panel.show('calls');
+}
 /** L'AppImage seule n'est pas déjà dans le menu des applications. */
 let isAppImage = false;
 void attempt(async () => (isAppImage = await api.appMenuSupported()));
@@ -488,6 +500,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'editor.implementation': { label: tr`Aller à l’implémentation`, run: () => goBeyond('editor.action.goToImplementation') },
   'editor.typeDefinition': { label: tr`Aller à la définition du type`, run: () => goBeyond('editor.action.goToTypeDefinition') },
   'editor.references': { label: tr`Trouver les références`, run: () => editors.action('editor.action.goToReferences') },
+  'editor.calls': { label: tr`Hiérarchie des appels`, keys: 'shift+alt+h', run: showCalls },
   'generate.test': { label: tr`Go : générer un test de la fonction`, run: () => goGenerator.test() },
   'generate.implement': { label: tr`Go : implémenter une interface…`, run: () => goGenerator.implement() },
   'run.file': { label: tr`Exécuter le fichier`, keys: 'ctrl+f5', run: runFile },

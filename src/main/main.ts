@@ -92,6 +92,7 @@ function menu(window: BrowserWindow, recents?: Recents, appImage = false): Menu 
         item(tr`Aller à l’implémentation`, 'editor.implementation', 'Ctrl+F12'),
         item(tr`Aller à la définition du type`, 'editor.typeDefinition'),
         item(tr`Trouver les références`, 'editor.references', 'Shift+F12'),
+        item(tr`Hiérarchie des appels`, 'editor.calls', 'Shift+Alt+H'),
         sep,
         item(tr`Fichier modifié suivant (Git)`, 'git.nextFile', 'Ctrl+F7'),
         item(tr`Fichier modifié précédent (Git)`, 'git.previousFile', 'Ctrl+Shift+F7'),

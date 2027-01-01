@@ -25,7 +25,7 @@ Everything goes to `~/.local/share/triskell/tools`, or `%LOCALAPPDATA%\triskell\
 | Syntax errors, unresolved references | built in (`go list`), or gopls* | basedpyright (built in), ruff* | PerlNavigator (built in), `perl -c` |
 | Completion | built in (`go/types`), or gopls* | basedpyright (built in) | PerlNavigator (built in) |
 | Definition, references, hover | built in (`go/types`), or gopls* | basedpyright (built in) | PerlNavigator (built in), references built in |
-| Implementation, type | gopls* | basedpyright (built in) | |
+| Implementation, type, call hierarchy | gopls* | basedpyright (built in) | |
 | Renaming | built in, checked before being applied, or gopls* | basedpyright (built in) | built in, checked before being applied |
 | Parameter hints | built in, or gopls* | basedpyright (built in) | PerlNavigator (built in) |
 | Imports added and sorted | built in, or gopls* | basedpyright (built in), ruff* | |

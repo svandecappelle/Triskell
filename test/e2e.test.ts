@@ -92,7 +92,10 @@ const compared = (page: Page) => page.evaluate(() => ((window as any).__triskell
 /** Dossier limité à ces fichiers. */
 const small = (files: Record<string, string>) => {
   const root = tempDir('triskell-e2e-');
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(join(root, name, '..'), { recursive: true });
+    writeFileSync(join(root, name), text);
+  }
   return root;
 };
 const value = (page: Page) => page.evaluate(() => (window as any).__triskell.editors.editor.getValue() as string);
@@ -2701,6 +2704,124 @@ process.stdin.on('data', (d) => {
         expect(errors).toEqual([]);
       })(),
     ]);
+  });
+
+  const calls = (page: Page) => page.locator('.calls .row').evaluateAll((rows) => rows.map((r) => [...r.children].map((c) => (c as HTMLElement).innerText.trim()).filter(Boolean).join(' ')));
+  const callRow = (page: Page, name: string) => page.locator('.calls .row', { has: page.locator(`span:text-is("${name}")`) });
+  const position = (page: Page) => page.evaluate(() => {
+    const { lineNumber, column } = (window as any).__triskell.editors.editor.getPosition();
+    return `${lineNumber}:${column}`;
+  });
+
+  test('hiérarchie des appels en Python : arbre, clavier, texte modifié, sens, langages sans', async (ctx) => {
+    const root = small({
+      'calc.py': 'def double(n):\n    return 2 * n\n\n\ndef fact(n):\n    return 1 if n < 2 else n * fact(n - 1)\n\n\ndef somme():\n    a = double(1)\n    return a + double(2) + fact(3)\n',
+      'app.py': 'from calc import somme\n\n\ndef main():\n    return somme()\n',
+      'main.pl': 'use strict;\nprint 1;\n',
+    });
+    const { page, errors, shot } = await launch(ctx, root);
+    await openFile(page, 'calc.py');
+    await ready(page, 'basedpyright');
+    expect(await page.locator('.panel-tabs button:text-is("Appels")').count()).toBe(0);
+    await cursor(page, 1, 6);
+    await page.keyboard.press('Shift+Alt+h');
+    await until(async () => (await calls(page)).join('\n') === 'double calc.py:1\nsomme calc.py 10 11', 'appelants de double');
+    await callRow(page, 'somme').locator('.codicon-chevron-right').click();
+    await until(async () => (await calls(page)).includes('main app.py 5'), 'appelants de somme');
+    await shot('appels');
+
+    // Un clic mène à l'appel ; un numéro, à l'un d'eux.
+    await callRow(page, 'somme').locator('.call-site:text-is("11")').click();
+    await until(async () => (await position(page)) === '11:16', 'second appel');
+    await callRow(page, 'main').click();
+    await page.waitForSelector('.tab.active:has-text("app.py")');
+    await until(async () => (await position(page)) === '5:12', 'appel dans l’autre fichier');
+
+    // Le texte change, sans être enregistré : l'arbre suit, et garde ce qui est ouvert.
+    await openFile(page, 'calc.py');
+    await cursor(page, 1, 1);
+    await page.keyboard.type('# un\n# deux\n');
+    await page.click('[title="Actualiser les appels"]');
+    await until(async () => (await calls(page)).join('\n') === 'double calc.py:3\nsomme calc.py 12 13\nmain app.py 5', 'positions suivies');
+    await cursor(page, 1, 1);
+    await page.keyboard.type('# trois\n');
+    await callRow(page, 'somme').locator('span:text-is("somme")').click();
+    await until(async () => (await position(page)) === '13:9', 'arbre actualisé avant d’y aller');
+
+    // Au clavier.
+    await callRow(page, 'double').focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowLeft');
+    await until(async () => (await calls(page)).length === 2, 'replié');
+    await page.keyboard.press('ArrowRight');
+    await until(async () => (await calls(page)).length === 3, 'rouvert');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.tab.active:has-text("app.py")');
+
+    // Ce que la fonction appelle, le curseur étant dans son corps ; une fonction récursive ne s'ouvre pas sans fin.
+    await openFile(page, 'calc.py');
+    await cursor(page, 13, 5);
+    await page.keyboard.press('Shift+Alt+h');
+    await until(async () => (await calls(page))[0]?.startsWith('somme calc.py:12'), 'fonction qui entoure le curseur');
+    await page.click('.panel-tabs button:has-text("Appelle")');
+    await until(async () => (await calls(page)).join('\n') === 'somme calc.py:12\ndouble calc.py:4\nfact calc.py:8', 'fonctions appelées');
+    await callRow(page, 'fact').locator('.codicon-chevron-right').click();
+    await until(async () => (await calls(page)).includes('fact (récursif) calc.py:8'), 'récursif');
+    await callRow(page, 'double').locator('.codicon-chevron-right').click();
+    await page.waitForSelector('.calls .hint:text-is("N’appelle aucune fonction")');
+    await callRow(page, 'double').click();
+    await until(async () => (await position(page)) === '4:5', 'fonction appelée');
+
+    await cursor(page, 1, 1);
+    await page.keyboard.press('Shift+Alt+h');
+    await page.waitForSelector('text=Placez le curseur sur une fonction');
+    await page.click('[title="Fermer la hiérarchie des appels"]');
+    expect(await page.locator('.panel-tabs button:text-is("Appels")').count()).toBe(0);
+    await openFile(page, 'main.pl');
+    await page.keyboard.press('Shift+Alt+h');
+    await page.waitForSelector('text=Indisponible pour ce langage');
+    expect(errors).toEqual([]);
+  });
+
+  test('hiérarchie des appels en Go : interfaces, tests, bibliothèque standard, ou message sans gopls', async (ctx) => {
+    const root = small({
+      'go.mod': 'module exemple\n\ngo 1.22\n',
+      'calc/calc.go': 'package calc\n\nimport "strings"\n\ntype Forme interface{ Aire() int }\n\ntype Carre struct{ C int }\n\nfunc (c *Carre) Aire() int { return Double(c.C) }\n\nfunc Double(n int) int { return 2 * n }\n\nvar Quatre = Double(2)\n\nfunc Somme(f Forme) int {\n\t_ = strings.ToUpper("a")\n\treturn f.Aire() + Double(1)\n}\n',
+      'main.go': 'package main\n\nimport "exemple/calc"\n\nfunc main() { println(calc.Somme(&calc.Carre{C: 2})) }\n',
+      'main_test.go': 'package main\n\nimport "testing"\n\nfunc TestTout(t *testing.T) { main() }\n',
+    });
+    const { page, errors, shot } = await launch(ctx, root);
+    await openFile(page, 'calc.go');
+    await ready(page, has('gopls') ? 'gopls' : 'triskell-go');
+    await cursor(page, 11, 7);
+    await page.keyboard.press('Shift+Alt+h');
+    if (!has('gopls')) {
+      await page.waitForSelector('text=La hiérarchie des appels demande gopls');
+      expect(await page.locator('.panel-tabs button:text-is("Appels")').count()).toBe(0);
+      return;
+    }
+    await until(async () => (await calls(page)).join('\n') === 'Double calc/calc.go:11\nAire calc/calc.go 9\ninit calc/calc.go 13\nSomme calc/calc.go 17', 'appelants');
+    // L'appel passe par l'interface.
+    await callRow(page, 'Aire').locator('.codicon-chevron-right').click();
+    await until(async () => (await calls(page)).filter((r) => r === 'Somme calc/calc.go 17').length === 2, 'appel par l’interface');
+    await callRow(page, 'Somme').last().locator('.codicon-chevron-right').click();
+    await callRow(page, 'main').locator('.codicon-chevron-right').click();
+    await until(async () => (await calls(page)).includes('TestTout main_test.go 5'), 'jusqu’au test');
+    // Une variable du paquet appelle au chargement ; rien ne l'appelle.
+    await callRow(page, 'init').locator('.codicon-chevron-right').click();
+    await page.waitForSelector('.calls .hint:text-is("Aucun appel trouvé")');
+    await shot('appels-go');
+
+    await cursor(page, 17, 3);
+    await page.keyboard.press('Shift+Alt+h');
+    await until(async () => (await calls(page))[0]?.startsWith('Somme'), 'fonction qui entoure le curseur');
+    await page.click('.panel-tabs button:has-text("Appelle")');
+    await until(async () => (await calls(page)).map((r) => r.split(' ')[0]).join() === 'Somme,ToUpper,Aire,Double', 'dans l’ordre du code');
+    await shot('appels-go-sortants');
+    await callRow(page, 'ToUpper').click();
+    await page.waitForSelector('.tab.active:has-text("strings.go")');
+    expect(errors).toEqual([]);
   });
 
   test('remplacer dans le projet : aperçu, choix, texte non enregistré, fichier changé, annulation', async (ctx) => {
