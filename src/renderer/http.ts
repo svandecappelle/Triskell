@@ -314,6 +314,7 @@ export class HttpClient {
     const lens = (model: monaco.editor.ITextModel, line: number, title: string, tooltip: string, count?: number): monaco.languages.CodeLens =>
       ({ range: new monaco.Range(line, 1, line, 1), command: { id: 'triskell.http', title, tooltip, arguments: [model.uri, line, count] } });
     const provide = (language: string, lenses: (model: monaco.editor.ITextModel) => monaco.languages.CodeLens[]) => monaco.languages.registerCodeLensProvider(selector(language), {
+      onDidChange: editors.lenses.event,
       provideCodeLenses: (model) => ({ lenses: this.folder(model)?.trusted ? lenses(model) : [], dispose: () => {} }),
     });
     provide('http', (model) => parseHttp(model.getValue()).requests.map(({ line }) => lens(model, line, tr`$(play) Envoyer`, tr`Envoyer cette requête (Ctrl+Entrée)`)));

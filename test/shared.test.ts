@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { encodeMessage, MessageDecoder } from '../src/shared/framing';
 import { RpcClient } from '../src/shared/rpc';
 import { fuzzyScore, splitArgs } from '../src/shared/text';
+import { isPytestFile, PYTEST_FILES, pytestFiles } from '../src/shared/pytest';
 import { isTestFile, testLines } from '../src/shared/test-lines';
 import { merge } from '../src/main/settings';
 import { parseStatus } from '../src/main/git';
@@ -112,4 +113,35 @@ test('tests repérés dans le texte : Go, Python et Perl', () => {
   ].join('\n'))).toEqual(['1 ', '7 test_a', '10 TestB', '13 TestB::test_c', '14 TestB::TestD', '15 TestB::TestD::test_e', '16 TestB::test_f', '19 Cas', '20 Cas::test_g']);
   expect(names('perl', 'ok(1);')).toEqual(['1 ']);
   expect([isTestFile('python', 'a/test_x.py'), isTestFile('python', 'a/x.py'), isTestFile('go', 'x_test.go'), isTestFile('perl', 't/a.t')]).toEqual([true, false, true, true]);
+});
+
+test('pytest : motifs de python_files, selon le fichier de configuration', () => {
+  expect(pytestFiles('setup.cfg', '[aliases]\ntest=pytest\n\n[tool:pytest]\naddopts = -s\npython_files = tests/*/*.py\n\n# note\n[autre]\npython_files = non.py\n')).toEqual(['tests/*/*.py']);
+  expect(pytestFiles('pytest.ini', '[pytest]\r\npython_files =\r\n    test_*.py  # usuels\r\n    # seul\r\n    check_*.py "a b.py"\r\naddopts = -q\r\n')).toEqual(['test_*.py', 'check_*.py', 'a b.py']);
+  expect(pytestFiles('pyproject.toml', '[project]\nname = "x"\n[tool.pytest.ini_options]\npython_files = [\n  "test_[ab]*.py", # "non"\n  \'*_spec.py\',\n]\n[tool.ruff]\n')).toEqual(['test_[ab]*.py', '*_spec.py']);
+  expect(pytestFiles('pyproject.toml', '[tool.pytest.ini_options]\npython_files = "a.py b.py"\n')).toEqual(['a.py', 'b.py']);
+  // Configuré sans ce réglage, ou pas du tout : la recherche ne continue que dans le second cas.
+  expect([pytestFiles('tox.ini', '[pytest]\naddopts = -q\n'), pytestFiles('pytest.ini', '')]).toEqual([PYTEST_FILES, PYTEST_FILES]);
+  expect([pytestFiles('tox.ini', '[tox]\n'), pytestFiles('setup.cfg', '[metadata]\n'), pytestFiles('pyproject.toml', '[project]\n')]).toEqual([undefined, undefined, undefined]);
+});
+
+test('pytest 9 : pytest.toml et [tool.pytest]', () => {
+  expect(pytestFiles('pytest.toml', '# c\r\n[pytest] # d\r\npython_files = [\r\n  "x.py", # "non" ]\r\n  \'y_[ab].py\',\r\n]\r\n')).toEqual(['x.py', 'y_[ab].py']);
+  // Même vides, ces fichiers passent avant les autres ; un [tool.pytest] vide, non.
+  expect([pytestFiles('pytest.toml', ''), pytestFiles('.pytest.toml', '[pytest]\n')]).toEqual([PYTEST_FILES, PYTEST_FILES]);
+  const project = (text: string) => pytestFiles('pyproject.toml', text);
+  expect([project('[tool.pytest]\n'), project('[tool.pytest]\naddopts = ["-q"]\n'), project('[tool.pytest.ini_options]\n')]).toEqual([undefined, PYTEST_FILES, PYTEST_FILES]);
+  expect(project('[project]\nname = "x"\n[tool.pytest]\nmarkers = [\n  "lent: [tool.x]",\n]\npython_files = ["n_*.py"]\n[tool.ruff]\npython_files = ["non.py"]\n')).toEqual(['n_*.py']);
+  expect([project('[tool]\npytest.python_files = ["p.py"]\n'), project('[ tool . "pytest" ]\npython_files = ["t\\\\u.py"]')]).toEqual([['p.py'], ['t\\u.py']]);
+  // Un texte sur plusieurs lignes n'est pas une section.
+  expect(project('[project]\ndescription = '+"'''"+'\n[tool.pytest]\npython_files = ["non.py"]\n'+"'''"+'\n')).toBeUndefined();
+});
+
+test('pytest : fichiers que ces motifs désignent', () => {
+  const kept = (pattern: string, ...paths: string[]) => paths.filter((p) => isPytestFile(p, [pattern]));
+  expect(kept('tests/*/*.py', '/p/tests/api/admin.py', '/p/tests/api/game/ships.py', '/p/tests/conftest.py', '/p/app/models.py', '/p/tests/api/a.txt')).toEqual(['/p/tests/api/admin.py', '/p/tests/api/game/ships.py']);
+  expect(kept('check_?.py', '/p/a/check_1.py', '/p/check_12.py', '/check_1.py/b.py')).toEqual(['/p/a/check_1.py']);
+  expect(kept('t[!a-c].py', '/p/td.py', '/p/ta.py')).toEqual(['/p/td.py']);
+  // Windows ne distingue pas les majuscules.
+  expect([kept('test_*.py', 'C:/p/Test_A.py'), kept('test_*.py', '/p/Test_A.py')]).toEqual([['C:/p/Test_A.py'], []]);
 });

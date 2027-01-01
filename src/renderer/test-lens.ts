@@ -3,7 +3,7 @@ import * as monaco from 'monaco-editor';
 import { isTestFile, testLines } from '../shared/test-lines';
 import { runnerName } from '../shared/test-setup';
 import type { TestItem } from '../shared/types';
-import { dirname, folderOf, languageOf, pathInFolder, pathOf, settingsOf, workspace } from './context';
+import { dirname, folderOf, languageOf, pathOf, pytestPatterns, settingsOf, workspace } from './context';
 import type { EditorArea } from './editor';
 import { ICONS, NAMES, type TestsView } from './tests';
 import { toast } from './ui';
@@ -11,7 +11,6 @@ import { tr } from '../shared/i18n';
 
 export class TestLenses {
   constructor(private readonly editors: EditorArea, private readonly tests: TestsView) {
-    const changed = new monaco.Emitter<monaco.languages.CodeLensProvider>();
     const actions: Record<string, (item: TestItem) => unknown> = {
       run: (item) => tests.runFromCode(item),
       coverage: (item) => tests.runFromCode(item, 'some'),
@@ -20,7 +19,7 @@ export class TestLenses {
     };
     monaco.editor.registerCommand('triskell.test', (_a, action: string, item: TestItem) => void actions[action](item));
     const provider: monaco.languages.CodeLensProvider = {
-      onDidChange: changed.event,
+      onDidChange: editors.lenses.event,
       provideCodeLenses: (model) => {
         const lenses = this.items(model).flatMap(({ line, item }) => {
           const range = new monaco.Range(line, 1, line, 1);
@@ -39,13 +38,23 @@ export class TestLenses {
       },
     };
     for (const language of ['go', 'python', 'perl']) monaco.languages.registerCodeLensProvider({ language, scheme: 'file' }, provider);
-    tests.onResults = () => changed.fire(provider);
+    // Monaco attend 250 ms de calme avant de redemander les boutons : des résultats en rafale les repousseraient jusqu'à la fin.
+    let timer = 0;
+    let last = 0;
+    tests.onResults = () => {
+      timer ||= window.setTimeout(() => {
+        timer = 0;
+        last = Date.now();
+        editors.lenses.fire(provider);
+      }, Math.max(0, last + 500 - Date.now()));
+    };
   }
 
   private items(model: monaco.editor.ITextModel): { line: number; item: TestItem }[] {
     const path = pathOf(model.uri);
     const language = languageOf(path);
-    if (!language || !folderOf(path)?.trusted || !isTestFile(language, pathInFolder(path))) return [];
+    const folder = folderOf(path);
+    if (!language || !folder?.trusted || !isTestFile(language, path, pytestPatterns.get(folder.root))) return [];
     const target = language === 'go' ? dirname(path) : path;
     return testLines(language, model.getValue()).map(({ line, name }) => ({ line, item: { id: `${language}\0${target}\0${name}`, language, target, name, file: path } }));
   }

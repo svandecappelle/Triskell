@@ -139,6 +139,8 @@ export class Group {
     generate('test', tr`Générer un test de la fonction`, 10);
     generate('implement', tr`Implémenter une interface…`, 11);
     this.editor.onDidChangeModelContent(() => this.trackBreakpoints());
+    // Monaco abandonne les boutons qu'il allait demander quand l'éditeur perd le focus : les redemander, une fois qu'il l'a fait.
+    this.editor.onDidBlurEditorText(() => setTimeout(() => area.lenses.fire(undefined)));
     this.editor.onDidChangeCursorPosition(() => {
       if (area.focused === this) area.onCursor();
       area.onSession();

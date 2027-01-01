@@ -242,6 +242,8 @@ export function createWorkspace(host: WorkspaceHost) {
     },
 
     // ---- tests ----
+    /** Simple lecture de la configuration : permise même sans confiance. */
+    pytestPatterns: (at?: string) => files.pytestPatterns(project(at).root),
     testDiscover: (at?: string) => trusted(at).runner.discover(),
     testRun: (items: TestItem[], coverage?: 'some' | 'all', at?: string) => trusted(at).runner.run(items, coverage),
     testCommandScopes: (at?: string) => testCommandScopes(trustedRoot(at), host.userSettings()),

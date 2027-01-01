@@ -1,4 +1,5 @@
 /** Tests repérés dans un texte, pour placer les boutons : immédiat, même si le code ne compile pas encore. */
+import { isPytestFile } from './pytest';
 import { pythonBlocks } from './python';
 import type { Language } from './types';
 
@@ -10,8 +11,9 @@ export interface TestLine {
   group?: boolean;
 }
 
-export const isTestFile = (language: Language, path: string): boolean =>
-  ({ go: /_test\.go$/, python: /(^|\/)(test_[^/]*|[^/]*_test)\.py$/, perl: /\.t$/ })[language].test(path);
+/** `pytest` : motifs de la configuration du projet, pour Python. */
+export const isTestFile = (language: Language, path: string, pytest?: string[]): boolean =>
+  language === 'python' ? isPytestFile(path, pytest) : path.endsWith(language === 'go' ? '_test.go' : '.t');
 
 export function testLines(language: Language, text: string): TestLine[] {
   const lines = text.split(/\r?\n/);

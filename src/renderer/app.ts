@@ -4,7 +4,7 @@ import * as monaco from 'monaco-editor';
 import 'virtual:seti.css';
 import './style.css';
 import type { Encoding } from '../shared/encoding';
-import { activeFolder, addedSettings, api, basename, languageOf, named, on, shown, shownPath, trustedFolders, workspace } from './context';
+import { activeFolder, addedSettings, api, basename, languageOf, named, on, pytestPatterns, shown, shownPath, trustedFolders, workspace } from './context';
 import { DebugView } from './debug';
 import { EditorArea } from './editor';
 import { Explorer } from './explorer';
@@ -24,6 +24,7 @@ import { SearchView } from './search';
 import { SessionKeeper } from './session';
 import { TestLenses } from './test-lens';
 import { TestsView } from './tests';
+import { PYTEST_CONFIGS, PYTEST_FILES } from '../shared/pytest';
 import { type Keymap, keymapOf, KEYMAPS } from '../shared/keymap';
 import { BUILTIN, SECRET_THEME } from '../shared/themes';
 import { remoteUri } from '../shared/remote';
@@ -149,8 +150,13 @@ async function loadSettings(): Promise<void> {
   status.keymap.textContent = keymap === 'default' ? '' : KEYMAPS[keymap].label;
   zoom.refresh();
   debug.applySettings();
+  await Promise.all([loadPytest(), followLanguage()]);
+}
+
+/** Quels fichiers Python sont des tests : la configuration de pytest de chaque projet le dit. */
+async function loadPytest(): Promise<void> {
+  await Promise.all(workspace.folders.filter((f) => !f.missing).map(async ({ root }) => pytestPatterns.set(root, await api.pytestPatterns(root).catch(() => PYTEST_FILES))));
   tests.refresh();
-  await followLanguage();
 }
 
 /** Les textes sont choisis au démarrage : une autre langue demande de redémarrer. */
@@ -271,6 +277,7 @@ on('install-log', (text) => panel.setOutput(text, true));
 on('fs-changed', (paths) => {
   // Réglages modifiés hors de l'IDE, par exemple par « git pull ».
   if (workspace.folders.some((f) => paths.includes(`${f.root}/.triskell/settings.json`))) void loadSettings();
+  if (workspace.folders.some((f) => PYTEST_CONFIGS.some((name) => paths.includes(`${f.root}/${name}`)))) void loadPytest();
   void explorer.changed(paths);
   void editors.externalChange(paths);
   void git.refresh(paths);
@@ -562,9 +569,10 @@ async function toggleRain(): Promise<void> {
 async function pickKeymap(): Promise<void> {
   const id = await pick(tr`Raccourcis de l’éditeur`, Object.entries(KEYMAPS).map(([value, k]) => ({ value, ...k })), { selected: keymapOf(workspace.settings.keymap) });
   if (!id) return;
+  // Avant de relire les réglages : ensuite, la frappe peut déjà aller à la palette ou à la ligne de commande de Vim.
+  if (editors.focused.active?.doc) editors.editor.focus();
   await api.chooseKeymap(id as Keymap);
   await loadSettings();
-  if (editors.focused.active?.doc) editors.editor.focus();
   if (workspace.settings.keymap !== id) toast(tr`Les réglages de ce projet imposent d’autres raccourcis.`);
 }
 

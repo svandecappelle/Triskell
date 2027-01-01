@@ -650,7 +650,10 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.click('.pick-item:has-text("Neovim")');
     await page.waitForSelector('.mode-name:text-is("NORMAL")');
     await cursor(page, 1);
-    await page.keyboard.type(':matrix');
+    await page.keyboard.type(':');
+    // Les réglages finissent de se relire : la ligne de commande garde le focus.
+    await page.waitForTimeout(500);
+    await page.keyboard.type('matrix');
     await page.keyboard.press('Enter');
     await page.click('.wake .pill.red');
     await page.waitForSelector('.rabbit');
@@ -663,6 +666,9 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await cursor(page, 1);
     await page.keyboard.press('Alt+x');
     await page.waitForSelector('.pick input:focus');
+    // Les réglages finissent de se relire après le choix des raccourcis : la palette garde le focus.
+    await page.waitForTimeout(500);
+    expect(await page.locator('.pick input:focus').count()).toBe(1);
     await page.keyboard.type('matrix');
     await page.waitForSelector('.wake');
     await page.keyboard.press('Escape');
@@ -1114,7 +1120,8 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     const file = join(first.home, 'config', 'triskell', 'settings.json');
     expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ language: 'en', theme: 'dark' });
     expect(await tabs(first.page)).toContain('Explorateur');
-    const closed = first.app.waitForEvent('close');
+    // La fenêtre se ferme aussitôt, mais Windows met plusieurs secondes à terminer le programme.
+    const closed = first.app.waitForEvent('close', { timeout: patience(30_000) });
     await first.page.click('.toast >> text="Redémarrer"');
     await closed;
     await until(() => out.includes('relancé'), 'Triskell relancé');
@@ -1803,7 +1810,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
 
     // Retrouvé au lancement suivant, y compris pour un fichier fermé entre-temps.
     await page.click('.tab:has-text("outil") .codicon-close');
-    const sessions = () => readdirSync(join(first.home, 'sessions')).map((f) => readFileSync(join(first.home, 'sessions', f), 'utf8')).join();
+    const sessions = () => readdirSync(join(first.home, 'sessions')).filter((f) => f.endsWith('.json')).map((f) => readFileSync(join(first.home, 'sessions', f), 'utf8')).join();
     await until(() => /"languages":\{[^}]*outil":"ruby"[^}]*script":"perl"/.test(sessions()) && !sessions().includes('"path":"' + join(root, 'outil')), 'session');
     await first.app.evaluate(({ app }) => app.exit(0)).catch(() => {});
     const again = await launch(ctx, root, { home: first.home });
@@ -2755,10 +2762,12 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(await value(page)).toBe('pas enregistré\n');
     expect(await list('Fichiers récents')).toContain(`a && b.txt — ${other.split('/').pop()}`);
 
-    await click('Fichiers récents', CLEAR);
-    await click('Dossiers récents', CLEAR);
-    expect([await list('Fichiers récents'), await list('Dossiers récents')]).toEqual([[], []]);
-    expect(JSON.parse(readFileSync(join(home, 'state.json'), 'utf8'))).toMatchObject({ recent: [root], recentFiles: [] });
+    // Le retour dans le dossier finit par rouvrir le fichier, qui se réinscrit : effacer alors de nouveau.
+    await until(async () => {
+      for (const l of ['Fichiers récents', 'Dossiers récents']) if ((await list(l)).length) await click(l, CLEAR);
+      const { recent, recentFiles } = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8'));
+      return !(await list('Fichiers récents')).length && !(await list('Dossiers récents')).length && recent.join() === root && !recentFiles.length;
+    }, 'listes effacées');
     expect(errors).toEqual([]);
   });
 
@@ -3210,6 +3219,42 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.click('.activity [title="Outils de langage"]');
     await page.waitForSelector('.tool:has-text("Delve")');
     await shot('outils-clair');
+    expect(errors).toEqual([]);
+  });
+
+  test('boutons au-dessus des tests : là même si l’éditeur perd le focus dès l’ouverture', async (ctx) => {
+    const root = project();
+    const { page, errors } = await launch(ctx, root);
+    await openFile(page, 'main.go');
+    // Ouvrir puis cliquer ailleurs aussitôt : Monaco abandonne alors les boutons qu'il allait demander.
+    await page.evaluate(async (p) => {
+      await (window as any).__triskell.editors.open(p);
+      (document.activeElement as HTMLElement).blur();
+    }, join(root, 'main_test.go'));
+    await until(async () => (await page.locator('.codelens-decoration a').filter({ hasText: 'Déboguer' }).count()) === 4, 'boutons');
+    expect(errors).toEqual([]);
+  });
+
+  test('boutons au-dessus des tests : fichiers désignés par la configuration de pytest', async (ctx) => {
+    const root = project();
+    mkdirSync(join(root, 'tests', 'api'), { recursive: true });
+    writeFileSync(join(root, 'setup.cfg'), '[tool:pytest]\npython_files = tests/*/*.py\n');
+    writeFileSync(join(root, 'tests', 'api', 'admin.py'), 'class TestPorte:\n    def test_ferme(self):\n        assert True\n');
+    const { page, errors } = await launch(ctx, root);
+    const count = () => page.locator('.codelens-decoration a').filter({ hasText: 'Déboguer' }).count();
+    await openFile(page, 'admin.py');
+    // La classe est en première ligne, comme le fichier : leurs boutons se suivent.
+    await until(async () => (await count()) === 3, 'boutons');
+    // Le réglage change : les boutons suivent, sans rouvrir le fichier.
+    writeFileSync(join(root, 'setup.cfg'), '[tool:pytest]\npython_files = autre_*.py\n');
+    await until(async () => (await count()) === 0, 'boutons retirés');
+    writeFileSync(join(root, 'setup.cfg'), '[tool:pytest]\npython_files = admin.py\n');
+    await until(async () => (await count()) === 3, 'boutons revenus');
+    // Le fichier de pytest 9 passe avant setup.cfg.
+    writeFileSync(join(root, 'pytest.toml'), '[pytest]\npython_files = ["autre_*.py"]\n');
+    await until(async () => (await count()) === 0, 'pytest.toml suivi');
+    rmSync(join(root, 'pytest.toml'));
+    await until(async () => (await count()) === 3, 'retour à setup.cfg');
     expect(errors).toEqual([]);
   });
 
@@ -4040,8 +4085,8 @@ else csv([['requete'], [sql]]);
     expect(first.errors).toEqual([]);
 
     const sessions = join(first.home, 'sessions');
-    // Sans « .new », renommé pendant la lecture.
-    await until(() => existsSync(sessions) && readdirSync(sessions).some((f) => f.endsWith('.json') && /"python":\["raised"\]/.test(readFileSync(join(sessions, f), 'utf8'))), 'session enregistrée');
+    // Sans « .new », renommé pendant la lecture. Le fichier actif compte aussi : il choisit les exceptions montrées.
+    await until(() => existsSync(sessions) && readdirSync(sessions).some((f) => f.endsWith('.json') && /"active":"[^"]*app\.py".*"python":\["raised"\]/.test(readFileSync(join(sessions, f), 'utf8'))), 'session enregistrée');
     await crash(first.app);
     const second = await launch(ctx, root, { home: first.home });
     ({ page } = second);
@@ -4308,7 +4353,8 @@ echo "=== 1 passed in 0.01s ==="
     await page.keyboard.press('Enter');
     const second = await until(async () => ((await pid()) !== first ? pid() : undefined), 'tâche longue relancée');
     expect(alive(first)).toBe(false);
-    expect(readFileSync(join(root, 'lancements'), 'utf8')).toBe('x\nx\n');
+    // La tâche écrit ce fichier juste après avoir affiché son numéro.
+    await until(() => readFileSync(join(root, 'lancements'), 'utf8') === 'x\nx\n', 'second lancement noté');
     await page.click('[title="Arrêter la tâche"]');
     await until(async () => /Arrêtée/.test(await screen()), 'tâche arrêtée');
     expect(alive(second)).toBe(false);

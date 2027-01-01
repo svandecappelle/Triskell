@@ -82,6 +82,8 @@ export class EditorArea {
   readonly element = h('main', { class: 'editor-area' });
   readonly breakpoints: Breakpoints = new Map();
   readonly exceptions: ChosenExceptions = new Map();
+  /** Les boutons au-dessus du code sont à redemander. */
+  readonly lenses = new monaco.Emitter<any>();
   stoppedAt?: { path: string; line: number };
   dragged?: { tab: Tab; from: Group };
   onActive: (path: string | null) => void = () => {};

@@ -47,6 +47,8 @@ export const trustedFolders = () => workspace.folders.filter((f) => f.trusted &&
 export const named = (root: string, text: string) => (workspace.folders.length > 1 ? tr`${folderOf(root)?.name ?? basename(root)} : ${text}` : text);
 /** Réglages de chaque dossier ajouté. */
 export const addedSettings = new Map<string, Settings>();
+/** Fichiers de test Python de chaque dossier, d'après sa configuration de pytest. */
+export const pytestPatterns = new Map<string, string[]>();
 /** Réglages du projet qui contient ce chemin ; ailleurs, ceux du principal. */
 export const settingsOf = (path: string): Settings => addedSettings.get(folderOf(path)?.root ?? '') ?? workspace.settings;
 
