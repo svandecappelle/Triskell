@@ -25,6 +25,8 @@ Pour les raccourcis Neovim ou Emacs, voir [Neovim et Emacs](neovim-emacs.md).
 | Ctrl+N / Ctrl+S / Ctrl+Maj+S | nouveau fichier / enregistrer / tout enregistrer |
 | Ctrl+`\`, Ctrl+1, Ctrl+2 | partager l'éditeur, aller à gauche, à droite |
 | Alt+F5 / Maj+Alt+F5 | modification Git ou conflit suivant / précédent |
+| Ctrl+F7 / Ctrl+Maj+F7 | fichier modifié suivant / précédent |
+| Ctrl+F8 | dans une comparaison Git, indexer ou désindexer les lignes choisies, sinon le bloc |
 | Ctrl+, | réglages globaux |
 | Ctrl+Maj+M | aperçu Markdown |
 | Ctrl+Entrée | dans un fichier `.http`, envoyer la requête sous le curseur ; dans un fichier `.hurl`, lancer les appels jusqu'à lui |

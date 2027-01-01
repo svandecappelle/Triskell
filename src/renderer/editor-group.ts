@@ -10,6 +10,7 @@ import { attempt, contextMenu, h, icon, iconButton } from './ui';
 import { describeRule } from '../shared/dap';
 import type { FileStyle } from '../shared/editorconfig';
 import type { Encoding } from '../shared/encoding';
+import type { LineChoice } from '../shared/hunk-lines';
 import { tr } from '../shared/i18n';
 
 /** Fichier ouvert, partagé par tous ses onglets. */
@@ -30,7 +31,8 @@ export interface Tab {
   key: string;
   path: string;
   doc?: Doc;
-  diff?: { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel; title: string; toolbar?: HTMLElement };
+  /** `doc` : le côté droit est ce fichier, qui s'y modifie ; sinon, un texte à lire. */
+  diff?: { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel; title: string; toolbar?: HTMLElement; doc?: Doc };
   /** Fichier en conflit, montré entre ses deux versions. */
   merge?: Merge;
   /** Aperçu mis en forme de ce fichier Markdown ; `at` : son défilement, ou l'ancre à montrer. */
@@ -41,6 +43,9 @@ export interface Tab {
   /** Curseur et défilement, propres à chaque côté. */
   view?: monaco.editor.ICodeEditorViewState | null;
 }
+
+/** Fichier que cet onglet permet de modifier. */
+export const editedIn = (t?: Tab): Doc | undefined => t?.doc ?? t?.diff?.doc;
 
 export const isMarkdown = (doc: Doc) => doc.model.getLanguageId() === 'markdown';
 export const previewKey = (path: string) => `aperçu:${path}`;
@@ -56,6 +61,8 @@ export class Group {
   readonly response = new HttpPane();
   tabs: Tab[] = [];
   active?: Tab;
+  /** Côté de la comparaison utilisé en dernier. */
+  diffSide: LineChoice['side'] = 'modified';
   private readonly tabBar = h('div', { class: 'tabs', role: 'tablist' });
   private readonly splitButton = iconButton('split-horizontal', tr`Partager l’éditeur en deux (Ctrl+\\)`, () => (this.area.focus(this), this.area.split()));
   private readonly previewButton = iconButton('open-preview', tr`Aperçu Markdown à côté : afficher ou fermer (Ctrl+Maj+M)`, () => this.togglePreview());
@@ -96,7 +103,14 @@ export class Group {
     const focus = () => area.focus(this);
     this.element.addEventListener('pointerdown', focus, true);
     this.element.addEventListener('focusin', focus, true);
-    this.diffEditor.getModifiedEditor().onDidChangeCursorPosition(() => area.onDiffCursor());
+    for (const side of ['original', 'modified'] as const) {
+      const editor = this.diffEditorAt(side);
+      editor.onDidFocusEditorText(() => {
+        this.diffSide = side;
+        area.onDiffCursor();
+      });
+      editor.onDidChangeCursorSelection(() => area.onDiffCursor());
+    }
     const onNumber = (e: monaco.editor.IEditorMouseEvent) => e.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS && !!e.target.position && !!this.path && !!languageOf(this.path);
     // Sur le numéro : au relâchement, car glisser sélectionne des lignes et Maj+clic étend la sélection.
     let pressed = 0;
@@ -148,6 +162,19 @@ export class Group {
     this.editor.onDidScrollChange(() => area.onSession());
     this.openOnDoubleClick();
     this.acceptDrops();
+  }
+
+  diffEditorAt(side: LineChoice['side']): monaco.editor.IStandaloneCodeEditor {
+    return side === 'original' ? this.diffEditor.getOriginalEditor() : this.diffEditor.getModifiedEditor();
+  }
+  /** Lignes choisies dans la comparaison affichée, s'il y en a. */
+  get diffChoice(): LineChoice | undefined {
+    const editor = this.diffEditorAt(this.diffSide);
+    const s = editor.getSelection();
+    if (!s || s.isEmpty() || !editor.getModel()) return undefined;
+    // Arrêtée au tout début d'une ligne, la sélection ne la contient pas ; à la fin du fichier, elle va jusqu'au bout.
+    const short = s.endColumn === 1 && s.endLineNumber > s.startLineNumber && s.endLineNumber < editor.getModel()!.getLineCount();
+    return { side: this.diffSide, from: s.startLineNumber, to: s.endLineNumber - (short ? 1 : 0) };
   }
 
   /** Double-clic dans le vide de la barre d'onglets : nouveau fichier. */
@@ -202,7 +229,9 @@ export class Group {
     this.empty.hidden = !!tab;
     this.splitButton.hidden = !tab;
     this.renderDiffBar();
+    this.diffSide = 'modified';
     this.diffEditor.setModel(tab?.diff ?? null);
+    this.lockDiff();
     this.editor.setModel(tab?.doc?.model ?? null);
     if (tab?.doc) {
       this.editor.updateOptions({ readOnly: tab.doc.readOnly });
@@ -218,6 +247,12 @@ export class Group {
     if (this.area.focused === this) this.area.onActive(this.path);
     if (tab?.diff) this.area.onDiffShown(tab.key);
     this.area.onSession();
+  }
+
+  /** Seul un fichier des dossiers ouverts se modifie dans sa comparaison. */
+  lockDiff(): void {
+    const doc = this.active?.diff?.doc;
+    this.diffEditor.updateOptions({ readOnly: !doc || doc.readOnly });
   }
 
   /** Retire l'onglet sans toucher au document ; montre son voisin s'il était affiché. */
@@ -260,7 +295,7 @@ export class Group {
     this.tabBar.replaceChildren(
       ...this.tabs.map((t) =>
         h('div', {
-          class: `tab ${t === this.active ? 'active' : ''} ${t.doc && this.area.isDirty(t.doc) ? 'dirty' : ''}`,
+          class: `tab ${t === this.active ? 'active' : ''} ${editedIn(t) && this.area.isDirty(editedIn(t)!) ? 'dirty' : ''}`,
           role: 'tab',
           ariaSelected: String(t === this.active),
           title: isUntitled(t.path) ? tr`${titleOf(t.path)}, pas encore enregistré` : shownPath(t.path),

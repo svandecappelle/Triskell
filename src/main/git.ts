@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitComparison, GitFile, GitHunk, GitLines, GitOperation, GitStash, GitStatus, GitVersion } from '../shared/types';
+import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitComparison, GitFile, GitHunk, GitLines, GitOperation, GitPart, GitStash, GitStatus, GitVersion } from '../shared/types';
 import { missing } from '../shared/encoding';
+import { parseHunk, partialPatch, type PatchHunk } from '../shared/hunk-lines';
 import { decode, encode } from './encoding';
 import { exec } from './exec';
 import { join, relative, slash } from './paths';
@@ -327,28 +328,24 @@ export async function content(root: string, rev: string, path: string): Promise<
   return text;
 }
 
-interface Patch extends GitHunk {
-  /** Un caractère par octet : le fichier garde son encodage. */
-  text: string;
-}
-async function patches(root: string, path: string, staged: boolean): Promise<Patch[]> {
+/** Texte lu un caractère par octet : le fichier garde son encodage. */
+async function patches(root: string, path: string, staged: boolean): Promise<{ head: string; hunks: PatchHunk[] }> {
   const raw = await git(root, ['diff', ...(staged ? ['--cached'] : []), '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--', path], undefined, 'latin1');
   const [head, ...hunks] = raw.split(/^(?=@@ )/m);
   // Création et suppression se traitent fichier par fichier.
-  if (/^(new|deleted) file mode/m.test(head)) return [];
-  return hunks.map((h) => {
-    const [, line, count] = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(h)!;
-    return { id: createHash('sha256').update(h).digest('hex'), line: Number(line), count: Number(count ?? 1), text: head + h };
-  });
+  if (/^(new|deleted) file mode/m.test(head)) return { head, hunks: [] };
+  return { head, hunks: hunks.map((h) => parseHunk(h, createHash('sha256').update(h).digest('hex'))) };
 }
 export const hunks = async (root: string, path: string, staged: boolean): Promise<GitHunk[]> =>
-  (await patches(root, path, staged)).map(({ id, line, count }) => ({ id, line, count }));
+  (await patches(root, path, staged)).hunks.map(({ minus, plus, ...hunk }) => hunk);
 
-/** Indexe, désindexe ou annule un seul bloc, à condition qu'il soit toujours celui qui est affiché. */
-export async function applyHunk(root: string, path: string, staged: boolean, id: string, action: 'stage' | 'unstage' | 'discard'): Promise<void> {
-  const patch = (await patches(root, path, staged)).find((p) => p.id === id);
-  if (!patch) throw new Error(tr`Le fichier a changé depuis l’affichage : comparaison actualisée`);
-  await git(root, ['apply', '--unidiff-zero', '--whitespace=nowarn', ...{ stage: ['--cached'], unstage: ['--cached', '-R'], discard: ['-R'] }[action], '-'], Buffer.from(patch.text, 'latin1'));
+/** Indexe, désindexe ou annule des blocs, ou certaines de leurs lignes, à condition qu'ils soient toujours ceux qui sont affichés. */
+export async function applyHunks(root: string, path: string, staged: boolean, parts: GitPart[], action: 'stage' | 'unstage' | 'discard'): Promise<void> {
+  const { head, hunks } = await patches(root, path, staged);
+  const chosen = hunks.flatMap((hunk) => parts.filter((p) => p.id === hunk.id).map(({ ranks }) => ({ hunk, ranks })));
+  if (!parts.length || chosen.length !== parts.length) throw new Error(tr`Le fichier a changé depuis l’affichage : comparaison actualisée`);
+  const patch = head + partialPatch(chosen, action !== 'stage');
+  await git(root, ['apply', '--unidiff-zero', '--whitespace=nowarn', ...{ stage: ['--cached'], unstage: ['--cached', '-R'], discard: ['-R'] }[action], '-'], Buffer.from(patch, 'latin1'));
 }
 
 /** Texte dans l'index, ou null si le fichier n'y est pas ou n'est pas du texte. */

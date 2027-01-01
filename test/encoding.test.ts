@@ -74,9 +74,9 @@ test('Git : contenu, blocs et auteurs d’un fichier en Latin-1', async () => {
   expect(commits.find((c) => c.hash)!.author).toBe('Zoé');
 
   const [first, second] = await git.hunks(root, 'a.pl', false);
-  await git.applyHunk(root, 'a.pl', false, second.id, 'stage');
+  await git.applyHunks(root, 'a.pl', false, [{ id: second.id }], 'stage');
   expect(await git.content(root, '', 'a.pl')).toBe([...lines.slice(0, 6), 'hiver là'].join('\n') + '\n');
-  await git.applyHunk(root, 'a.pl', false, first.id, 'discard');
+  await git.applyHunks(root, 'a.pl', false, [{ id: first.id }], 'discard');
   expect(readFileSync(path).equals(latin([...lines.slice(0, 6), 'hiver là'].join('\n') + '\n'))).toBe(true);
 });
 

@@ -25,6 +25,8 @@ For Neovim or Emacs shortcuts, see [Neovim and Emacs](neovim-emacs.md).
 | Ctrl+N / Ctrl+S / Ctrl+Shift+S | new file / save / save all |
 | Ctrl+`\`, Ctrl+1, Ctrl+2 | split the editor, go to the left side, to the right side |
 | Alt+F5 / Shift+Alt+F5 | next / previous Git change or conflict |
+| Ctrl+F7 / Ctrl+Shift+F7 | next / previous changed file |
+| Ctrl+F8 | in a Git comparison, stage or unstage the selected lines, or else the block |
 | Ctrl+, | global settings |
 | Ctrl+Shift+M | Markdown preview |
 | Ctrl+Enter | in a `.http` file, send the request under the cursor; in a `.hurl` file, run the calls up to it |

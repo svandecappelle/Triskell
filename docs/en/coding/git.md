@@ -9,7 +9,11 @@ Triskell never forces a push (`push --force`).
 
 ## Changes and commits
 
-- **Commit**: file by file, block by block (bar above a comparison), amend or undo the last commit.
+- **Commit**: file by file, block by block or line by line, amend or undo the last commit.
+- **Blocks and lines**: the bar above a comparison stages, unstages or discards the block at the cursor, or only the selected lines. Select deleted lines on the left side. Ctrl+F8 stages or unstages from the keyboard.
+- **Several files**: Ctrl+click adds one, Shift+click takes all those up to it; from the keyboard, Space and Shift+Space. The buttons of a row and the right-click menu then act on all of them.
+- **Next file**: Ctrl+F7 and Ctrl+Shift+F7 move from one changed file to another, at its first block. A tab opened this way closes when you leave it.
+- **Edit in the comparison**: the right side of an unstaged file is the file itself. Git only sees what is saved: the bar first offers to save.
 - **Modified files**: as a list or a tree (button of the section), with added and deleted lines. A folder of the tree can be staged or discarded in one go. The buttons of a row stay visible once it is selected.
 - **In the explorer**: letter and color for each modified file (`M`, `A`, `?` untracked, `U` conflict), a dot on the folders that contain some, ignored files and folders in gray. Right-click > **View changes** opens the comparison.
 
