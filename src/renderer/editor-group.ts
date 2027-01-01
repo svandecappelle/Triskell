@@ -148,6 +148,7 @@ export class Group {
     action('triskell.breakpoint', tr`Ajouter ou retirer un point d’arrêt (F9)`, 1, (line) => area.toggleBreakpoint(line));
     action('triskell.condition', tr`Point d’arrêt : condition, passages, message…`, 2, (line) => area.editBreakpoint(line));
     this.editor.addAction({ id: 'triskell.reveal', label: tr`Afficher dans l’explorateur`, contextMenuGroupId: 'navigation', contextMenuOrder: 10, run: () => area.onReveal() });
+    this.editor.addAction({ id: 'triskell.calls', label: tr`Hiérarchie des appels`, contextMenuGroupId: 'navigation', contextMenuOrder: 5, precondition: 'editorLangId == go || editorLangId == python', run: () => area.onCalls() });
     const generate = (what: 'test' | 'implement', label: string, order: number) =>
       this.editor.addAction({ id: `triskell.go.${what}`, label, contextMenuGroupId: '1_modification', contextMenuOrder: order, precondition: 'editorLangId == go', run: () => area.onGenerate(what) });
     generate('test', tr`Générer un test de la fonction`, 10);
