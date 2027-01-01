@@ -3605,7 +3605,12 @@ process.stdin.on('data', (d) => {
       const camille = [...document.querySelectorAll('.blame-column')].find((c) => c.textContent!.includes('Camille'))!;
       return Math.round(camille.getBoundingClientRect().top - from) - top(4);
     })).toBe(0);
-    await page.evaluate(() => (window as any).__triskell.editors.editor.trigger('test', 'undo', null));
+    // L'annulation ramène le curseur à l'écran : dans une petite fenêtre, la ligne 1 en sort.
+    await page.evaluate(() => {
+      const { editor } = (window as any).__triskell.editors;
+      editor.trigger('test', 'undo', null);
+      editor.setScrollTop(0, 1);
+    });
     await until(async () => (await at(1)) === 'Non validé' && (await at(2)) === 'Camille Auteur', 'ajout annulé');
     // Partie repliée : toujours en face, sans répéter l'auteur.
     await page.evaluate(() => (window as any).__triskell.editors.editor.trigger('test', 'editor.foldAll', null));

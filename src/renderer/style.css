@@ -113,12 +113,14 @@ button.group:hover { background: var(--hover); }
 .git-deleted.git-top::after { bottom: auto; top: -4px; }
 .monaco-editor .blame-inline { color: var(--muted) !important; opacity: 0.85; font-style: italic; }
 /* Auteurs : une colonne à part, qui ne doit ressembler ni au code ni à sa marge. */
-.code-area { flex: 1; display: flex; min-height: 0; } .code-area > .editor-host { min-width: 0; }
+.code-area { container: code-area / inline-size; flex: 1; display: flex; min-height: 0; } .code-area > .editor-host { min-width: 0; }
 .blame { container-type: inline-size; position: relative; flex: 0 1 21em; min-width: 0; max-width: 40%; overflow: hidden; background: color-mix(in srgb, var(--accent) 7%, var(--side)); border-right: 2px solid var(--line); user-select: none; }
 .blame-column { position: absolute; left: 0; right: 0; display: flex; align-items: flex-start; gap: 8px; padding: 0 8px; overflow: hidden; white-space: nowrap; color: var(--muted); border-top: 1px solid var(--line); cursor: pointer; }
 .blame-column:first-child { border-top-color: transparent; } .blame-column:hover { background: var(--hover); }
 .blame-column.pending { cursor: default; font-style: italic; } .blame-author { flex: 1; min-width: 4em; overflow: hidden; text-overflow: ellipsis; color: var(--text); } .pending .blame-author { color: var(--warning); }
 @container (max-width: 17em) { .blame-date { display: none; } }
+/* Éditeur étroit, souvent partagé : le nom seul, le code garde la place. */
+@container code-area (max-width: 420px) { .blame { flex-basis: 5.5em; } .blame-column { padding: 0 4px; } .blame-commit { display: none; } }
 .blame-commit { flex-shrink: 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-family: 'JetBrains Mono', 'DejaVu Sans Mono', monospace; } .blame-commit:hover { text-decoration: underline; }
 .diff-bar { padding: 4px 10px; border-bottom: 1px solid var(--line); background: var(--side); }
 .diff-tools { white-space: nowrap; overflow-x: auto; scrollbar-width: none; display: flex; align-items: center; gap: 6px; } .diff-tools button:not(.icon-button) { padding: 1px 8px; } .diff-tools .version { overflow: hidden; text-overflow: ellipsis; } .diff-tools > :not(.version) { flex-shrink: 0; }
