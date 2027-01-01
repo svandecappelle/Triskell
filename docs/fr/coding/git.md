@@ -45,4 +45,4 @@ Lignes ajoutées, modifiées et supprimées dans la marge (cliquer pour comparer
 
 - **Comparer avec la version précédente** : vos modifications en cours, enregistrées ou non, face au dernier commit ; sans modification, ce que le dernier commit du fichier a changé. Les flèches au-dessus passent d'une version à l'autre, renommages compris.
 - **Historique du fichier** : ses commits, dans la vue Git.
-- **Afficher ou masquer l'auteur de chaque ligne** : colonne à gauche du code, gardée d'un lancement à l'autre. Cliquer sur un nom montre son commit ; cliquer sur l'identifiant ouvre aussi ce qu'il a changé dans le fichier.
+- **Afficher ou masquer l'auteur de chaque ligne** : colonne à part, à gauche des numéros de ligne, gardée d'un lancement à l'autre. Cliquer sur un nom montre son commit ; cliquer sur l'identifiant ouvre aussi ce qu'il a changé dans le fichier.

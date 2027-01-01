@@ -69,6 +69,8 @@ export class Group {
   private readonly sourceButton = iconButton('go-to-file', tr`Revenir au texte Markdown (Ctrl+Maj+M)`, () => this.togglePreview());
   // monaco-component : les menus de Monaco s'attachent ici, hors de .monaco-editor, et y prennent leurs couleurs.
   private readonly codeHost = h('div', { class: 'editor-host monaco-component' });
+  /** Auteur de chaque ligne, à gauche du code et hors de l'éditeur ; rempli par annotations.ts. */
+  readonly blame = h('div', { class: 'blame', hidden: true });
   private readonly diffBar = h('div', { class: 'diff-bar', hidden: true });
   private readonly diffHost = h('div', { class: 'editor-host monaco-component', hidden: true });
   private readonly empty = h('div', { class: 'empty' },
@@ -91,7 +93,7 @@ export class Group {
     };
     this.editor = monaco.editor.create(this.codeHost, { ...options, model: null });
     keepQuickFix(this.editor);
-    this.panes = new MergePanes(this.editor, this.codeHost, options);
+    this.panes = new MergePanes(this.editor, h('div', { class: 'code-area' }, this.blame, this.codeHost), options);
     this.diffEditor = monaco.editor.createDiffEditor(this.diffHost, { ...options, readOnly: true, originalEditable: false });
     this.bpDecorations = this.editor.createDecorationsCollection();
     this.currentLine = this.editor.createDecorationsCollection();

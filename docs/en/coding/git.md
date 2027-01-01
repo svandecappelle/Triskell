@@ -45,4 +45,4 @@ Added, modified and deleted lines in the margin (click to compare, Alt+F5 for th
 
 - **Compare with the previous version**: your current changes, saved or not, against the last commit; without changes, what the file's last commit changed. The arrows above move from one version to another, renames included.
 - **File history**: its commits, in the Git view.
-- **Show or hide the author of each line**: a column to the left of the code, kept from one launch to the next. Click a name to show its commit; click the commit ID to also open what it changed in the file.
+- **Show or hide the author of each line**: a separate column to the left of the line numbers, kept from one launch to the next. Click a name to show its commit; click the commit ID to also open what it changed in the file.
