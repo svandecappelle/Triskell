@@ -1,10 +1,4 @@
-- Points d'arrêt : s'arrêter au N-ième passage, ou écrire un message sans s'arrêter (Maj+clic ou clic droit dans la marge) 
-- Débogage : choix des exceptions sur lesquelles s'arrêter, par langage. Perl s'arrête maintenant par défaut sur une erreur qui termine le programme 
-- Fichiers Latin-1 et Windows-1252 : ouverts et enregistrés dans leur encodage, à choisir dans la barre d'état 
-- `.editorconfig` : indentation et fins de ligne du projet suivies. Enregistrer un fichier peut convertir toutes ses fins de ligne 
-- Windows : un fichier ouvert est bien relu après un `git rebase` ou une autre rafale de changements 
-- Windows : résultats justes avec une commande de test Go personnalisée 
-- « Tout enregistrer » n'oublie plus de fichier pendant un renommage, et « Indexer ce bloc » ne refuse plus d'agir à tort 
-- Ctrl+. ouvre le menu même quand le serveur de langage tarde 
-- Go sans gopls : première complétion plus rapide 
-- Relancer les tests en échec : un test Go qui vient de réussir ne redevient plus « en échec » 
+- Liens Lancer, Déboguer et Couverture : présents au-dessus de tous les tests Python que désigne « python_files » dans la configuration de pytest, y compris aux formats de pytest 9 
+- Ces liens ne se perdent plus quand l'éditeur perd le focus juste après l'ouverture d'un fichier 
+- Tests Python : la liste reste affichée quand pytest ne peut pas charger les tests, avec la cause et le Python employé 
+- Après un changement de raccourcis clavier, la frappe ne quitte plus la palette ou la ligne de commande de Vim
