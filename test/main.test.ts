@@ -249,6 +249,18 @@ test.skipIf(!PYTEST_PATH)('tests Python : ce que pytest ne peut pas charger est 
   expect(all.errors[0]).toContain("No module named 'module_absent'");
 });
 
+test('tests pytest : découverte quand seul python_files désigne les fichiers', async () => {
+  const root = tempDir('triskell-motifs-');
+  mkdirSync(join(root, 'tests', 'api'), { recursive: true });
+  writeFileSync(join(root, 'setup.cfg'), '[tool:pytest]\npython_files = tests/*/*.py\n');
+  writeFileSync(join(root, 'tests', 'api', 'admin.py'), 'def test_a(): pass\n');
+  // Lus dans le source, puis par pytest s'il est là.
+  for (const python of ['pytest {File}::{TestName}', ...(PYTEST_PATH ? [''] : [])]) {
+    const { items, errors } = await new TestRunner(root, () => ({ ...settings(), testCommands: { python } }), join(__dirname, '..', 'resources'), () => {}).discover();
+    expect([items.map((i) => i.name), errors]).toEqual([['', 'test_a'], []]);
+  }
+});
+
 test.skipIf(!PERL)('tests : relance pendant un lancement, exemple Go sans sortie attendue', async () => {
   const root = project();
   const events: TestEvent[] = [];

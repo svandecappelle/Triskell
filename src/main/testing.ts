@@ -8,7 +8,7 @@ import { isTestFile, testLines } from '../shared/test-lines';
 import { Coverage } from './coverage';
 import { perlIncludes } from './debug';
 import { exec, lines } from './exec';
-import { allFiles } from './files';
+import { allFiles, pytestPatterns } from './files';
 import { basename, delimiter, dirname, join, relative, slash, tmpdir, WINDOWS } from './paths';
 import { taskStyle } from './shells';
 import { spawn, stopTree } from './spawn';
@@ -76,7 +76,8 @@ export class TestRunner {
 
   /** Par pytest, qui connaît chaque cas ; par le source si une commande le remplace, ou pour ce qu'il n'a pas pu charger. */
   private async discoverPython(files: string[], errors: string[]): Promise<TestItem[]> {
-    const own = files.filter((f) => isTestFile('python', f));
+    const patterns = await pytestPatterns(this.root);
+    const own = files.filter((f) => isTestFile('python', f, patterns));
     if (!own.length) return [];
     // La commande a son propre environnement : celui d'ici n'a peut-être ni pytest ni les modules du projet.
     if (testCommand(this.settings(), 'python', this.remote)) return pythonSource(own);

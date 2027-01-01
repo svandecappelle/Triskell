@@ -3,6 +3,7 @@ import { type FileHits, fingerprint, findHits, matcher, type SearchOptions, type
 import type { Encoding } from '../shared/encoding';
 import { type EditorConfig, type FileStyle, parseEditorConfig, styleFrom } from '../shared/editorconfig';
 import { imageType } from '../shared/markdown';
+import { PYTEST_CONFIGS, PYTEST_FILES, pytestFiles } from '../shared/pytest';
 import type { Entry, FileData } from '../shared/types';
 import { decode, encode } from './encoding';
 import { dirname, join, matchesGlob, relative, isAbsolute } from './paths';
@@ -46,6 +47,18 @@ export async function editorConfig(path: string): Promise<FileStyle> {
     if (config.root) break;
   }
   return styleFrom(found);
+}
+
+/** Motifs des fichiers de test Python : ceux du premier fichier qui configure pytest, dans ce dossier ou au-dessus. */
+export async function pytestPatterns(root: string): Promise<string[]> {
+  for (let dir = root, last = ''; dir !== last; last = dir, dir = dirname(dir)) {
+    for (const name of PYTEST_CONFIGS) {
+      const text = await readFile(join(dir, name), 'utf8').catch(() => null);
+      const found = text === null ? undefined : pytestFiles(name, text);
+      if (found) return found;
+    }
+  }
+  return PYTEST_FILES;
 }
 
 /** Image sous forme d'adresse « data: », la seule que la page accepte en dehors des siennes ; passe aussi par SSH. */
