@@ -51,6 +51,7 @@ indent_size = 2
 - **Go** keeps its tabs, like `gofmt`; only their width on screen follows.
 - `.editorconfig` files in the folders above count too, up to the one with `root = true`. A change applies at once to open files, if it is made in an open folder.
 - **Format** uses ruff, perltidy or gofmt, which have their own configuration.
+- **Format selection** (Ctrl+K then Ctrl+F, or right-click) leaves the rest of the file as it is; without a selection, only the cursor's line counts. What belongs together is not split: touching a misplaced Go import sorts the neighboring imports, and ruff handles whole statements.
 
 ## File encoding
 

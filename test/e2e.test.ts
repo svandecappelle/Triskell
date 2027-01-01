@@ -2547,6 +2547,161 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
+  test('mettre en forme la sélection : Go, Python, et gq de Neovim', async (ctx) => {
+    const old = 'package main\n\nimport (\n  "os"\n  "fmt"\n)\n\nfunc a() {\n  x:=1\n  fmt.Println(x)\n}\n\nfunc main() {\n  y:=2\n  fmt.Println(y, os.Args)\n  a()\n}\n';
+    const root = small({ 'go.mod': 'module exemple\n\ngo 1.22\n', 'main.go': old, 'app.py': 'a=1\nb=2\nc=3\n' });
+    const { page, errors, shot } = await launch(ctx, root);
+    const select = (from: number, to: number, column = 1) => page.evaluate(([a, b, c]) => {
+      const e = (window as any).__triskell.editors.editor;
+      e.setSelection({ startLineNumber: a, startColumn: 1, endLineNumber: b, endColumn: c });
+      // La fenêtre peut être trop petite pour tout le fichier.
+      e.revealLineInCenter(a, 1);
+      e.focus();
+    }, [from, to, column]);
+    await openFile(page, 'main.go');
+    await ready(page, has('gopls') ? 'gopls' : 'triskell-go');
+    // La ligne 11, où la sélection s'arrête sans rien en prendre, n'en fait pas partie.
+    await select(9, 10);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.press('Control+f');
+    let now = old.replace('  x:=1', '\tx := 1');
+    await until(async () => (await value(page)) === now, 'une seule ligne mise en forme');
+    // Le tri des imports va d'un bloc.
+    await select(4, 4, 7);
+    await page.click('.view-line:has-text("os"):not(:has-text("Args"))', { button: 'right', position: { x: 30, y: 8 } });
+    await page.waitForSelector('.monaco-menu :text-is("Format Selection")');
+    await shot('selection-menu');
+    await page.keyboard.press('Escape');
+    await select(4, 4, 7);
+    await page.evaluate(() => (window as any).__triskell.editors.editor.getAction('editor.action.formatSelection').run());
+    now = now.replace('  "os"\n  "fmt"\n', '\t"fmt"\n\t"os"\n');
+    await until(async () => (await value(page)) === now, 'imports triés ensemble');
+    // Une seule annulation suffit.
+    await page.keyboard.press('Control+z');
+    expect(await value(page)).toContain('  "os"\n  "fmt"\n');
+    await page.keyboard.press('Control+y');
+
+    await page.keyboard.press('Control+Shift+p');
+    await page.fill('.pick input', 'neovim');
+    await page.keyboard.press('Enter');
+    await page.click('.pick-item:has-text("Neovim")');
+    await page.waitForSelector('.editor-group.focused .mode-name:text-is("NORMAL")');
+    await cursor(page, 14);
+    await page.keyboard.type('Vj');
+    await page.waitForSelector('.editor-group.focused .mode-name:text-is("VISUEL LIGNE")');
+    await page.keyboard.type('gq');
+    now = now.replace('  y:=2\n  fmt', '\ty := 2\n\tfmt');
+    await until(async () => (await value(page)) === now, 'gq');
+    await page.waitForSelector('.editor-group.focused .mode-name:text-is("NORMAL")');
+    expect(await page.evaluate(() => (window as any).__triskell.editors.editor.getPosition())).toMatchObject({ lineNumber: 14, column: 1 });
+
+    if (has('ruff')) {
+      await openFile(page, 'app.py');
+      await ready(page, 'ruff');
+      await select(2, 2, 4);
+      await page.evaluate(() => (window as any).__triskell.editors.editor.getAction('editor.action.formatSelection').run());
+      await until(async () => (await value(page)) === 'a=1\nb = 2\nc=3\n', 'ruff');
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test('aller à l’implémentation et au type : gopls, Python, et message sans gopls', async (ctx) => {
+    const files = {
+      'go.mod': 'module exemple\n\ngo 1.22\n',
+      'formes.go': 'package main\n\ntype Forme interface{ Aire() int }\n\ntype Carre struct{ c int }\n\nfunc (c Carre) Aire() int { return c.c * c.c }\n',
+      'main.go': 'package main\n\nfunc main() {\n\tvar f Forme = Carre{2}\n\tprintln(f.Aire())\n}\n',
+      'app.py': 'from formes import Carre, Forme\n\ncarre = Carre()\n\n\ndef f(forme: Forme) -> int:\n    return forme.aire() + carre.aire()\n',
+      'formes.py': 'class Forme:\n    def aire(self) -> int:\n        raise NotImplementedError\n\n\nclass Carre(Forme):\n    def aire(self) -> int:\n        return 4\n',
+      'main.pl': 'use strict;\nprint 1;\n',
+    };
+    const at = (page: Page) => page.evaluate(() => (window as any).__triskell.editors.editor.getPosition().lineNumber as number);
+    const arrived = async (page: Page, file: string, line: number) => {
+      await page.waitForSelector(`.tab.active:has-text("${file}")`);
+      await until(async () => (await at(page)) === line, `${file}:${line}`);
+    };
+    const palette = async (page: Page, label: string) => {
+      await page.keyboard.press('Control+Shift+p');
+      await page.fill('.pick input', label);
+      await page.click(`.pick-item:has(:text-is("${label}"))`);
+    };
+
+    // Un faux gopls : ce qui est demandé, et où mène la réponse.
+    const bin = tempDir('triskell-gopls-');
+    fakeProgram(bin, 'gopls', `const { appendFileSync } = require('node:fs');
+let input = Buffer.alloc(0);
+const send = (m) => { const s = JSON.stringify({ jsonrpc: '2.0', ...m }); process.stdout.write('Content-Length: ' + Buffer.byteLength(s) + '\\r\\n\\r\\n' + s); };
+const place = (params, line, character) => [{ uri: params.textDocument.uri.replace('main.go', 'formes.go'), range: { start: { line, character }, end: { line, character: character + 4 } } }];
+const answers = {
+  initialize: () => ({ capabilities: { textDocumentSync: 2, implementationProvider: true, typeDefinitionProvider: true } }),
+  'textDocument/implementation': (p) => place(p, 6, 15),
+  'textDocument/typeDefinition': (p) => place(p, 2, 5),
+};
+process.stdin.on('data', (d) => {
+  input = Buffer.concat([input, d]);
+  for (;;) {
+    const head = input.indexOf('\\r\\n\\r\\n');
+    if (head < 0) return;
+    const size = Number(/Content-Length: (\\d+)/i.exec(input.subarray(0, head).toString())[1]);
+    if (input.length < head + 4 + size) return;
+    const m = JSON.parse(input.subarray(head + 4, head + 4 + size).toString());
+    input = input.subarray(head + 4 + size);
+    if (m.method?.startsWith('textDocument/') && m.params.position) appendFileSync(${JSON.stringify(join(bin, 'demandes'))}, m.method + ' ' + m.params.position.line + ':' + m.params.position.character + '\\n');
+    if (m.id !== undefined && m.method) send({ id: m.id, result: answers[m.method]?.(m.params) ?? null });
+  }
+});
+`);
+    await Promise.all([
+      (async () => {
+        const { page, errors } = await launch(ctx, small(files), { env: { PATH: `${bin}${delimiter}${process.env.PATH}`, TRISKELL_TOOLS: tempDir('triskell-outils-') } });
+        await openFile(page, 'main.go');
+        await ready(page, 'gopls');
+        await cursor(page, 5, 13);
+        await page.keyboard.press('Control+F12');
+        await arrived(page, 'formes.go', 7);
+        await openFile(page, 'main.go');
+        await cursor(page, 5, 10);
+        await palette(page, 'Aller à la définition du type');
+        await arrived(page, 'formes.go', 3);
+        expect(readFileSync(join(bin, 'demandes'), 'utf8')).toMatch(/implementation 4:12\n[^]*typeDefinition 4:9\n/);
+        expect(errors).toEqual([]);
+      })(),
+      (async () => {
+        const { page, errors, shot } = await launch(ctx, small(files));
+        await openFile(page, 'app.py');
+        await ready(page, 'basedpyright');
+        await cursor(page, 7, 29);
+        await palette(page, 'Aller à la définition du type');
+        await arrived(page, 'formes.py', 6);
+        await cursor(page, 2, 10);
+        await page.keyboard.press('Control+F12');
+        // Deux réponses, la méthode elle-même et celle de Carre : Monaco les montre au lieu de choisir.
+        await until(async () => (await page.locator('.reference-zone-widget .monaco-list-row').count()) >= 2, 'les deux implémentations');
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('.reference-zone-widget', { state: 'detached' });
+        // Définition et références, aussi depuis la palette.
+        await openFile(page, 'app.py');
+        await cursor(page, 3, 10);
+        await palette(page, 'Aller à la définition');
+        await arrived(page, 'formes.py', 6);
+        await palette(page, 'Trouver les références');
+        await page.waitForSelector('.reference-zone-widget .monaco-list-row');
+        await page.keyboard.press('Escape');
+        await openFile(page, 'main.pl');
+        await palette(page, 'Aller à l’implémentation');
+        await page.waitForSelector('text=Indisponible pour ce langage');
+        if (!has('gopls')) {
+          await openFile(page, 'main.go');
+          await ready(page, 'triskell-go');
+          await cursor(page, 5, 13);
+          await page.keyboard.press('Control+F12');
+          await page.waitForSelector('text=demande gopls');
+          await shot('go-sans-gopls-implementation');
+        }
+        expect(errors).toEqual([]);
+      })(),
+    ]);
+  });
+
   test('remplacer dans le projet : aperçu, choix, texte non enregistré, fichier changé, annulation', async (ctx) => {
     const root = tempDir('triskell-remplacer-');
     const write = (name: string, text: string) => writeFileSync(join(root, name), text);

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from 'no
 import type { CompletionItem, DocumentSymbol, Range, SignatureHelp, TextEdit } from 'vscode-languageserver-protocol';
 import { exec } from '../main/exec';
 import { cacheDir, dirname, exe, isAbsolute, join, slash } from '../main/paths';
-import { diffLines } from '../shared/line-diff';
+import { diffLines, lineEdits } from '../shared/line-diff';
 import { gofmt, goOptions, parseStream, targets, withOverlay } from './check';
 import { type Importable, ImportIndex, visible } from './imports';
 import { tr } from '../shared/i18n';
@@ -292,16 +292,7 @@ export async function format(go: string, file: string, text: string, signal?: Ab
   if (r.code !== 0) throw new Error(r.stderr.replaceAll('<standard input>', tr`ligne`).trim().split('\n')[0]);
   const before = text.split(/\r?\n/);
   const after = r.stdout.split('\n');
-  return diffLines(before, after).map((c) => {
-    const lines = after.slice(c.start, c.start + c.count);
-    // En fin de texte, la dernière ligne n'a pas de retour : on part de la fin de la ligne précédente.
-    if (c.oldStart + c.oldCount === before.length && c.oldStart > 0) {
-      const line = c.oldStart - 1;
-      return { range: { start: { line, character: before[line].length }, end: { line: before.length - 1, character: before.at(-1)!.length } }, newText: lines.map((l) => `\n${l}`).join('') };
-    }
-    if (c.oldCount === before.length) return { range: { start: { line: 0, character: 0 }, end: { line: before.length - 1, character: before.at(-1)!.length } }, newText: lines.join('\n') };
-    return { range: { start: { line: c.oldStart, character: 0 }, end: { line: c.oldStart + c.oldCount, character: 0 } }, newText: lines.map((l) => `${l}\n`).join('') };
-  });
+  return lineEdits(before, after, diffLines(before, after));
 }
 
 const brief = ({ Name, Path, Std }: Importable) => ({ Name, Path, Std });

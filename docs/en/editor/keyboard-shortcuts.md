@@ -14,13 +14,14 @@ For Neovim or Emacs shortcuts, see [Neovim and Emacs](neovim-emacs.md).
 | Ctrl+T / Ctrl+Shift+O | go to a symbol in the project / in the file |
 | Ctrl+Shift+F / Ctrl+Shift+H | search / replace in the project |
 | F12, Shift+F12, F2 | definition, references, rename |
+| Ctrl+F12 | implementation (Python, and Go with gopls); the type is in the right-click menu |
 | Shift+Alt+O / Ctrl+. | organize imports / quick fixes |
 | Ctrl+F5 / F5 | run / debug the active file |
 | Ctrl+Shift+B | run a project task |
 | Ctrl+Shift+F10 | run failed tests again |
 | Ctrl+Shift+T | new terminal |
 | Ctrl+J | show or hide the bottom panel |
-| Ctrl+Shift+I | format |
+| Ctrl+Shift+I / Ctrl+K then Ctrl+F | format the file / the selection |
 | Ctrl+N / Ctrl+S / Ctrl+Shift+S | new file / save / save all |
 | Ctrl+`\`, Ctrl+1, Ctrl+2 | split the editor, go to the left side, to the right side |
 | Alt+F5 / Shift+Alt+F5 | next / previous Git change or conflict |

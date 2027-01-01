@@ -14,13 +14,14 @@ Pour les raccourcis Neovim ou Emacs, voir [Neovim et Emacs](neovim-emacs.md).
 | Ctrl+T / Ctrl+Maj+O | aller à un symbole du projet / du fichier |
 | Ctrl+Maj+F / Ctrl+Maj+H | rechercher / remplacer dans le projet |
 | F12, Maj+F12, F2 | définition, références, renommer |
+| Ctrl+F12 | implémentation (Python, et Go avec gopls) ; le type est au clic droit |
 | Maj+Alt+O / Ctrl+. | organiser les imports / corrections rapides |
 | Ctrl+F5 / F5 | exécuter / déboguer le fichier actif |
 | Ctrl+Maj+B | lancer une tâche du projet |
 | Ctrl+Maj+F10 | relancer les tests en échec |
 | Ctrl+Maj+T | nouveau terminal |
 | Ctrl+J | afficher ou masquer le panneau inférieur |
-| Ctrl+Maj+I | mettre en forme |
+| Ctrl+Maj+I / Ctrl+K puis Ctrl+F | mettre en forme le fichier / la sélection |
 | Ctrl+N / Ctrl+S / Ctrl+Maj+S | nouveau fichier / enregistrer / tout enregistrer |
 | Ctrl+`\`, Ctrl+1, Ctrl+2 | partager l'éditeur, aller à gauche, à droite |
 | Alt+F5 / Maj+Alt+F5 | modification Git ou conflit suivant / précédent |

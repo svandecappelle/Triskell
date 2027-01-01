@@ -14,7 +14,7 @@ import { GitView } from './git';
 import { GoGenerator } from './go-generate';
 import { HttpClient } from './http';
 import { Keymaps } from './keymap';
-import { LanguageClients } from './lsp';
+import { BEYOND, LanguageClients } from './lsp';
 import { LoadView } from './load';
 import { pour, RainBackground, unlocked, wakeUp } from './matrix';
 import { Panel } from './panel';
@@ -407,6 +407,13 @@ async function renderWelcome(): Promise<void> {
 }
 
 // ---- commandes ----
+/** Implémentation ou type : tous les langages ne le proposent pas, et Monaco ne dirait rien. */
+function goBeyond(action: string): void {
+  const model = editors.editor.getModel();
+  if (!model) return;
+  if (BEYOND.has(model.getLanguageId())) editors.action(action);
+  else toast(tr`Indisponible pour ce langage`, 'error');
+}
 /** L'AppImage seule n'est pas déjà dans le menu des applications. */
 let isAppImage = false;
 void attempt(async () => (isAppImage = await api.appMenuSupported()));
@@ -463,9 +470,12 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'zoom.out': { label: tr`Réduire le texte de la zone active`, keys: 'ctrl+-', run: () => zoom.change(-1) },
   'zoom.reset': { label: tr`Rétablir la taille du texte de la zone active`, keys: 'ctrl+0', run: () => zoom.change(0) },
   'editor.format': { label: tr`Mettre en forme`, keys: 'ctrl+shift+i', run: () => editors.action('editor.action.formatDocument') },
+  'editor.formatSelection': { label: tr`Mettre en forme la sélection (Ctrl+K Ctrl+F)`, run: () => editors.action('editor.action.formatSelection') },
   'editor.imports': { label: tr`Organiser les imports`, keys: 'shift+alt+o', run: () => editors.action('editor.action.organizeImports') },
   'editor.rename': { label: tr`Renommer le symbole`, run: () => editors.action('editor.action.rename') },
   'editor.definition': { label: tr`Aller à la définition`, run: () => editors.action('editor.action.revealDefinition') },
+  'editor.implementation': { label: tr`Aller à l’implémentation`, run: () => goBeyond('editor.action.goToImplementation') },
+  'editor.typeDefinition': { label: tr`Aller à la définition du type`, run: () => goBeyond('editor.action.goToTypeDefinition') },
   'editor.references': { label: tr`Trouver les références`, run: () => editors.action('editor.action.goToReferences') },
   'generate.test': { label: tr`Go : générer un test de la fonction`, run: () => goGenerator.test() },
   'generate.implement': { label: tr`Go : implémenter une interface…`, run: () => goGenerator.implement() },
