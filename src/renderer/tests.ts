@@ -90,7 +90,11 @@ export class TestsView {
     if (!at) return;
     const present = [...new Set(this.items.filter((i) => rootOf(i) === at).map((i) => i.language))];
     const all = present.length ? present : (Object.keys(LANGUAGES) as Language[]);
-    await openTestSetup(at, language ? [language, ...all.filter((l) => l !== language)] : all, () => this.onSettings());
+    await openTestSetup(at, language ? [language, ...all.filter((l) => l !== language)] : all, async () => {
+      await this.onSettings();
+      // Une commande pour Python change la façon de chercher ses tests.
+      void this.discover();
+    });
   }
 
   /** Un dossier a été ajouté ou retiré. */
@@ -127,7 +131,8 @@ export class TestsView {
 
   /** Tests en échec ; un paquet ou un fichier entier si aucun de ses tests n'est en cause, par exemple s'il ne compile pas. */
   private failed(): TestItem[] {
-    const bad = this.items.filter((i) => this.results.get(i.id)?.state === 'failed');
+    const outcome = this.outcomes();
+    const bad = this.items.filter((i) => outcome(i)?.state === 'failed');
     return bad.filter((i) => i.name || !bad.some((x) => x.name && x.language === i.language && x.target === i.target));
   }
 
@@ -137,15 +142,23 @@ export class TestsView {
     if (!items.length) return toast(tr`Aucun test en échec`);
     const { results } = this;
     const before = new Map(results);
-    await this.run(items);
+    const complete = await this.run(items);
     if (results !== this.results) return;
     // Arrêtée avant d'arriver à un test, la relance ne dit rien de lui : il reste en échec.
-    for (const { id } of items) if ((results.get(id)?.state ?? 'unknown') === 'unknown') results.set(id, before.get(id)!);
+    const reached = this.outcomes();
+    const known = (state?: TestState) => !!state && state !== 'unknown';
+    const byTest = Map.groupBy(before.keys(), testOf);
+    for (const i of items) {
+      if (complete && known(reached(i)?.state)) continue;
+      // Les cas d'un test paramétré ont chacun leur résultat.
+      for (const id of byTest.get(i.id) ?? []) if (!known(results.get(id)?.state)) results.set(id, before.get(id)!);
+    }
+    const outcome = this.outcomes();
     // Le paquet ou le fichier n'a pas été relancé en entier : son résultat se déduit de ses tests.
     for (const whole of this.items) {
       const own = items.filter((i) => i.name && i.language === whole.language && i.target === whole.target);
       if (whole.name || !own.length || !before.has(whole.id)) continue;
-      const states = this.items.filter((i) => i.name && i.language === whole.language && i.target === whole.target).map((i) => results.get(i.id)?.state);
+      const states = this.items.filter((i) => i.name && i.language === whole.language && i.target === whole.target).map((i) => outcome(i)?.state);
       if (states.includes('failed')) continue;
       if (states.every((s) => s === 'passed' || s === 'skipped')) results.set(whole.id, { id: whole.id, state: 'passed', output: tr`Les tests en échec ont été relancés et réussissent.` });
       else results.delete(whole.id);
@@ -162,8 +175,9 @@ export class TestsView {
   private command = (item: TestItem, coverage?: string) => testCommand(settingsOf(item.target), item.language, !!workspace.remote, coverage ? 'coverage' : 'run');
   private usesCommand = (item: TestItem, coverage?: string) => !!this.command(item, coverage);
 
-  private async run(items: TestItem[], coverage?: 'some' | 'all', every = false): Promise<void> {
-    if (!items.length) return;
+  /** Faux si le lancement a été arrêté ou remplacé. */
+  private async run(items: TestItem[], coverage?: 'some' | 'all', every = false): Promise<boolean> {
+    if (!items.length) return true;
     this.again = () => void this.run(items, coverage, every);
     await this.onBeforeRun();
     const turn = ++this.turn;
@@ -194,6 +208,7 @@ export class TestsView {
     }
     this.busy--;
     this.render();
+    return turn === this.turn;
   }
 
   private async runCommands(root: string, items: TestItem[], every: boolean, turn: number, coverage?: 'some' | 'all'): Promise<CoverageReport | undefined> {
@@ -242,6 +257,12 @@ export class TestsView {
     if (this.result(item).state === 'failed' && !this.usesCommand(item, coverage)) this.showOutput(item);
     // Un test tout juste écrit rejoint la liste.
     if (this.items.length && !this.items.some((i) => covers(item, i.id))) await this.discover();
+  }
+
+  /** Dernier résultat de chaque test de la liste, cas compris : ceux-ci manquent à une liste lue dans le source. */
+  private outcomes(): (item: TestItem) => { state: TestState; ms?: number } | undefined {
+    const cases = new Set([...this.results.keys()].filter((id) => testOf(id) !== id).map(testOf));
+    return (item) => (cases.has(item.id) ? this.result(item) : this.results.get(item.id));
   }
 
   /** Dernier résultat ; celui d'une classe ou d'un test paramétré réunit ses cas. */
@@ -299,11 +320,13 @@ export class TestsView {
     this.failedButton.disabled = !this.failed().length;
     this.showRunners();
     const leaves = this.items.filter((i) => i.name || i.language === 'perl');
-    const count = (s: TestState) => leaves.filter((i) => this.results.get(i.id)?.state === s).length;
+    const outcome = this.outcomes();
+    const states = leaves.map((i) => outcome(i)?.state);
+    const count = (s: TestState) => states.filter((x) => x === s).length;
     this.summary.textContent = !leaves.length ? tr`Aucun test trouvé.` : tr`${count('passed')} réussi(s), ${count('failed')} en échec, ${count('skipped')} ignoré(s) sur ${leaves.length}${this.busy ? tr` — en cours` : ''}`;
     if (this.errors.length) this.summary.textContent += `\n${this.errors.join('\n')}`;
     this.list.replaceChildren(...this.items.map((i) => {
-      const r = this.results.get(i.id);
+      const r = outcome(i);
       const state = r?.state ?? 'unknown';
       const children = i.name ? [i] : this.items.filter((x) => x.language === i.language && x.target === i.target);
       const show = () => this.showOutput(i);
@@ -322,6 +345,9 @@ export class TestsView {
 
 /** `id` désigne ce test, un de ses cas, ou un test de ce fichier, de ce paquet ou de cette classe. */
 const covers = (item: TestItem, id: string) => id === item.id || (item.name ? id.startsWith(`${item.id}[`) || id.startsWith(`${item.id}::`) : id.startsWith(item.id));
+
+/** Test d'un cas paramétré ; l'identifiant lui-même sinon. */
+const testOf = (id: string) => /^([^\0]*\0[^\0]*\0[^\0[]+)\[/.exec(id)?.[1] ?? id;
 
 /** Arrondi vers le bas : 100 % veut dire que tout a été lancé. */
 const percent = (covered: number, total: number) => tr`${Math.floor((covered / total) * 100)} %`;

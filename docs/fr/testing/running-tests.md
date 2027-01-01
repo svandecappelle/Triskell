@@ -12,6 +12,18 @@ Les fichiers modifiés sont enregistrés avant chaque lancement.
 
 Triskell emploie `go test`, pytest (celui du projet) et `prove`. **Ctrl+F10** lance le test sous le curseur.
 
+## La liste des tests Python
+
+pytest établit la liste : il importe donc les tests, et le Python du projet doit avoir leurs dépendances. Triskell ne les installe pas et ne lit pas `requirements.txt`.
+S'il n'y arrive pas, la vue Tests affiche la cause et le Python employé, puis les tests lus dans le source.
+
+Avec une [commande de test](custom-commands.md) pour Python, pytest n'est pas lancé pour la liste : elle est toujours lue dans le source.
+
+Dans une liste lue dans le source :
+
+- un test paramétré tient sur une ligne, qui lance tous ses cas et réunit leurs résultats ;
+- les tests hérités, créés à l'exécution ou aux noms inhabituels (`python_files`, `python_functions`, `python_classes`) n'apparaissent pas.
+
 ## Voir aussi
 
 - [Commandes de test personnalisées](custom-commands.md) : passer par un conteneur ou un script d'équipe.

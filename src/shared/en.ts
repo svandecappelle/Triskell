@@ -316,6 +316,8 @@ export const EN: Record<string, string> = {
   'Linter Perl': 'Perl linter',
   // src/main/testing.ts
   'pytest a échoué': 'pytest failed',
+  '{0} et {1} autre(s)': '{0} and {1} {1|other|others}',
+  'pytest n’a pas pu charger tous les tests, avec {0} :': 'pytest could not load all the tests, using {0}:',
   'Réglages : « {0} » doit être une commande{1}': 'Settings: “{0}” must be a command{1}',
   ', ou un objet avec « command »': ', or an object with “command”',
   'Réglages : « {0} » doit contenir {1}': 'Settings: “{0}” must contain {1}',

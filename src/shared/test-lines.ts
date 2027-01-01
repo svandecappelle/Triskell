@@ -6,6 +6,8 @@ export interface TestLine {
   line: number;
   /** Nom attendu par le lanceur ; vide pour le fichier ou le paquet entier. */
   name: string;
+  /** Classe : elle réunit des tests, sans en être un. */
+  group?: boolean;
 }
 
 export const isTestFile = (language: Language, path: string): boolean =>
@@ -36,7 +38,7 @@ function pythonTests(lines: string[]): TestLine[] {
     const path = [...classes, name].join('::');
     if (kind === 'class' ? !name.startsWith('Test') && !/TestCase\b/.test(rest) : !name.startsWith('test')) continue;
     if (kind === 'class') kept.add(path);
-    out.push({ line: line + 1, name: path });
+    out.push({ line: line + 1, name: path, ...(kind === 'class' && { group: true }) });
   }
   return out;
 }

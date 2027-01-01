@@ -212,6 +212,43 @@ test.skipIf(!PYTEST_PATH || !PERL)('tests Go, pytest et prove : découverte et r
   expect(state('TestAdd')).toMatchObject({ state: 'failed', output: expect.stringContaining('syntax error') });
 });
 
+test('tests Python : liste lue dans le source, sans pytest, avec une commande de test', async () => {
+  const root = tempDir('triskell-source-');
+  writeFileSync(join(root, 'conftest.py'), 'import module_absent\n');
+  writeFileSync(join(root, 'test_a.py'), 'import pytest\n\n\nclass TestCas:\n    def test_a(self): pass\n\n\n@pytest.mark.parametrize("n", [1, 2])\ndef test_param(n): pass\n');
+  writeFileSync(join(root, 'test_vide.py'), 'class TestVide:\n    pass\n');
+  // Un interpréteur absent : le lancer serait une erreur.
+  const discover = (python: any, remote = false) =>
+    new TestRunner(root, () => ({ ...settings(), tools: { python: '/absent/python' }, testCommands: { python } }), join(__dirname, '..', 'resources'), () => {}, remote).discover();
+  const names = ['', 'TestCas::test_a', 'test_param'];
+  const found = await discover('pytest {File}::{TestName}');
+  expect(found.errors).toEqual([]);
+  expect(found.items.map((i) => i.name)).toEqual(names);
+  expect(found.items[0]).toMatchObject({ language: 'python', target: join(root, 'test_a.py') });
+  // « remote: false » rend le lanceur intégré sur un serveur ; il échoue, la liste reste.
+  expect((await discover({ command: 'pytest {File}', remote: false })).errors).toEqual([]);
+  const builtin = await discover({ command: 'pytest {File}', remote: false }, true);
+  expect(builtin.errors).toEqual([expect.stringContaining('python est introuvable')]);
+  expect(builtin.items.map((i) => i.name)).toEqual(names);
+});
+
+test.skipIf(!PYTEST_PATH)('tests Python : ce que pytest ne peut pas charger est lu dans le source, avec la cause', async () => {
+  const root = tempDir('triskell-import-');
+  writeFileSync(join(root, 'test_bon.py'), 'import pytest\n\n\n@pytest.mark.parametrize("n", [1, 2])\ndef test_param(n): pass\n');
+  for (const n of [1, 2, 3, 4]) writeFileSync(join(root, `test_ko${n}.py`), 'import module_absent\n\n\ndef test_ko(): pass\n');
+  const runner = new TestRunner(root, settings, join(__dirname, '..', 'resources'), () => {});
+  const some = await runner.discover();
+  expect(some.items.map((i) => i.name).filter(Boolean)).toEqual(['test_param[1]', 'test_param[2]', 'test_ko', 'test_ko', 'test_ko', 'test_ko']);
+  expect(some.errors).toHaveLength(1);
+  expect(some.errors[0]).toContain("test_ko1.py, test_ko2.py, test_ko3.py et 1 autre(s) : ModuleNotFoundError: No module named 'module_absent'");
+  // Un conftest.py en défaut arrête pytest avant toute recherche.
+  writeFileSync(join(root, 'conftest.py'), 'import module_absent\n');
+  const all = await runner.discover();
+  expect(all.items.map((i) => i.name).filter(Boolean).sort()).toEqual(['test_ko', 'test_ko', 'test_ko', 'test_ko', 'test_param']);
+  expect(all.errors[0]).toContain('conftest.py');
+  expect(all.errors[0]).toContain("No module named 'module_absent'");
+});
+
 test.skipIf(!PERL)('tests : relance pendant un lancement, exemple Go sans sortie attendue', async () => {
   const root = project();
   const events: TestEvent[] = [];
