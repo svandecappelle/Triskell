@@ -1,6 +1,6 @@
 /** Dossier ouvert : tout ce qui lit ses fichiers ou lance ses programmes. Tourne sur le poste, ou sur le serveur dans l'agent SSH. */
 import { existsSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
-import type { ContainerAction, GitCarried, GitStash, Language, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem, TestPurpose } from '../shared/types';
+import type { ContainerAction, GitCarried, GitPart, GitStash, Language, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem, TestPurpose } from '../shared/types';
 import { dbOverview, dbQuery, dbRows, dbServers, dbShell } from './database';
 import { containerDo, containerLogs, containers, containerShell, engine } from './docker';
 import { debugPlan, type DebugRequest, expand, goAttach, perlIncludes, preflight } from './debug';
@@ -346,7 +346,7 @@ export function createWorkspace(host: WorkspaceHost) {
     gitBase: async (at: string, path: string) => git.base(await gitRoot(at), path),
     gitBlame: async (at: string, path: string, text: string) => git.blame(await gitRoot(at), path, text),
     gitHunks: async (at: string, path: string, staged: boolean) => git.hunks(await gitRoot(at), path, staged),
-    gitApplyHunk: async (at: string, path: string, staged: boolean, id: string, action: 'stage' | 'unstage' | 'discard') => git.applyHunk(await gitRoot(at), path, staged, id, action),
+    gitApplyHunks: async (at: string, path: string, staged: boolean, parts: GitPart[], action: 'stage' | 'unstage' | 'discard') => git.applyHunks(await gitRoot(at), path, staged, parts, action),
   };
   /** `carry` : les modifications en cours sont mises de côté le temps de l'action. */
   const carried = async (root: string, carry: boolean, message: string, action: (root: string) => Promise<unknown>): Promise<GitCarried> => {

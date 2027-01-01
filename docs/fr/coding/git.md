@@ -9,7 +9,11 @@ Triskell ne force jamais un envoi (`push --force`).
 
 ## Modifications et commits
 
-- **Valider** : fichier par fichier, bloc par bloc (barre au-dessus d'une comparaison), corriger ou annuler le dernier commit.
+- **Valider** : fichier par fichier, bloc par bloc ou ligne par ligne, corriger ou annuler le dernier commit.
+- **Blocs et lignes** : la barre au-dessus d'une comparaison indexe, désindexe ou annule le bloc du curseur, ou seulement les lignes choisies. Des lignes supprimées se choisissent du côté gauche. Ctrl+F8 indexe ou désindexe au clavier.
+- **Plusieurs fichiers** : Ctrl+clic en ajoute un, Maj+clic prend tous ceux jusqu'à lui ; au clavier, Espace et Maj+Espace. Les boutons d'une ligne et le clic droit agissent alors sur tous.
+- **Fichier suivant** : Ctrl+F7 et Ctrl+Maj+F7 passent d'un fichier modifié à l'autre, à son premier bloc. L'onglet ouvert ainsi se ferme quand on le quitte.
+- **Modifier dans la comparaison** : le côté droit d'un fichier non indexé est le fichier lui-même. Git ne voit que ce qui est enregistré : la barre propose d'abord d'enregistrer.
 - **Fichiers modifiés** : en liste ou en arbre (bouton de la section), avec les lignes ajoutées et supprimées. Un dossier de l'arbre s'indexe ou s'annule d'un coup. Les boutons d'une ligne restent visibles une fois qu'elle est choisie.
 - **Dans l'explorateur** : lettre et couleur de chaque fichier modifié (`M`, `A`, `?` non suivi, `U` conflit), point sur les dossiers qui en contiennent, fichiers et dossiers ignorés en gris. Clic droit > **Voir les modifications** ouvre la comparaison.
 

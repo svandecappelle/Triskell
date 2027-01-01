@@ -27,17 +27,17 @@ test.concurrent('blocs : indexer, désindexer, annuler, y compris suppression et
   write('a é.txt', changed);
   const list = await git.hunks(root, 'a é.txt', false);
   expect(list.map((h) => [h.line, h.count])).toEqual([[2, 1], [9, 0], [17, 1], [19, 1]]);
-  await git.applyHunk(root, 'a é.txt', false, list[1].id, 'stage');
+  await git.applyHunks(root, 'a é.txt', false, [{ id: list[1].id }], 'stage');
   expect(run('show', ':a é.txt') + '\n').toBe(text().replace('l10\n', ''));
   const [staged] = await git.hunks(root, 'a é.txt', true);
-  await git.applyHunk(root, 'a é.txt', true, staged.id, 'unstage');
+  await git.applyHunks(root, 'a é.txt', true, [{ id: staged.id }], 'unstage');
   expect(run('diff', '--cached')).toBe('');
   expect(read('a é.txt')).toBe(changed);
   const [first] = await git.hunks(root, 'a é.txt', false);
-  await git.applyHunk(root, 'a é.txt', false, first.id, 'discard');
+  await git.applyHunks(root, 'a é.txt', false, [{ id: first.id }], 'discard');
   expect(read('a é.txt')).toBe(changed.replace('deux', 'l2'));
   // Un bloc qui n'existe plus n'est jamais appliqué ailleurs.
-  await expect(git.applyHunk(root, 'a é.txt', false, first.id, 'discard')).rejects.toThrow('a changé');
+  await expect(git.applyHunks(root, 'a é.txt', false, [{ id: first.id }], 'discard')).rejects.toThrow('a changé');
 });
 
 test.concurrent('fins de ligne converties, réglage de Git pour Windows : blocs, blame et comptes', async () => {
@@ -49,9 +49,9 @@ test.concurrent('fins de ligne converties, réglage de Git pour Windows : blocs,
   write('a.txt', crlf(text({ 2: 'deux', 18: 'dix-huit' })));
   expect(await git.stats(root)).toEqual({ staged: [], changes: [['a.txt', 2, 2]] });
   const [first, second] = await git.hunks(root, 'a.txt', false);
-  await git.applyHunk(root, 'a.txt', false, second.id, 'stage');
+  await git.applyHunks(root, 'a.txt', false, [{ id: second.id }], 'stage');
   expect(run('show', ':a.txt') + '\n').toBe(text({ 18: 'dix-huit' }));
-  await git.applyHunk(root, 'a.txt', false, first.id, 'discard');
+  await git.applyHunks(root, 'a.txt', false, [{ id: first.id }], 'discard');
   expect(read('a.txt')).toBe(crlf(text({ 18: 'dix-huit' })));
   const { commits, lines } = await git.blame(root, 'a.txt', read('a.txt'));
   expect(lines.map((i, n) => (commits[i].hash ? 0 : n + 1)).filter(Boolean)).toEqual([18]);

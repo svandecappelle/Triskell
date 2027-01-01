@@ -8,6 +8,7 @@ description: "Ce que Triskell ne sait pas encore faire, langage par langage et o
 - Tâches : les fichiers inclus par un `Makefile` (`include`) ne sont pas lus ; un chemin avec des espaces n'est cliquable que dans une trace Python.
 - macOS n'est pas pris en charge.
 - Encodages : UTF-8, et Windows-1252 avec Latin-1. Un fichier dans un autre encodage (Latin-2, Shift-JIS…) s'ouvre avec de mauvais caractères ; l'enregistrer n'abîme pas le reste, le convertir en UTF-8, si. L'UTF-16 est refusé.
+- Git : un fichier pas encore suivi s'indexe en entier, pas ligne par ligne.
 - Requêtes HTTP : pas d'environnements (`http-client.env.json`), de scripts `{% … %}` ni de proxy. Reprendre une valeur d'une réponse, ou accepter un certificat auto-signé ou d'entreprise, demande un fichier `.hurl`.
 - Fichiers `.hurl` : ni `xpath`, ni `certificate`, ni options de proxy, de certificat client ou de sortie ; `repeat` non plus.
 - SSH : serveurs Linux seulement. Sans Node.js 22 sur place, il faut un x86-64 avec glibc 2.28 ou plus récent (Debian 10, RHEL 8, Ubuntu 20.04). Pas de redirection de port automatique : utiliser le bouton **Ports** ou, sous Linux, `LocalForward` dans `~/.ssh/config`.

@@ -1,6 +1,7 @@
 import { allFiles, type FileTree, fileTree } from '../shared/file-tree';
 import { graph } from '../shared/git-graph';
-import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitComparison, GitFile, GitHunk, GitOperation, GitStash, GitStatus, Folder } from '../shared/types';
+import { ranks } from '../shared/hunk-lines';
+import type { GitBlameCommit, GitBranch, GitCarried, GitChange, GitCommit, GitComparison, GitFile, GitHunk, GitOperation, GitPart, GitStash, GitStatus, FileData, Folder } from '../shared/types';
 import { api, basename, dirname, folderOf, gitAt, workspace } from './context';
 import type { EditorArea } from './editor';
 import { drawRow } from './git-graph';
@@ -56,6 +57,8 @@ interface DiffContent {
   original: string;
   modified: string;
   hunks: GitHunk[];
+  /** Le fichier tel qu'il vient d'être lu, s'il peut se modifier dans la comparaison. */
+  read?: FileData;
 }
 interface OpenDiff extends DiffContent {
   key: string;
@@ -63,6 +66,8 @@ interface OpenDiff extends DiffContent {
   /** Numéro de la lecture qui a donné ce contenu. */
   asked: number;
 }
+/** Monaco n'a qu'une sorte de fin de ligne par texte. */
+const sameText = (a: string, b: string) => a === b || a.replace(/\r\n?/g, '\n') === b.replace(/\r\n?/g, '\n');
 const sameDiff = (a: DiffContent, b: DiffContent) => a.original === b.original && a.modified === b.modified && a.hunks.map((x) => x.id).join() === b.hunks.map((x) => x.id).join();
 
 /** Un des deux côtés d'une comparaison ; `branch` : suivie quand elle avance. */
@@ -103,8 +108,10 @@ class Repo {
   private readonly details = new Map<string, { message?: string; changes: GitChange[] }>();
   /** Dossiers repliés de l'arbre des fichiers. */
   private readonly folded = new Set<string>();
-  /** Ligne choisie : ses boutons restent visibles. */
-  private chosen = '';
+  /** Lignes choisies, dont les boutons restent visibles ; plusieurs seulement pour des fichiers. */
+  private chosen = new Set<string>();
+  /** Ligne d'où part une sélection faite avec Maj. */
+  private anchor = '';
   private limit = PAGE;
   private all = false;
   private file = '';
@@ -114,6 +121,11 @@ class Repo {
   /** Comparaisons ouvertes, par clé d'onglet, et la dernière, seule dotée d'outils. */
   private readonly diffs = new Map<string, OpenDiff>();
   private lastDiff = '';
+  /** Ordre des fichiers quand le dernier a été montré : le suivant reste connu une fois celui-ci indexé. */
+  private walk: string[] = [];
+  private lastFile = '';
+  /** Onglet ouvert en passant d'un fichier à l'autre : il se ferme quand on le quitte. */
+  private passing = '';
   /** Numéro de la dernière lecture de comparaison demandée. */
   private diffAsked = 0;
   /** Une comparaison tout juste lue prend sa place. */
@@ -276,6 +288,8 @@ class Repo {
     const conflicts = s.files.filter((f) => f.status === 'U');
     const changes = s.files.filter((f) => !f.staged && f.status !== 'U');
     const tracked = changes.filter((f) => f.status !== '?');
+    const known = new Set(s.files.map(keyOf));
+    for (const key of this.chosen) if (this.chosen.size > 1 && !known.has(key)) this.chosen.delete(key);
     const typing = [this.message, this.query].find((e) => e === document.activeElement);
     const focused = this.body.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
     const scroll = this.view.scroller.scrollTop;
@@ -294,10 +308,10 @@ class Repo {
           h('button', { disabled: !canCommit, title: tr`Valider puis envoyer au dépôt distant`, onclick: () => void this.commit(true) }, tr`et envoyer`)),
         this.syncButton(s)),
       conflicts.length > 0 && this.files('conflicts', tr`Conflits`, conflicts),
-      this.files('staged', tr`Indexé`, staged, iconButton('remove', tr`Tout désindexer`, () => void this.act(tr`désindexation`, () => this.git.gitUnstage(paths(staged))))),
+      this.files('staged', tr`Indexé`, staged, iconButton('remove', tr`Tout désindexer`, () => void this.unstage(staged))),
       this.files('changes', tr`Modifications`, changes,
         tracked.length > 0 && iconButton('discard', tr`Annuler toutes les modifications`, () => void this.discardAll(tracked)),
-        iconButton('add', tr`Tout indexer`, () => void this.act(tr`indexation`, () => this.git.gitStage(paths(changes))))),
+        iconButton('add', tr`Tout indexer`, () => void this.stage(changes))),
       this.pinned && this.section('pinned', `Commit ${this.pinned.hash.slice(0, 7)}`, () => [this.detail(this.details.get(this.pinned!.hash)!, `${this.pinned!.author}, ${ago(this.pinned!.time)}`, this.pinned!.hash.slice(0, 7))], iconButton('close', tr`Fermer`, () => {
         this.details.delete(this.pinned!.hash);
         this.pinned = undefined;
@@ -337,8 +351,29 @@ class Repo {
     return [...this.body.querySelectorAll<HTMLElement>('.row[data-key]')];
   }
   private choose(key: string): void {
-    this.chosen = key;
-    for (const r of this.rows) r.classList.toggle('chosen', r.dataset.key === key);
+    const several = this.chosen.size > 1;
+    this.chosen = new Set([key]);
+    this.anchor = key;
+    // Les boutons de chaque ligne disent combien de fichiers ils concernent.
+    if (several) this.render();
+    else for (const r of this.rows) r.classList.toggle('chosen', r.dataset.key === key);
+  }
+  /** Ctrl+clic ajoute ou retire un fichier, Maj+clic prend tous ceux jusqu'à lui. */
+  private chooseMore(key: string, range: boolean): void {
+    const files = this.rows.flatMap((r) => (r.classList.contains('file') ? [r.dataset.key!] : []));
+    const [from, to] = [files.indexOf(this.anchor), files.indexOf(key)].sort((a, b) => a - b);
+    if (range && from >= 0) this.chosen = new Set(files.slice(from, to + 1));
+    else {
+      // Un dossier ou une remise choisis seuls ne se mêlent pas aux fichiers.
+      this.chosen = new Set([...this.chosen].filter((k) => files.includes(k)));
+      if (!this.chosen.delete(key)) this.chosen.add(key);
+      this.anchor = key;
+    }
+    this.render();
+  }
+  /** Fichiers sur lesquels agit un bouton de cette ligne : ceux qui sont choisis avec elle dans la même partie, ou elle seule. */
+  private together(f: GitFile): GitFile[] {
+    return this.chosen.has(keyOf(f)) ? this.status!.files.filter((x) => groupOf(x) === groupOf(f) && this.chosen.has(keyOf(x))) : [f];
   }
 
   private section(id: string, title: string, rows: () => HTMLElement[], ...actions: (HTMLElement | false)[]): HTMLElement {
@@ -356,20 +391,40 @@ class Repo {
   }
 
   /** `data-key` : ligne qu'on peut choisir. */
-  private row(props: Record<string, any>, run: () => unknown, ...children: (Node | string | false)[]): HTMLElement {
+  private row({ more, ...props }: Record<string, any>, run: () => unknown, ...children: (Node | string | false)[]): HTMLElement {
     const key: string | undefined = props['data-key'];
-    return h('div', { tabIndex: 0, ...props, class: `row ${props.class ?? ''} ${key && key === this.chosen ? 'chosen' : ''}`, onclick: () => (key && this.choose(key), run()), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && e.target === e.currentTarget && run() }, ...children);
+    return h('div', { tabIndex: 0, ...props, class: `row ${props.class ?? ''} ${key && this.chosen.has(key) ? 'chosen' : ''}`, onclick: () => (key && this.choose(key), run()), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && e.target === e.currentTarget && run(), ...more }, ...children);
   }
 
   private files(id: string, title: string, files: GitFile[], ...actions: (HTMLElement | false)[]): HTMLElement {
     const inTree = this.view.tree;
     const fileRow = (f: GitFile, depth = 0) => {
       const conflict = f.status === 'U';
-      const lines = this.data.lines.get(keyOf(f));
-      return this.row({ 'data-key': keyOf(f), style: inTree ? `padding-left:${12 + depth * 14}px` : undefined, title: tr`${LABELS[f.status] ?? f.status} : ${f.from ? `${f.from} → ` : ''}${f.path}`, oncontextmenu: (e: MouseEvent) => contextMenu(e, [
+      const key = keyOf(f);
+      const lines = this.data.lines.get(key);
+      const files = this.together(f);
+      const many = files.length > 1;
+      const open = () => void attempt(() => this.diff(f));
+      const more = {
+        onclick: (e: MouseEvent) => {
+          if (e.ctrlKey || e.shiftKey) return this.chooseMore(key, e.shiftKey);
+          this.choose(key);
+          open();
+        },
+        // Maj+clic choisirait aussi le texte de la page.
+        onmousedown: (e: MouseEvent) => e.shiftKey && e.preventDefault(),
+        onkeydown: (e: KeyboardEvent) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter') open();
+          if (e.key !== ' ') return;
+          e.preventDefault();
+          this.chooseMore(key, e.shiftKey);
+        },
+      };
+      return this.row({ 'data-key': key, class: 'file', more, style: inTree ? `padding-left:${12 + depth * 14}px` : undefined, title: tr`${LABELS[f.status] ?? f.status} : ${f.from ? `${f.from} → ` : ''}${f.path}`, oncontextmenu: (e: MouseEvent) => contextMenu(e, this.chosen.size > 1 && this.chosen.has(key) ? this.chosenMenu() : [
         { label: tr`Ouvrir le fichier`, run: () => void attempt(() => this.editors.open(this.full(f.path))) },
         { label: tr`Historique du fichier`, run: () => void this.showHistory(this.full(f.path)) },
-      ]) }, () => void attempt(() => this.diff(f)),
+      ]) }, open,
         h('span', { class: `git-status s-${f.status === '?' ? 'new' : f.status}` }, f.status),
         h('span', {}, basename(f.path)), h('small', {}, [DELETED[f.conflict?.kind ?? ''], !inTree && f.path.includes('/') ? dirname(f.path) : ''].filter(Boolean).join(' · ')),
         !!lines && h('span', { class: 'git-lines', title: tr`${lines[0]} ligne(s) ajoutée(s), ${lines[1]} supprimée(s)` }, lines[0] > 0 && h('span', { class: 's-A' }, `+${lines[0]}`), lines[1] > 0 && h('span', { class: 's-D' }, `−${lines[1]}`)),
@@ -377,8 +432,8 @@ class Repo {
           conflict && iconButton('arrow-left', tr`Garder la version actuelle (HEAD)`, () => void this.resolve(f, 'current')),
           conflict && iconButton('arrow-right', tr`Prendre la version entrante`, () => void this.resolve(f, 'incoming')),
           conflict && iconButton('check', tr`Marquer comme résolu`, () => void this.markResolved(f)),
-          !f.staged && !conflict && iconButton('discard', tr`Annuler les modifications`, () => void this.discard(f)),
-          !conflict && (f.staged ? iconButton('remove', tr`Désindexer`, () => void this.act(tr`désindexation`, () => this.git.gitUnstage(paths([f])))) : iconButton('add', tr`Indexer`, () => void this.act(tr`indexation`, () => this.git.gitStage([f.path]))))));
+          !f.staged && !conflict && iconButton('discard', many ? tr`Annuler les modifications de ${files.length} fichier(s)…` : tr`Annuler les modifications`, () => void this.discard(files)),
+          !conflict && (f.staged ? iconButton('remove', many ? tr`Désindexer ${files.length} fichier(s)` : tr`Désindexer`, () => void this.unstage(files)) : iconButton('add', many ? tr`Indexer ${files.length} fichier(s)` : tr`Indexer`, () => void this.stage(files)))));
     };
     const dirRows = (dir: FileTree<GitFile>, depth: number): HTMLElement[] => {
       const key = `${id}/${dir.path}`;
@@ -393,8 +448,8 @@ class Repo {
         }, icon(open ? 'chevron-down' : 'chevron-right'), h('span', {}, dir.name), h('small', {}, String(inside.length)),
           id !== 'conflicts' && h('span', { class: 'row-actions' },
             id === 'changes' && tracked.length > 0 && iconButton('discard', tr`Annuler les modifications de ce dossier`, () => void this.discardAll(tracked)),
-            id === 'changes' ? iconButton('add', tr`Indexer ce dossier`, () => void this.act(tr`indexation`, () => this.git.gitStage(paths(inside))))
-              : iconButton('remove', tr`Désindexer ce dossier`, () => void this.act(tr`désindexation`, () => this.git.gitUnstage(paths(inside)))))),
+            id === 'changes' ? iconButton('add', tr`Indexer ce dossier`, () => void this.stage(inside))
+              : iconButton('remove', tr`Désindexer ce dossier`, () => void this.unstage(inside)))),
         ...(open ? treeRows(dir, depth + 1) : []),
       ];
     };
@@ -418,13 +473,67 @@ class Repo {
 
   // ---- fichiers et blocs ----
   private readonly full = (path: string) => `${this.status!.root}/${path}`;
+  private readonly stage = (files: GitFile[]) => this.act(tr`indexation`, () => this.git.gitStage(paths(files)));
+  private readonly unstage = (files: GitFile[]) => this.act(tr`désindexation`, () => this.git.gitUnstage(paths(files)));
+  /** Actions sur tous les fichiers choisis, indexés ou non. */
+  private chosenMenu() {
+    const files = this.status!.files.filter((f) => this.chosen.has(keyOf(f)) && f.status !== 'U');
+    const [staged, changes] = [files.filter((f) => f.staged), files.filter((f) => !f.staged)];
+    return [
+      ...(changes.length ? [{ label: tr`Indexer ${changes.length} fichier(s)`, run: () => void this.stage(changes) }] : []),
+      ...(staged.length ? [{ label: tr`Désindexer ${staged.length} fichier(s)`, run: () => void this.unstage(staged) }] : []),
+      ...(changes.length ? [{ label: tr`Annuler les modifications de ${changes.length} fichier(s)…`, run: () => void this.discard(changes) }] : []),
+      { label: tr`Ne plus rien choisir`, run: () => {
+        this.chosen.clear();
+        this.render();
+      } },
+    ];
+  }
+
+  /** Les fichiers comme la vue les range. */
+  private get order(): GitFile[] {
+    return ['conflicts', 'staged', 'changes'].flatMap((g) => {
+      const files = this.status!.files.filter((f) => groupOf(f) === g);
+      return this.view.tree ? allFiles(fileTree(files)) : files;
+    });
+  }
+  /** Montre le fichier voisin de la même partie (« Indexé », « Modifications »), en boucle, à son premier bloc. */
+  async stepFile(step: 1 | -1): Promise<void> {
+    await this.refresh();
+    if (!this.status?.repo) return;
+    const files = this.order;
+    const active = this.editors.focused.active;
+    const compared = active && this.diffs.get(active.key)?.file;
+    const edited = active && files.find((f) => !f.staged && this.full(f.path) === active.path);
+    const from = compared ? keyOf(compared) : edited ? keyOf(edited) : this.lastFile;
+    const group = files.filter((f) => keyOf(f).split(':')[0] === from.split(':')[0]);
+    const list = group.length ? group : files;
+    // Plus dans la liste, parce qu'il vient d'être indexé : ses voisins d'alors disent où reprendre.
+    const walk = list.some((f) => keyOf(f) === from) ? list.map(keyOf) : this.walk;
+    const at = walk.indexOf(from);
+    const around = at < 0 ? [] : [...walk.slice(at + 1), ...walk.slice(0, at)];
+    if (step < 0) around.reverse();
+    const next = list.find((f) => keyOf(f) === around.find((k) => list.some((x) => keyOf(x) === k))) ?? list.find((f) => keyOf(f) !== from);
+    if (!next) return toast(this.named(files.length ? tr`Aucun autre fichier modifié` : tr`Aucun fichier modifié`));
+    const open = new Set(this.editors.groups.flatMap((g) => g.tabs.map((t) => t.key)));
+    const left = this.passing && active?.key === this.passing ? this.passing : '';
+    if (!(await attempt(() => this.diff(next).then(() => true)))) return;
+    const now = this.editors.focused.active?.key ?? '';
+    this.passing = open.has(now) ? '' : now;
+    if (left && left !== now) this.editors.closeIntact(left);
+    const d = this.diffs.get(now);
+    if (d?.hunks.length) this.editors.revealDiffLine(now, d.hunks[0].line);
+    this.body.querySelector('.row.chosen')?.scrollIntoView({ block: 'nearest' });
+  }
 
   private async diff(f: GitFile): Promise<void> {
+    this.walk = this.order.map(keyOf);
+    this.lastFile = keyOf(f);
+    this.choose(keyOf(f));
     if (hasSides(f)) return this.threeWay(f);
     if (f.status === '?' || f.status === 'U') return this.editors.open(this.full(f.path));
     const asked = ++this.diffAsked;
-    this.showDiff(f, await this.readDiff(f), asked);
-    this.choose(keyOf(f));
+    await this.showDiff(f, await this.readDiff(f), asked);
     // Le fichier a pu changer pendant la lecture, sans que l'actualisation connaisse déjà cette comparaison.
     if (asked !== this.diffAsked) await this.refreshDiff();
   }
@@ -437,21 +546,25 @@ class Repo {
     const read = async () => (f.from ? [] : await this.git.gitHunks(f.path, f.staged));
     let hunks = await read();
     for (let tries = 0; ; tries++) {
-      const [original, modified] = await Promise.all([
+      const [original, file] = await Promise.all([
         this.git.gitContent(f.staged ? 'HEAD' : '', f.from ?? f.path),
-        f.staged ? this.git.gitContent('', f.path) : f.status === 'D' ? '' : api.readFile(this.full(f.path)).then((r) => r.text),
+        f.staged ? this.git.gitContent('', f.path) : f.status === 'D' ? '' : api.readFile(this.full(f.path)),
       ]);
+      const content = { original, ...(typeof file === 'string' ? { modified: file } : { modified: file.text, read: file }) };
       // Changé pendant la lecture : les blocs doivent être ceux du texte affiché. Un fichier qui change sans cesse n'attend pas.
       const now = await read();
-      if (tries === 3 || now.map((x) => x.id).join() === hunks.map((x) => x.id).join()) return { original, modified, hunks };
+      if (tries === 3 || now.map((x) => x.id).join() === hunks.map((x) => x.id).join()) return { ...content, hunks };
       hunks = now;
     }
   }
   /** `old` : comparaison déjà ouverte, à mettre à jour sur place. */
-  private showDiff(f: GitFile, content: DiffContent, asked: number, old?: OpenDiff): void {
+  private async showDiff(f: GitFile, { read, ...content }: DiffContent, asked: number, old?: OpenDiff): Promise<void> {
+    // Le côté droit est le fichier lui-même : il s'y modifie comme dans son propre onglet.
+    const doc = read && (await this.editors.editable(this.full(f.path)));
+    if (doc) await this.editors.follow(doc, read);
     const tools = content.hunks.length > 0 && (!old || old.key === this.lastDiff);
     this.placing = true;
-    const key = this.editors.openDiff(this.full(f.path), `${basename(f.path)} (${f.staged ? tr`indexé` : 'modifications'})`, content.original, content.modified, tools ? this.toolbar : undefined, !!old);
+    const key = this.editors.openDiff(this.full(f.path), `${basename(f.path)} (${f.staged ? tr`indexé` : 'modifications'})`, content.original, doc ?? content.modified, tools ? this.toolbar : undefined, !!old);
     this.placing = false;
     this.diffs.set(key, { key, file: f, asked, ...content });
     if (!old) this.lastDiff = key;
@@ -476,29 +589,78 @@ class Repo {
 
   private readonly toolbar = h('div', { class: 'diff-tools' });
   private get hunkAt(): number {
-    const line = this.editors.diffLine(this.lastDiff);
-    const distance = ({ line: from, count }: GitHunk) => (line < from ? from - line : Math.max(0, line - (from + Math.max(count, 1) - 1)));
+    const { side, line } = this.editors.diffCursor(this.lastDiff);
+    const distance = (x: GitHunk) => {
+      const [from, count] = side === 'modified' ? [x.line, x.count] : [x.from, x.removed];
+      return line < from ? from - line : Math.max(0, line - (from + Math.max(count, 1) - 1));
+    };
     const list = this.diffs.get(this.lastDiff)!.hunks;
     return list.reduce((best, x, i) => (distance(x) < distance(list[best]) ? i : best), 0);
   }
-  updateToolbar(): void {
+  /** Comparaison qui a les outils, si elle est à l'écran. */
+  private get tooled(): OpenDiff | undefined {
     const d = this.diffs.get(this.lastDiff);
-    if (!d?.hunks.length || !this.editors.isActive(d.key)) return;
-    const at = this.hunkAt;
-    const go = (step: number) => {
-      this.editors.revealDiffLine(d.key, d.hunks[(at + step + d.hunks.length) % d.hunks.length].line);
-      this.updateToolbar();
-    };
-    const apply = (label: string, action: 'stage' | 'unstage' | 'discard') => void this.act(label, () => this.git.gitApplyHunk(d.file.path, d.file.staged, d.hunks[at].id, action));
+    return d?.hunks.length && this.editors.isActive(d.key) ? d : undefined;
+  }
+  /** Ce qu'on vient d'y écrire n'est pas enregistré : Git ne le connaît pas, et ses blocs sont ailleurs. */
+  private unsaved(d: OpenDiff): boolean {
+    const doc = this.editors.diffDoc(d.key);
+    return !!doc && this.editors.isDirty(doc);
+  }
+  /** Les blocs connus sont ceux d'un autre texte que celui qui est affiché. */
+  private behind(d: OpenDiff): boolean {
+    const doc = this.editors.diffDoc(d.key);
+    return !!doc && !sameText(doc.model.getValue(), d.modified);
+  }
+  /** Blocs touchés par les lignes choisies ; aucun s'il n'y en a pas. */
+  private chosenParts(d: OpenDiff): GitPart[] {
+    const { choice } = this.editors.diffCursor(d.key);
+    return choice ? d.hunks.map((x) => ({ id: x.id, ranks: ranks(x, choice) })).filter((p) => p.ranks.length) : [];
+  }
+  updateToolbar(): void {
+    const d = this.tooled;
+    if (!d) return;
+    const files = [iconButton('arrow-left', tr`Fichier modifié précédent (Ctrl+Maj+F7)`, () => void this.stepFile(-1)), iconButton('arrow-right', tr`Fichier modifié suivant (Ctrl+F7)`, () => void this.stepFile(1))];
+    if (this.unsaved(d)) {
+      return this.toolbar.replaceChildren(h('span', {}, tr`Modifications non enregistrées`), ...files, h('span', { class: 'spacer' }),
+        h('button', { class: 'primary', title: tr`Git ne voit que le fichier enregistré (Ctrl+S)`, onclick: () => void this.editors.save(this.editors.diffDoc(d.key)) }, tr`Enregistrer pour indexer`));
+    }
+    const lines = this.chosenParts(d).length > 0;
     this.toolbar.replaceChildren(
-      iconButton('arrow-up', tr`Bloc précédent`, () => go(-1)), iconButton('arrow-down', tr`Bloc suivant`, () => go(1)),
-      h('span', {}, tr`Bloc ${at + 1} sur ${d.hunks.length}`), h('span', { class: 'spacer' }),
-      ...(d.file.staged ? [h('button', { onclick: () => apply(tr`désindexation`, 'unstage') }, tr`Désindexer ce bloc`)] : [
-        h('button', { onclick: async () => {
-          if ((await api.confirm(tr`Annuler ce bloc ?`, tr`Ces lignes modifiées seront perdues.`, [tr`Annuler le bloc`, tr`Garder`])) === 0) apply(tr`annulation`, 'discard');
-        } }, tr`Annuler ce bloc`),
-        h('button', { class: 'primary', onclick: () => apply(tr`indexation`, 'stage') }, tr`Indexer ce bloc`),
+      iconButton('arrow-up', tr`Bloc précédent`, () => void this.stepHunk(-1)), iconButton('arrow-down', tr`Bloc suivant`, () => void this.stepHunk(1)),
+      h('span', {}, tr`Bloc ${this.hunkAt + 1} sur ${d.hunks.length}`), ...files, h('span', { class: 'spacer' }),
+      ...(d.file.staged ? [h('button', { title: 'Ctrl+F8', onclick: () => void this.applyHere('unstage') }, lines ? tr`Désindexer les lignes choisies` : tr`Désindexer ce bloc`)] : [
+        h('button', { onclick: () => void this.applyHere('discard') }, lines ? tr`Annuler les lignes choisies` : tr`Annuler ce bloc`),
+        h('button', { class: 'primary', title: 'Ctrl+F8', onclick: () => void this.applyHere('stage') }, lines ? tr`Indexer les lignes choisies` : tr`Indexer ce bloc`),
       ]));
+  }
+  /** Va au bloc voisin ; faux si aucune comparaison à outils n'est affichée. */
+  stepHunk(step: number): boolean {
+    const d = this.tooled;
+    if (!d || !this.editors.isFocused(d.key)) return false;
+    this.editors.revealDiffLine(d.key, d.hunks[(this.hunkAt + step + d.hunks.length) % d.hunks.length].line);
+    this.updateToolbar();
+    return true;
+  }
+  /** Agit sur les lignes choisies, sinon sur le bloc du curseur ; sans action précisée, indexe ou désindexe. Faux si rien n'est affiché. */
+  async applyHere(action?: 'stage' | 'unstage' | 'discard'): Promise<boolean> {
+    let d = this.tooled;
+    if (!d || !this.editors.isFocused(d.key)) return false;
+    if (this.unsaved(d)) return toast(tr`Enregistrez d’abord le fichier : Git ne voit pas encore vos dernières modifications`, 'error'), true;
+    // Changé sur le disque, le texte s'affiche avant que Git n'en donne les blocs : les attendre.
+    if (this.behind(d)) {
+      await attempt(() => this.refreshDiff());
+      d = this.tooled;
+      if (!d || this.behind(d)) return toast(tr`Le fichier a changé depuis l’affichage : comparaison actualisée`, 'error'), true;
+    }
+    const what = action ?? (d.file.staged ? 'unstage' : 'stage');
+    // Relevé avant toute question : la comparaison peut s'actualiser pendant ce temps, et Git refusera alors.
+    const lines = this.chosenParts(d);
+    const parts = lines.length ? lines : [{ id: d.hunks[this.hunkAt].id }];
+    if (what === 'discard' && (await api.confirm(lines.length ? tr`Annuler les lignes choisies ?` : tr`Annuler ce bloc ?`, tr`Ces lignes modifiées seront perdues.`, [lines.length ? tr`Annuler ces lignes` : tr`Annuler le bloc`, tr`Garder`])) !== 0) return true;
+    const { path, staged } = d.file;
+    await this.act({ stage: tr`indexation`, unstage: tr`désindexation`, discard: tr`annulation` }[what], () => this.git.gitApplyHunks(path, staged, parts, what));
+    return true;
   }
 
   /** Un onglet revient à l'écran : sa comparaison n'a pas été suivie pendant qu'il était masqué. */
@@ -514,6 +676,8 @@ class Repo {
   }
   private async reloadDiff(d: OpenDiff, asked: number): Promise<void> {
     const file = this.status!.files.find((f) => f.path === d.file.path && f.staged === d.file.staged);
+    // Le texte qu'on vient d'y écrire reste à l'écran jusqu'à son enregistrement, même si Git n'a plus rien à comparer.
+    if ((!file || file.status !== 'M') && this.unsaved(d)) return;
     if (!file || file.status === '?' || file.status === 'U') {
       this.diffs.delete(d.key);
       return this.editors.closeDiff(d.key);
@@ -523,13 +687,28 @@ class Repo {
     const shown = this.diffs.get(d.key);
     if (!content || !shown || !this.editors.hasTab(d.key) || asked < shown.asked) return;
     shown.asked = asked;
+    const doc = this.editors.diffDoc(d.key);
+    if (doc && content.read) await this.editors.follow(doc, content.read);
     if (sameDiff(content, shown)) return;
     const line = this.editors.diffLine(d.key);
-    this.showDiff(file, content, asked, shown);
-    if (this.editors.isActive(d.key)) this.editors.revealDiffLine(d.key, line);
+    await this.showDiff(file, content, asked, shown);
+    // Dans un fichier qui se modifie, le curseur a suivi le texte.
+    if (!doc && this.editors.isActive(d.key)) this.editors.revealDiffLine(d.key, line);
   }
 
-  private async discard(f: GitFile): Promise<void> {
+  private async discard(files: GitFile[]): Promise<void> {
+    const [f] = files;
+    const [tracked, added] = [files.filter((x) => x.status !== '?'), files.filter((x) => x.status === '?')];
+    if (files.length > 1 && !added.length) return this.discardAll(files);
+    if (files.length > 1) {
+      const list = `${files.slice(0, 15).map((x) => x.path).join('\n')}${files.length > 15 ? '\n…' : ''}`;
+      if ((await api.confirm(tr`Annuler les modifications de ${files.length} fichier(s) ?`, tr`${added.length} fichier(s) non suivi(s) iront à la corbeille. Pour les autres, cette action est définitive ; ce qui est indexé est gardé.\n\n${list}`, [tr`Annuler les modifications`, tr`Garder`])) !== 0) return;
+      await this.act(tr`annulation`, async () => {
+        if (tracked.length) await this.git.gitDiscard(paths(tracked));
+        for (const x of added) await this.git.gitTrash(x.path);
+      });
+      return;
+    }
     const untracked = f.status === '?';
     const choice = await api.confirm(
       untracked ? tr`Mettre « ${f.path} » à la corbeille ?` : tr`Annuler les modifications de « ${f.path} » ?`,
@@ -775,7 +954,7 @@ class Repo {
     const switchTo = () => !b.current && void this.checkout(b);
     // Un simple clic ne fait rien : changer de branche par mégarde remplace les fichiers ouverts.
     const key = `branch:${b.name}`;
-    return h('div', { tabIndex: 0, 'data-key': key, class: `row ${b.current ? 'selected' : ''} ${key === this.chosen ? 'chosen' : ''}`, onclick: () => this.choose(key), title: `${b.upstream ? tr`${b.name} suit ${b.upstream}` : b.name}${b.current ? '' : tr`\nDouble-clic ou Entrée : passer sur cette branche`}`,
+    return h('div', { tabIndex: 0, 'data-key': key, class: `row ${b.current ? 'selected' : ''} ${this.chosen.has(key) ? 'chosen' : ''}`, onclick: () => this.choose(key), title: `${b.upstream ? tr`${b.name} suit ${b.upstream}` : b.name}${b.current ? '' : tr`\nDouble-clic ou Entrée : passer sur cette branche`}`,
       ondblclick: (e: MouseEvent) => !(e.target as Element).closest('.row-actions') && switchTo(), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && e.target === e.currentTarget && switchTo() },
       icon(b.current ? 'check' : b.remote ? 'cloud' : 'git-branch'), h('span', {}, b.name), h('small', {}, sync),
       h('span', { class: 'row-actions' },
@@ -1014,6 +1193,13 @@ export class GitView {
     repo.closed = false;
     this.arrange();
     return run(repo);
+  }
+  stepFile = (step: 1 | -1) => this.shown && this.with(`${this.shown.status.root}/`, (r) => r.stepFile(step));
+  /** Bloc voisin dans la comparaison affichée ; faux s'il n'y en a pas. */
+  stepHunk = (step: 1 | -1) => this.repos.some((r) => r.stepHunk(step));
+  async applyHere(): Promise<void> {
+    for (const r of this.repos) if (await r.applyHere()) return;
+    toast(tr`Ouvrez d’abord une comparaison depuis l’onglet Git`);
   }
   showHistory = (path: string) => this.with(path, (r) => r.showHistory(path));
   showCommit = (commit: GitBlameCommit, path: string, line?: number) => this.with(path, (r) => r.showCommit(commit, line));

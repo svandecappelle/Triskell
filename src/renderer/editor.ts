@@ -5,10 +5,11 @@ import { BUILTIN, COLOR_KEYS, SECRET_THEME, SYNTAX_KEYS } from '../shared/themes
 import { parseConflicts } from '../shared/conflicts';
 import type { FileStyle } from '../shared/editorconfig';
 import { type Encoding, isAscii, missing } from '../shared/encoding';
+import type { LineChoice } from '../shared/hunk-lines';
 import type { Edit } from '../shared/search';
 import type { FileData, Session } from '../shared/types';
 import { api, basename, chosenLanguages, folderOf, isAbsolute, isUntitled, languageOf, onWindows, pathOf, settingsOf, titleOf, untitled, withSlashes, workspace } from './context';
-import { type Doc, Group, isMarkdown, isReadOnly, previewKey, responseKey, type Tab } from './editor-group';
+import { type Doc, editedIn, Group, isMarkdown, isReadOnly, previewKey, responseKey, type Tab } from './editor-group';
 import type { HttpRun } from './http';
 import { disposeMerge, type Merge } from './merge';
 import { ask, attempt, cleanError, h, pick, resizable, toast } from './ui';
@@ -75,6 +76,21 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
 export interface Position {
   line: number;
   column?: number;
+}
+
+/** Remplace seulement les lignes qui changent : le curseur et le défilement restent en place. */
+function replaceText(model: monaco.editor.ITextModel, text: string): void {
+  const old = model.getLinesContent();
+  const next = text.split(/\r\n|\r|\n/);
+  let start = 0;
+  while (start < old.length && start < next.length && old[start] === next[start]) start++;
+  let same = 0;
+  while (same < Math.min(old.length, next.length) - start && old[old.length - 1 - same] === next[next.length - 1 - same]) same++;
+  if (start === old.length && start === next.length) return; // seules les fins de ligne diffèrent
+  // Une ligne commune de plus quand un des deux côtés n'en a aucune : ses retours à la ligne se remplacent avec elle.
+  if (start === old.length - same || start === next.length - same) start ? start-- : same--;
+  const end = old.length - same;
+  model.pushEditOperations([], [{ range: new monaco.Range(start + 1, 1, end, model.getLineMaxColumn(end)), text: next.slice(start, next.length - same).join('\n') }], () => null);
 }
 
 /** Documents ouverts, répartis sur un ou deux côtés. */
@@ -351,7 +367,8 @@ export class EditorArea {
   }
   /** Éditeur qui affiche ce modèle, s'il y en a un. */
   showing(model: monaco.editor.ITextModel): monaco.editor.IStandaloneCodeEditor | undefined {
-    return [this.current, ...this.groups].find((g) => g.editor.getModel() === model)?.editor;
+    const groups = [this.current, ...this.groups];
+    return groups.find((g) => g.editor.getModel() === model)?.editor ?? groups.find((g) => g.active?.diff?.modified === model)?.diffEditorAt('modified');
   }
 
   setFontSize(fontSize: number): void {
@@ -527,13 +544,14 @@ export class EditorArea {
   /** Un document ou la liste des onglets a changé. */
   private changed(): void {
     for (const g of this.groups) g.renderTabs();
+    this.onDiffCursor();
     void api.setDirty(this.dirtyCount);
     this.onSession();
   }
 
   /** Libère un document que plus aucun onglet ne montre. */
   private release(doc: Doc): void {
-    if (this.groups.some((g) => g.tabs.some((t) => t.doc === doc))) return;
+    if (this.groups.some((g) => g.tabs.some((t) => editedIn(t) === doc))) return;
     const previews = this.groups.flatMap((g) => g.tabs.filter((t) => t.preview === doc).map((t) => () => this.close(t, g)));
     if (previews.length) {
       // L'aperçu peut rester seul, mais pas avec un texte que plus rien ne permet d'enregistrer.
@@ -552,8 +570,10 @@ export class EditorArea {
   session(): Session {
     for (const g of this.groups) g.saveView();
     const seen = new Set<Doc>();
-    const docOf = (t: Tab) => t.doc ?? t.preview;
-    const shown = (g: Group) => (g.active && docOf(g.active) ? g.active.key : undefined);
+    // Une comparaison ne se rouvre pas, mais le texte qu'on vient d'y écrire ne doit pas se perdre : son fichier prend sa place.
+    const only = (doc?: Doc) => (doc && this.isDirty(doc) && !this.groups.some((g) => g.tabs.some((t) => t.doc === doc)) ? doc : undefined);
+    const docOf = (t: Tab) => t.doc ?? t.preview ?? only(t.diff?.doc);
+    const shown = (g: Group) => (g.active && docOf(g.active) ? (g.active.diff ? g.active.path : g.active.key) : undefined);
     return {
       tabs: this.groups.flatMap((g, side) => g.tabs.filter(docOf).map((t) => {
         const doc = docOf(t)!;
@@ -607,31 +627,57 @@ export class EditorArea {
     const group = this.groups.find((g) => g.active?.key === key) ?? this.current;
     return group.diffEditor.getModifiedEditor();
   }
+  /** Endroit du curseur dans la comparaison affichée, et lignes choisies s'il y en a. */
+  diffCursor(key: string): { side: LineChoice['side']; line: number; choice?: LineChoice } {
+    const group = this.groups.find((g) => g.active?.key === key) ?? this.current;
+    return { side: group.diffSide, line: group.diffEditorAt(group.diffSide).getPosition()?.lineNumber ?? 1, choice: group.diffChoice };
+  }
   /** Ligne du curseur dans la version modifiée de la comparaison affichée. */
   diffLine(key: string): number {
     return this.diffEditorOf(key).getPosition()?.lineNumber ?? 1;
   }
   revealDiffLine(key: string, line: number): void {
     const editor = this.diffEditorOf(key);
+    (this.groups.find((g) => g.active?.key === key) ?? this.current).diffSide = 'modified';
     editor.setPosition({ lineNumber: Math.max(1, line), column: 1 });
     editor.revealLineInCenter(Math.max(1, line));
   }
   isActive = (key: string) => this.groups.some((g) => g.active?.key === key);
+  isFocused = (key: string) => this.current.active?.key === key;
   hasTab = (key: string) => this.groups.some((g) => g.tabs.some((t) => t.key === key));
   closeDiff(key: string): void {
     for (const g of [...this.groups]) for (const t of g.tabs.filter((x) => x.key === key)) this.close(t, g);
+  }
+
+  /** Fichier à modifier dans sa comparaison ; rien s'il est hors des dossiers ouverts. À confier aussitôt à `openDiff`. */
+  editable = async (path: string): Promise<Doc | undefined> => (isReadOnly(path) ? undefined : this.document(path));
+  /** Fichier modifié dans la comparaison ouverte sous cette clé. */
+  diffDoc(key: string): Doc | undefined {
+    return this.groups.flatMap((g) => g.tabs).find((t) => t.key === key)?.diff?.doc;
+  }
+  /** Met un fichier intact au texte qui vient d'être lu, sauf si l'éditeur en connaît un plus récent. */
+  async follow(doc: Doc, read: FileData): Promise<void> {
+    if (!this.isDirty(doc) && read.mtime >= doc.mtime) await this.reload(doc, true, read);
+  }
+  /** Ferme un onglet s'il ne contient rien à enregistrer. */
+  closeIntact(key: string): void {
+    for (const g of [...this.groups]) for (const t of g.tabs.filter((x) => x.key === key)) if (!editedIn(t) || !this.isDirty(editedIn(t)!)) this.close(t, g);
   }
 
   /**
    * Rend la clé de l'onglet ; une comparaison déjà ouverte sur le même sujet est remplacée sur place.
    * `refresh` : simple mise à jour, qui ne change ni l'onglet affiché ni le côté utilisé.
    */
-  openDiff(path: string, title: string, original: string, modified: string, toolbar?: HTMLElement, refresh = false): string {
+  openDiff(path: string, title: string, original: string, modified: string | Doc, toolbar?: HTMLElement, refresh = false): string {
     const key = `diff:${path}:${title}`;
     const holder = this.groups.find((g) => g.tabs.some((t) => t.key === key));
-    if (refresh && !holder) return key; // fermée entre-temps
-    const language = chosenLanguages.get(path) ?? monaco.languages.getLanguages().find((l) => l.extensions?.some((e) => path.endsWith(e)))?.id;
-    const tab: Tab = { key, path, diff: { title, toolbar, original: monaco.editor.createModel(original, language), modified: monaco.editor.createModel(modified, language) } };
+    const doc = typeof modified === 'string' ? undefined : modified;
+    if (refresh && !holder) {
+      // Fermée entre-temps.
+      if (doc) this.release(doc);
+      return key;
+    }
+    const language = doc?.model.getLanguageId() ?? chosenLanguages.get(path) ?? monaco.languages.getLanguages().find((l) => l.extensions?.some((e) => path.endsWith(e)))?.id;
     // Les outils n'agissent que sur la dernière comparaison ouverte.
     if (toolbar) {
       for (const g of this.groups) {
@@ -641,17 +687,35 @@ export class EditorArea {
     }
     const group = holder ?? this.current;
     const old = group.tabs.find((t) => t.key === key);
+    if (old && doc && old.diff!.doc === doc) {
+      // Le même fichier : le curseur, le défilement et l'annulation restent.
+      if (old.diff!.original.getValue() !== original) old.diff!.original.setValue(original);
+      old.diff!.toolbar = toolbar;
+      if (refresh) group.renderDiffBar();
+      else {
+        group.show(old);
+        this.focus(group);
+      }
+      return key;
+    }
+    const tab: Tab = { key, path, diff: { title, toolbar, doc, original: monaco.editor.createModel(original, language), modified: typeof modified === 'string' ? monaco.editor.createModel(modified, language) : modified.model } };
     const at = old ? group.tabs.indexOf(old) : group.tabs.length;
     const shown = !refresh || group.active === old;
     if (old) {
       group.remove(old, false);
-      old.diff!.original.dispose();
-      old.diff!.modified.dispose();
+      this.disposeDiff(old);
     }
     group.add(tab, at);
     if (shown) group.show(tab);
     if (!refresh) this.focus(group);
     return key;
+  }
+
+  /** Le fichier d'une comparaison, lui, ne part qu'avec son dernier onglet. */
+  private disposeDiff({ diff }: Tab): void {
+    diff?.original.dispose();
+    if (diff?.doc) this.release(diff.doc);
+    else diff?.modified.dispose();
   }
 
   // ---- conflits ----
@@ -713,7 +777,7 @@ export class EditorArea {
 
   // ---- enregistrer et fermer ----
   /** Faux si rien n'a été écrit : enregistrement refusé, ou abandonné par l'utilisateur. */
-  async save(doc = this.current.active?.doc ?? this.current.active?.preview): Promise<boolean> {
+  async save(doc = editedIn(this.current.active) ?? this.current.active?.preview): Promise<boolean> {
     if (!doc || doc.readOnly) return false;
     if (isUntitled(doc.path)) return !!(await this.saveNew(doc));
     const { model } = doc;
@@ -820,9 +884,12 @@ export class EditorArea {
   /** Ferme des onglets d'un même côté, avec une seule question pour tous. Annuler n'en ferme aucun. */
   async requestCloseAll(tabs: Tab[], group: Group, discard = false): Promise<void> {
     const closing = new Set(tabs);
-    // Encore visible de l'autre côté : rien n'est perdu.
-    const elsewhere = (doc: Doc) => this.groups.some((g) => g !== group && g.tabs.some((t) => t.doc === doc));
-    const dirty = discard ? [] : tabs.filter((t) => t.doc && this.isDirty(t.doc) && !elsewhere(t.doc));
+    // Encore ouvert ailleurs, de l'autre côté ou dans sa comparaison : rien n'est perdu.
+    const elsewhere = (doc: Doc) => this.groups.some((g) => g.tabs.some((t) => editedIn(t) === doc && !(g === group && closing.has(t))));
+    const dirty = discard ? [] : tabs.filter((t, i) => {
+      const doc = editedIn(t);
+      return doc && this.isDirty(doc) && !elsewhere(doc) && tabs.findIndex((x) => editedIn(x) === doc) === i;
+    });
     if (dirty.length) {
       const names = dirty.map((t) => tr`« ${titleOf(t.path)} »`);
       const choice = dirty.length === 1
@@ -831,7 +898,7 @@ export class EditorArea {
       if (choice === 2) return;
       if (choice === 0) {
         for (const tab of dirty) {
-          let doc: Doc | undefined = tab.doc!;
+          let doc: Doc | undefined = editedIn(tab)!;
           if (isUntitled(doc.path)) {
             // Le vrai fichier prend la place du nouveau, dans un autre onglet.
             doc = await this.saveNew(doc);
@@ -855,8 +922,7 @@ export class EditorArea {
     group.remove(tab);
     const doc = tab.doc ?? tab.preview;
     if (doc) this.release(doc);
-    tab.diff?.original.dispose();
-    tab.diff?.modified.dispose();
+    this.disposeDiff(tab);
     disposeMerge(tab.merge);
     tab.response?.dispose();
     this.settle();
@@ -883,6 +949,7 @@ export class EditorArea {
     }
     for (const g of this.groups) {
       if (g.active?.doc) g.editor.updateOptions({ readOnly: g.active.doc.readOnly });
+      g.lockDiff();
       g.renderTabs();
     }
   }
@@ -920,7 +987,7 @@ export class EditorArea {
     const next = await this.document(path);
     if (isAscii(next.model.getValue())) next.encoding = doc.encoding;
     if (this.isDirty(doc)) next.model.setValue(doc.model.getValue());
-    const tabs = this.groups.flatMap((g) => g.tabs.filter((t) => (t.doc ?? t.preview) === doc).map((tab) => ({ g, tab })));
+    const tabs = this.groups.flatMap((g) => g.tabs.filter((t) => (editedIn(t) ?? t.preview) === doc).map((tab) => ({ g, tab })));
     for (const { g, tab } of tabs) {
       g.saveView();
       const wasActive = tab === g.active;
@@ -932,19 +999,21 @@ export class EditorArea {
       // Changer de texte fait perdre le curseur : on doit pouvoir continuer à écrire.
       if (focused) g.editor.focus();
       disposeMerge(tab.merge);
+      // Git ne compare plus ce nom : le fichier prend la place de sa comparaison.
+      tab.diff?.original.dispose();
     }
     for (const tab of this.groups.flatMap((g) => g.tabs).filter((t) => t.response && t.path === doc.path)) Object.assign(tab, { path, key: responseKey(path) });
     this.release(doc);
     return next;
   }
 
-  private async reload(doc: Doc, onlyIfClean = false): Promise<void> {
-    const { text, mtime, encoding } = await api.readFile(doc.path);
+  private async reload(doc: Doc, onlyIfClean = false, read?: FileData): Promise<void> {
+    const { text, mtime, encoding } = read ?? (await api.readFile(doc.path));
     const { model } = doc;
     // L'utilisateur a pu taper pendant la lecture.
     if (model.isDisposed() || (onlyIfClean && this.isDirty(doc))) return;
     doc.mtime = mtime;
-    if (model.getValue() !== text) model.pushEditOperations([], [{ range: model.getFullModelRange(), text }], () => null);
+    if (model.getValue() !== text) replaceText(model, text);
     doc.saved = model.getAlternativeVersionId();
     // Sans accent, le fichier ne dit plus son encodage : garder celui qu'il avait.
     if (!isAscii(text)) doc.encoding = encoding;
@@ -1038,8 +1107,10 @@ export class EditorArea {
   }
 
   action(id: string): void {
-    this.editor.focus();
+    const { active } = this.current;
+    const editor = active?.diff?.doc ? this.current.diffEditorAt('modified') : this.editor;
+    editor.focus();
     // « getAction » ne connaît pas les actions de navigation : définition, références, implémentation, type.
-    this.editor.trigger('triskell', id, null);
+    editor.trigger('triskell', id, null);
   }
 }

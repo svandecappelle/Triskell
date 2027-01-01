@@ -2528,7 +2528,8 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
 
     await cursor(page, 12, 21);
     await page.evaluate(() => (window as any).__triskell.editors.editor.getAction('editor.action.showHover').run());
-    await page.waitForSelector('.monaco-hover:has-text("Double multiplie par deux")');
+    // gopls renomme aussi le nom dans le commentaire.
+    await page.waitForSelector(`.monaco-hover:has-text("${has('gopls') ? 'Doubler' : 'Double'} multiplie par deux")`);
     await shot('go-survol');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Control+Shift+o');
@@ -3106,6 +3107,170 @@ process.stdin.on('data', (d) => {
     expect(git('log', '--format=%s').split('\n')).toEqual(expect.arrayContaining(['à moi', 'collègue']));
     await sync.click();
     await page.waitForSelector('.toast:has-text("Branche à jour")');
+    expect(errors).toEqual([]);
+  });
+
+  test('Git : lignes choisies, plusieurs fichiers, fichier suivant', async (ctx) => {
+    const names = ['a.txt', 'b.txt', 'c.txt', 'd.txt'];
+    const before = Array.from({ length: 6 }, (_, i) => `ligne ${i + 1}`);
+    const root = small(Object.fromEntries(names.map((n) => [n, `${before.join('\n')}\n`])));
+    const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    for (const args of [['init', '-q', '-b', 'master'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false'], ['add', '-A'], ['commit', '-qm', 'départ']]) git(...args);
+    for (const n of names) writeFileSync(join(root, n), 'ligne 1\nUN\nDEUX\nTROIS\nligne 5\nligne 6\n');
+    writeFileSync(join(root, 'neuf.txt'), 'neuf\n');
+    const { page, errors, shot } = await launch(ctx, root);
+    await page.click('.activity [title="Git"]');
+    const view = page.locator('.view:not([hidden])');
+    const row = (name: string, part = 'changes') => view.locator(`.git-${part} .row:has-text("${name}")`);
+    const tools = page.locator('.diff-tools');
+    const active = (name: string) => page.waitForSelector(`.tab.active:has-text("${name}")`);
+    const staged = () => git('diff', '--cached', '--name-only').split('\n').filter(Boolean).join(' ');
+    const choose = (side: 'original' | 'modified', from: number, to: number) => page.evaluate(([side, from, to]) => {
+      const { editors, monaco } = (window as any).__triskell;
+      const editor = editors.focused.diffEditorAt(side);
+      editor.focus();
+      editor.setSelection(new monaco.Range(from, 1, to, editor.getModel().getLineMaxColumn(to)));
+    }, [side, from, to] as const);
+
+    // Une ligne sur trois, puis une autre depuis le côté d'origine, au clavier.
+    await row('a.txt').click();
+    await tools.locator('text=Bloc 1 sur 1').waitFor();
+    await choose('modified', 3, 3);
+    await shot('git-lignes');
+    await tools.locator('button:has-text("Indexer les lignes choisies")').click();
+    await until(() => git('show', ':a.txt') === 'ligne 1\nligne 2\nDEUX\nligne 4\nligne 5\nligne 6', 'une ligne indexée');
+    await tools.locator('text=Bloc 1 sur 2').waitFor();
+    await choose('original', 2, 2);
+    await tools.locator('button:has-text("Indexer les lignes choisies")').waitFor();
+    await page.keyboard.press('Control+F8');
+    await until(() => git('show', ':a.txt') === 'ligne 1\nUN\nDEUX\nligne 4\nligne 5\nligne 6', 'ligne du côté d’origine indexée');
+    await tools.locator('text=Bloc 1 sur 1').waitFor();
+    // Sans ligne choisie, le bloc : plus rien à comparer, l'onglet se ferme.
+    await page.keyboard.press('Control+F8');
+    await until(() => staged() === 'a.txt' && git('diff', '--name-only') === 'b.txt\nc.txt\nd.txt', 'fichier entièrement indexé');
+    await row('a.txt').waitFor({ state: 'detached' });
+
+    // Le suivant part de celui qui vient d'être indexé ; l'onglet quitté se ferme.
+    await page.keyboard.press('Control+F7');
+    await active('b.txt');
+    await page.keyboard.press('Control+F7');
+    await active('c.txt');
+    await until(async () => (await page.locator('.tab').count()) === 1, 'onglet quitté fermé');
+    expect(await row('c.txt').getAttribute('class')).toContain('chosen');
+    await page.keyboard.press('Control+Shift+F7');
+    await active('b.txt');
+    await page.keyboard.press('Control+Shift+F7');
+    await active('neuf.txt');
+    await tools.waitFor({ state: 'hidden' });
+
+    // Plusieurs fichiers : Maj et Ctrl n'ouvrent rien, et le bouton d'une ligne vaut pour toutes.
+    await row('b.txt').click();
+    await active('b.txt');
+    // Annuler des lignes réécrit le fichier, et la comparaison le suit.
+    await choose('modified', 4, 4);
+    await tools.locator('button:has-text("Annuler les lignes choisies")').click();
+    await until(() => readFileSync(join(root, 'b.txt'), 'utf8') === 'ligne 1\nUN\nDEUX\nligne 4\nligne 5\nligne 6\n', 'ligne annulée dans le fichier');
+    await until(async () => (await compared(page)).includes('DEUX\nligne 4'), 'ligne annulée à l’écran');
+    await row('d.txt').click({ modifiers: ['Shift'] });
+    await row('c.txt').click({ modifiers: ['Control'] });
+    expect(await view.locator('.git-changes .row.chosen').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.key))).toEqual(['changes:b.txt', 'changes:d.txt']);
+    await active('b.txt');
+    await shot('git-plusieurs');
+    await row('d.txt').locator('[title="Indexer 2 fichier(s)"]').click();
+    await until(() => staged() === 'a.txt b.txt d.txt', 'deux fichiers indexés');
+    // Au clavier, puis par le menu : des fichiers des deux parties.
+    await row('c.txt').focus();
+    await page.keyboard.press('Space');
+    await row('b.txt', 'staged').click({ modifiers: ['Control'] });
+    await row('c.txt').click({ button: 'right' });
+    await page.click('text=Désindexer 1 fichier(s)');
+    await until(() => staged() === 'a.txt d.txt', 'fichier désindexé par le menu');
+    await row('b.txt').click();
+    await row('neuf.txt').click({ modifiers: ['Shift'] });
+    await row('c.txt').click({ button: 'right' });
+    await page.click('text=Annuler les modifications de 3 fichier(s)…');
+    await until(() => git('status', '--porcelain') === 'M  a.txt\nM  d.txt', 'modifications annulées, fichier non suivi à la corbeille');
+    expect(errors).toEqual([]);
+  });
+
+  test('Git : modifier dans la comparaison', async (ctx) => {
+    const root = small({ 'a.txt': 'un\ndeux\ntrois\nquatre\ncinq\n' });
+    const git = (...args: string[]) => sh(root, 'git', ...args).trim();
+    for (const args of [['init', '-q', '-b', 'master'], ['config', 'user.email', 't@example.com'], ['config', 'user.name', 'T'], ['config', 'commit.gpgsign', 'false'], ['add', '-A'], ['commit', '-qm', 'départ']]) git(...args);
+    const file = join(root, 'a.txt');
+    const disk = () => readFileSync(file, 'utf8');
+    writeFileSync(file, 'un\nDEUX\ntrois\nquatre\ncinq\n');
+    const { page, errors, shot } = await launch(ctx, root);
+    await page.click('.activity [title="Git"]');
+    const row = (part: string) => page.locator(`.git-${part} .row:has-text("a.txt")`);
+    const tools = page.locator('.diff-tools');
+    const tab = page.locator('.tab:has-text("a.txt (modifications)")');
+    const write = async (line: number, text: string) => {
+      await page.evaluate((line) => {
+        const editor = (window as any).__triskell.editors.focused.diffEditorAt('modified');
+        editor.focus();
+        editor.setPosition({ lineNumber: line, column: 1 });
+      }, line);
+      await page.keyboard.type(text);
+    };
+    await row('changes').click();
+    await tools.locator('text=Bloc 1 sur 1').waitFor();
+    await write(4, 'et ');
+    await tools.locator('text=Modifications non enregistrées').waitFor();
+    await page.waitForSelector('.tab.dirty:has-text("a.txt (modifications)")');
+    await shot('git-modifier');
+    // Rien ne s'indexe tant que Git ne voit pas le texte affiché.
+    await page.keyboard.press('Control+F8');
+    await page.waitForSelector('.toast:has-text("Enregistrez d’abord le fichier")');
+    expect(git('diff', '--cached')).toBe('');
+    await page.keyboard.press('Control+s');
+    await until(() => disk() === 'un\nDEUX\ntrois\net quatre\ncinq\n', 'enregistré depuis la comparaison');
+    await tools.locator('text=Bloc 2 sur 2').waitFor();
+    // Le curseur n'a pas bougé : la frappe continue où elle était, et Ctrl+Z remonte avant l'enregistrement.
+    await page.keyboard.type('puis ');
+    expect(await compared(page)).toBe('un\nDEUX\ntrois\net puis quatre\ncinq\n');
+    await tools.locator('button:has-text("Enregistrer pour indexer")').click();
+    await tools.locator('button:has-text("Indexer ce bloc")').click();
+    await until(() => git('show', ':a.txt') === 'un\ndeux\ntrois\net puis quatre\ncinq', 'bloc écrit sur place indexé');
+    await tools.locator('text=Bloc 1 sur 1').waitFor();
+
+    // Le même fichier dans son onglet : un seul texte, et fermer l'un ne demande rien tant que l'autre reste.
+    await openFile(page, 'a.txt');
+    await cursor(page, 5);
+    await page.keyboard.type('et ');
+    await tab.click();
+    expect(await compared(page)).toBe('un\nDEUX\ntrois\net puis quatre\net cinq\n');
+    await page.locator('.tab:has-text("a.txt"):not(:has-text("modifications")) [title="Fermer"]').click();
+    await until(async () => (await page.locator('.tab').count()) === 1, 'onglet du fichier fermé');
+    expect(disk()).not.toContain('et cinq');
+    // Modifié ailleurs pendant ce temps : le texte écrit ici reste, même si Git n'a plus rien à comparer.
+    git('add', '-A');
+    await row('changes').waitFor({ state: 'detached' });
+    await page.waitForTimeout(500);
+    expect(await compared(page)).toContain('et cinq');
+
+    // Texte non enregistré repris au lancement suivant, dans l'onglet du fichier.
+    await page.waitForTimeout(1500);
+    await page.reload();
+    await page.waitForSelector('.tab.dirty:has-text("a.txt")');
+    await until(async () => (await value(page)).includes('et cinq'), 'texte repris');
+    await page.keyboard.press('Control+s');
+    await until(() => disk().includes('et cinq'), 'texte repris enregistré');
+
+    // Fermer la comparaison d'un texte non enregistré pose la question ; le premier bouton enregistre.
+    await page.click('.activity [title="Git"]');
+    await page.keyboard.press('Control+w');
+    await row('changes').click();
+    await tools.locator('text=Bloc 1 sur 1').waitFor();
+    await write(1, 'zéro ');
+    await tab.locator('[title="Fermer"]').click();
+    await until(() => disk().startsWith('zéro un'), 'enregistré à la fermeture');
+    await tab.waitFor({ state: 'detached' });
+    // Ce qui est indexé se lit seulement.
+    await row('staged').click();
+    await page.waitForSelector('.tab.active:has-text("indexé")');
+    await write(1, 'x');
+    expect(await compared(page)).toBe('un\nDEUX\ntrois\net puis quatre\ncinq\n');
     expect(errors).toEqual([]);
   });
 

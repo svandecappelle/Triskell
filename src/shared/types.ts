@@ -171,9 +171,17 @@ export interface GitVersion extends GitBlameCommit {
 }
 export interface GitHunk {
   id: string;
-  /** Première ligne et nombre de lignes du côté modifié. */
+  /** Première ligne et nombre de lignes du côté modifié ; sans ligne, celle qui précède. */
   line: number;
   count: number;
+  /** Les mêmes, du côté d'origine. */
+  from: number;
+  removed: number;
+}
+/** Bloc entier, ou seulement ces rangs : voir « hunk-lines ». */
+export interface GitPart {
+  id: string;
+  ranks?: number[];
 }
 /** Chemin, lignes ajoutées, lignes supprimées. */
 export type GitLines = [path: string, added: number, deleted: number];
