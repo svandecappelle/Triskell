@@ -29,7 +29,7 @@ Pour les raccourcis Neovim ou Emacs, voir [Neovim et Emacs](neovim-emacs.md).
 | Ctrl+F8 | dans une comparaison Git, indexer ou désindexer les lignes choisies, sinon le bloc |
 | Ctrl+, | réglages globaux |
 | Ctrl+Maj+M | aperçu Markdown |
-| Ctrl+Entrée | dans un fichier `.http`, envoyer la requête sous le curseur ; dans un fichier `.hurl`, lancer les appels jusqu'à lui |
+| Ctrl+Entrée | dans un fichier `.http`, envoyer la requête sous le curseur ; dans un fichier `.hurl`, lancer les appels jusqu'à lui ; dans un fichier `.sql` ou l'onglet **SQL**, lancer la requête |
 | Ctrl+F10 | lancer le test sous le curseur |
 | F9, F10, F11, Maj+F11 | point d'arrêt, pas à pas, entrer, sortir |
 | Ctrl+`+`, Ctrl+`-`, Ctrl+0, Ctrl+molette | taille du texte de la zone active : éditeur, barre latérale (arbre des fichiers) ou panneau inférieur (terminal). La molette agit sur la zone survolée |

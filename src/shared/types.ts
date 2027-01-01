@@ -298,6 +298,44 @@ export interface DbResult {
   rows: (string | null)[][];
   more: boolean;
 }
+export interface DbTableName {
+  schema: string;
+  name: string;
+}
+export interface DbSort {
+  column: string;
+  desc: boolean;
+}
+/** Lignes où la colonne a cette valeur, ou, avec `not`, toutes les autres. */
+export interface DbFilter {
+  column: string;
+  value: string | null;
+  not?: boolean;
+}
+export interface DbColumn {
+  name: string;
+  type: string;
+  required: boolean;
+  default: string | null;
+  comment: string | null;
+}
+/** `kind` : p(rimaire), u(nique), f (clé étrangère), c (condition), x (exclusion) ; `target` : table liée. */
+export interface DbConstraint {
+  name: string;
+  kind: 'p' | 'u' | 'f' | 'c' | 'x';
+  text: string;
+  columns: string[] | null;
+  target: (DbTableName & { columns: string[] }) | null;
+}
+export interface DbStructure {
+  columns: DbColumn[];
+  constraints: DbConstraint[];
+  indexes: { name: string; text: string }[];
+}
+/** Colonnes de toutes les tables, pour la complétion. */
+export type DbSchema = (DbTableName & { columns: { name: string; type: string }[] })[];
+/** Ce qu'on exporte : une table, telle qu'affichée, ou une requête. */
+export type DbSource = { table: DbTableName; sort?: DbSort; filters?: DbFilter[] } | { sql: string };
 /** Port d'un conteneur ; `target` : « port » ou « machine:port » vu de la machine qui le porte. */
 export interface ContainerPort {
   port: number;
