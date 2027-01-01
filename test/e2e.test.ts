@@ -2554,6 +2554,8 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     const select = (from: number, to: number, column = 1) => page.evaluate(([a, b, c]) => {
       const e = (window as any).__triskell.editors.editor;
       e.setSelection({ startLineNumber: a, startColumn: 1, endLineNumber: b, endColumn: c });
+      // La fenêtre peut être trop petite pour tout le fichier.
+      e.revealLineInCenter(a, 1);
       e.focus();
     }, [from, to, column]);
     await openFile(page, 'main.go');
@@ -2567,6 +2569,7 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     // Le tri des imports va d'un bloc.
     await select(4, 4, 7);
     await page.click('.view-line:has-text("os"):not(:has-text("Args"))', { button: 'right', position: { x: 30, y: 8 } });
+    await page.waitForSelector('.monaco-menu :text-is("Format Selection")');
     await shot('selection-menu');
     await page.keyboard.press('Escape');
     await select(4, 4, 7);
