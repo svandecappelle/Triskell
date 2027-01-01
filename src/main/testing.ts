@@ -3,8 +3,8 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { type AddressInfo, createServer } from 'node:net';
 import type { CoverageReport, Settings, Task, TestEvent, TestItem, TestPurpose, TestState } from '../shared/types';
-import { fillCommand, functionName, testCommand, wholeFile } from '../shared/test-command';
-import { testLines } from '../shared/test-lines';
+import { fillCommand, functionName, plain, testCommand, wholeFile } from '../shared/test-command';
+import { isTestFile, testLines } from '../shared/test-lines';
 import { Coverage } from './coverage';
 import { perlIncludes } from './debug';
 import { exec, lines } from './exec';
@@ -27,6 +27,8 @@ export class TestRunner {
     private readonly settings: () => Settings,
     private readonly resources: string,
     private readonly send: Emit,
+    /** Ce programme tourne sur le serveur d'un dossier ouvert en SSH. */
+    private readonly remote = false,
   ) {}
 
   private readonly running = new Set<string>();
@@ -53,7 +55,7 @@ export class TestRunner {
         errors.push((e as Error).message);
         return [] as TestItem[];
       });
-    const found = await Promise.all([guard(this.discoverGo(files)), guard(this.discoverPython(files)), guard(this.discoverPerl(files))]);
+    const found = await Promise.all([guard(this.discoverGo(files)), guard(this.discoverPython(files, errors)), guard(this.discoverPerl(files))]);
     return { items: found.flat(), errors };
   }
 
@@ -72,19 +74,39 @@ export class TestRunner {
     return [...packages].flatMap(([dir, tests]) => [{ id: testId('go', dir), language: 'go' as const, target: dir, name: '', file: first.get(dir) }, ...tests]);
   }
 
-  private async discoverPython(files: string[]): Promise<TestItem[]> {
-    if (!files.some((f) => /(^|\/)(test_[^/]*|[^/]*_test)\.py$/.test(f))) return [];
+  /** Par pytest, qui connaît chaque cas ; par le source si une commande le remplace, ou pour ce qu'il n'a pas pu charger. */
+  private async discoverPython(files: string[], errors: string[]): Promise<TestItem[]> {
+    const own = files.filter((f) => isTestFile('python', f));
+    if (!own.length) return [];
+    // La commande a son propre environnement : celui d'ici n'a peut-être ni pytest ni les modules du projet.
+    if (testCommand(this.settings(), 'python', this.remote)) return pythonSource(own);
     const items = new Map<string, TestItem[]>();
-    const problems: string[] = [];
-    const run = await this.pytest(['--collect-only', '-q'], (e) => {
-      if (e.state) return void problems.push(tr`${e.node} : ${e.output}`);
-      const path = slash(e.path);
-      if (!items.has(path)) items.set(path, [{ id: testId('python', path), language: 'python', target: path, name: '' }]);
-      const name = e.node.slice(e.node.indexOf('::') + 2);
-      items.get(path)!.push({ id: testId('python', path, name), language: 'python', target: path, name });
+    const problems: { node: string; reason: string }[] = [];
+    let python = '';
+    let failure = '';
+    try {
+      python = this.tool('python');
+      const run = await this.pytest(['--collect-only', '-q'], (e) => {
+        if (e.state) return void problems.push({ node: e.node, reason: reasonOf(e.output) });
+        const path = slash(e.path);
+        if (!items.has(path)) items.set(path, [{ id: testId('python', path), language: 'python', target: path, name: '' }]);
+        const name = e.node.slice(e.node.indexOf('::') + 2);
+        items.get(path)!.push({ id: testId('python', path, name), language: 'python', target: path, name });
+      });
+      if (!items.size && !problems.length && run.code !== 5) failure = lastLines(run.stderr.trim() ? run.stderr : run.stdout) || tr`pytest a échoué`;
+    } catch (e) {
+      failure = (e as Error).message;
+    }
+    if (!failure && !problems.length) return [...items.values()].flat();
+    // Un même module manquant touche souvent beaucoup de fichiers : une seule ligne pour tous.
+    const reasons = [...Map.groupBy(problems, (p) => p.reason)].map(([reason, all]) => {
+      const names = all.slice(0, 3).map((p) => p.node || '.').join(', ');
+      return `${all.length > 3 ? tr`${names} et ${all.length - 3} autre(s)` : names} : ${reason}`;
     });
-    if (!items.size && run.code !== 5) throw new Error(problems[0] ?? lastLine(run.stderr || run.stdout) ?? tr`pytest a échoué`);
-    return [...items.values()].flat();
+    errors.push([python ? tr`pytest n’a pas pu charger tous les tests, avec ${python} :` : '', failure, ...reasons].filter(Boolean).join('\n'));
+    const failed = problems.map((p) => join(this.root, p.node.split('::')[0]));
+    const missing = own.filter((f) => !items.has(f) && (failure || failed.some((p) => f === p || f.startsWith(`${p.replace(/\/$/, '')}/`))));
+    return [...[...items.values()].flat(), ...(await pythonSource(missing))];
   }
 
   private async discoverPerl(files: string[]): Promise<TestItem[]> {
@@ -355,4 +377,20 @@ async function withTemp<T>(cover: Coverage | undefined, run: (dir?: string) => P
   }
 }
 
-const lastLine = (text: string) => text.trim().split('\n').pop();
+/** Tests lus dans le source : sans les cas des tests paramétrés, que seul pytest connaît. */
+async function pythonSource(files: string[]): Promise<TestItem[]> {
+  const found = await Promise.all(files.map(async (file) => {
+    const names = new Set(testLines('python', await readFile(file, 'utf8').catch(() => '')).filter((t) => !t.group).map((t) => t.name));
+    // Une classe sans test, par exemple.
+    if (names.size < 2) return [];
+    return [...names].map((name): TestItem => ({ id: testId('python', file, name), language: 'python', target: file, name }));
+  }));
+  return found.flat();
+}
+
+const lastLines = (text: string) => plain(text).trim().split('\n').slice(-20).join('\n');
+/** La cause, dans la trace d'un fichier que pytest n'a pas pu charger. */
+const reasonOf = (trace: string) => {
+  const lines = plain(trace).trim().split('\n');
+  return (lines.findLast((l) => /^E\s+\S/.test(l)) ?? lines.at(-1)!).replace(/^E\s+/, '');
+};

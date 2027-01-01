@@ -12,6 +12,18 @@ Modified files are saved before each run.
 
 Triskell uses `go test`, pytest (the project's own) and `prove`. **Ctrl+F10** runs the test under the cursor.
 
+## The list of Python tests
+
+pytest makes the list: it imports the tests, so the project's Python must have their dependencies. Triskell does not install them and does not read `requirements.txt`.
+If pytest fails, the Tests view shows the cause and the Python used, then the tests read from the source.
+
+With a [test command](custom-commands.md) for Python, pytest is not run for the list: it is always read from the source.
+
+In a list read from the source:
+
+- a parametrized test takes one line, which runs all its cases and combines their results;
+- tests that are inherited, created at run time or have unusual names (`python_files`, `python_functions`, `python_classes`) do not appear.
+
 ## See also
 
 - [Custom test commands](custom-commands.md): go through a container or a team script.

@@ -4051,6 +4051,33 @@ else csv([['requete'], [sql]]);
     expect(second.errors).toEqual([]);
   });
 
+  test.skipIf(WINDOWS)('commande de test Python : liste sans pytest, cas d’un test paramétré réunis', async (ctx) => {
+    const root = project();
+    writeFileSync(join(root, 'test_app.py'), 'import module_absent\n\n\ndef test_a(): pass\n\n\n@module_absent.parametrize("n", [1, 2])\ndef test_param(n): pass\n');
+    writeFileSync(join(root, 'outil.sh'), `#!/bin/sh
+case "$1" in *::test_param | test_app.py) echo "test_app.py::test_param[1] PASSED"; if [ -e bon ]; then echo "test_app.py::test_param[2] PASSED"; else echo "test_app.py::test_param[2] FAILED"; fi;; esac
+case "$1" in *::test_a | test_app.py) echo "test_app.py::test_a PASSED";; esac
+echo "=== 1 passed in 0.01s ==="
+[ -e bon ]
+`, { mode: 0o755 });
+    mkdirSync(join(root, '.triskell'), { recursive: true });
+    writeFileSync(join(root, '.triskell', 'settings.json'), JSON.stringify({ tools: { python: '/absent/python' }, testCommands: { python: './outil.sh {File}::{TestName}' } }));
+    const { page, errors } = await launch(ctx, root);
+    await page.click('.activity [title="Tests"]');
+    const row = (name: string) => page.locator('.test.nested').filter({ hasText: name });
+    await row('test_param').waitFor();
+    expect(await page.locator('.view:not([hidden]) > .hint').textContent()).not.toContain('introuvable');
+    const file = page.locator('.test:not(.nested)').filter({ hasText: 'test_app.py' });
+    await file.hover();
+    await file.locator('[title="Lancer"]').click();
+    await row('test_a').locator('.codicon-pass').waitFor();
+    await row('test_param').locator('.codicon-error').waitFor();
+    writeFileSync(join(root, 'bon'), '');
+    await page.click('[title="Relancer les tests en échec"]');
+    await row('test_param').locator('.codicon-pass').waitFor();
+    expect(errors).toEqual([]);
+  });
+
   test.skipIf(!PYTEST_PATH)('boutons au-dessus des tests Python : classe, test paramétré, fichier entier', async (ctx) => {
     const root = project();
     writeFileSync(join(root, 'test_app.py'), 'import pytest\n\n\nclass TestCas:\n    def test_a(self):\n        assert True\n\n\n@pytest.mark.parametrize("n", [1, 2])\ndef test_param(n):\n    assert n == 1\n');

@@ -375,7 +375,7 @@ export function createWorkspace(host: WorkspaceHost) {
         root: folder,
         trusted: trust,
         symbols: new SymbolIndex(folder),
-        runner: new TestRunner(folder, () => settings(folder), resourcesDir(), (e) => emit('test-event', e)),
+        runner: new TestRunner(folder, () => settings(folder), resourcesDir(), (e) => emit('test-event', e), !!host.runDir),
         unwatch: watchTree(folder, (paths) => {
           fileList = undefined;
           emit('fs-changed', paths);
