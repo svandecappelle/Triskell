@@ -2528,7 +2528,8 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
 
     await cursor(page, 12, 21);
     await page.evaluate(() => (window as any).__triskell.editors.editor.getAction('editor.action.showHover').run());
-    await page.waitForSelector('.monaco-hover:has-text("Double multiplie par deux")');
+    // gopls renomme aussi le nom dans le commentaire.
+    await page.waitForSelector(`.monaco-hover:has-text("${has('gopls') ? 'Doubler' : 'Double'} multiplie par deux")`);
     await shot('go-survol');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Control+Shift+o');
