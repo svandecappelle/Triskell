@@ -19,10 +19,21 @@ function revision(value: string): string {
   return value;
 }
 
+/** Sous Windows, une lecture échoue si une autre commande remplace l'index au même instant : elle n'a rien fait, et se reprend. */
+async function read<T extends { code: number | null; stderr: string }>(run: () => Promise<T>): Promise<T> {
+  for (let tries = 0; ; tries++) {
+    const r = await run();
+    if (!r.code || tries === 5 || !/index file open failed: Permission denied/.test(r.stderr)) return r;
+    await new Promise((done) => setTimeout(done, 50 * (tries + 1)));
+  }
+}
+
 async function git(cwd: string, args: string[], input?: string | Buffer, encoding?: BufferEncoding): Promise<string> {
   // Un fichier nommé « *.py » ne désigne que lui. Sans chemin, rien à protéger, et « git stash » s'en trouverait faussé.
   const literal = args.includes('--') ? { GIT_LITERAL_PATHSPECS: '1' } : {};
-  const r = await exec('git', args, { cwd, input, encoding, env: { GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', LC_ALL: 'C.UTF-8', ...literal } });
+  const run = () => exec('git', args, { cwd, input, encoding, env: { GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', LC_ALL: 'C.UTF-8', ...literal } });
+  // Après leurs options : « status » et « blame » n'écrivent rien.
+  const r = await (args[1] === 'status' || args[2] === 'blame' ? read(run) : run());
   if (r.code !== 0) throw new Error(`${r.stdout}${r.stderr}`.trim() || tr`git ${args[0]} a échoué`);
   return r.stdout;
 }
@@ -350,7 +361,7 @@ export async function applyHunks(root: string, path: string, staged: boolean, pa
 
 /** Texte dans l'index, ou null si le fichier n'y est pas ou n'est pas du texte. */
 export async function base(root: string, path: string): Promise<string | null> {
-  const r = await exec('git', ['show', `:${path}`], { cwd: root, encoding: 'latin1' });
+  const r = await read(() => exec('git', ['show', `:${path}`], { cwd: root, encoding: 'latin1' }));
   return r.code === 0 ? textOf(r.stdout) : null;
 }
 
