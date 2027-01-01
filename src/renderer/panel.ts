@@ -1,3 +1,4 @@
+import type { CallsView } from './calls';
 import type { Problem } from './lsp';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
@@ -13,8 +14,8 @@ import { attempt, h, icon, iconButton, toast } from './ui';
 import { openXterm, termTheme } from './xterm';
 import { oneDecimal, tr } from '../shared/i18n';
 
-type PanelTab = 'problems' | 'terminal' | 'console' | 'output' | 'database' | 'docker' | 'journal';
-const TITLES: Record<PanelTab, string> = { problems: tr`Problèmes`, terminal: 'Terminal', console: tr`Console de débogage`, output: tr`Sortie`, database: 'SQL', docker: 'Docker', journal: tr`Journal` };
+type PanelTab = 'problems' | 'calls' | 'terminal' | 'console' | 'output' | 'database' | 'docker' | 'journal';
+const TITLES: Record<PanelTab, string> = { problems: tr`Problèmes`, calls: tr`Appels`, terminal: 'Terminal', console: tr`Console de débogage`, output: tr`Sortie`, database: 'SQL', docker: 'Docker', journal: tr`Journal` };
 
 interface Term {
   /** Dossier ouvert d'où il part. */
@@ -58,7 +59,7 @@ export class Panel {
   private counts = '';
   private fontSize = 13;
 
-  constructor() {
+  constructor(readonly calls: CallsView) {
     let at = 0;
     const input = h('input', { type: 'text', placeholder: tr`Évaluer une expression dans la fonction arrêtée`, ariaLabel: tr`Évaluer une expression`, spellcheck: false });
     input.addEventListener('keydown', (e) => {
@@ -74,12 +75,18 @@ export class Panel {
       }
     });
     this.console = h('div', { class: 'panel-body console' }, this.consoleText, input);
-    this.element = h('section', { class: 'panel' }, this.tabs, this.problems, this.terminals, this.console, this.output, this.database.element, this.docker.element, this.journal.element);
+    this.element = h('section', { class: 'panel' }, this.tabs, this.problems, this.calls.element, this.terminals, this.console, this.output, this.database.element, this.docker.element, this.journal.element);
     this.database.onShell = async (server, db) => this.newTerminal(await api.dbShell(server, db));
     this.docker.onShell = async (c) => this.newTerminal(await api.containerShell(c.id, c.name));
     this.docker.onOpenLink = (paths, link) => this.onOpenLink(paths, link);
     this.docker.onOpenUrl = (url) => this.onOpenUrl(url);
     this.journal.onChange = () => this.renderTabs();
+    this.calls.onChange = () => {
+      if (this.active !== 'calls' || this.calls.used) return this.renderTabs();
+      const { hidden } = this.element;
+      this.show('problems');
+      this.element.hidden = hidden;
+    };
     on('term-data', ({ id, data }) => {
       const term = this.terms.find((t) => t.id === id);
       term?.xterm.write(data);
@@ -106,6 +113,7 @@ export class Panel {
     this.active = tab;
     this.element.hidden = false;
     this.problems.hidden = tab !== 'problems';
+    this.calls.element.hidden = tab !== 'calls';
     this.terminals.hidden = tab !== 'terminal';
     this.console.hidden = tab !== 'console';
     this.output.hidden = tab !== 'output';
@@ -129,7 +137,7 @@ export class Panel {
 
   private renderTabs(): void {
     const parts: (HTMLElement | false | undefined)[] = [
-      ...(Object.keys(TITLES) as PanelTab[]).map((t) => h('button', {
+      ...(Object.keys(TITLES) as PanelTab[]).filter((t) => t !== 'calls' || this.calls.used).map((t) => h('button', {
         class: t === this.active ? 'active' : '', role: 'tab', ariaSelected: String(t === this.active),
         onclick: () => {
           if (t === 'terminal' && !this.terms.length) void attempt(() => this.newTerminal());
@@ -141,6 +149,10 @@ export class Panel {
         t.task && icon(TASK_ICONS[t.task.state], `task-${t.task.state} ${t.task.state === 'running' ? 'codicon-modifier-spin' : ''}`), t.task?.task.name ?? (workspace.folders.length > 1 ? `${i + 1} ${basename(t.at)}` : String(i + 1))))),
       this.active === 'terminal' && this.current?.task && iconButton('debug-restart', tr`Relancer la tâche`, () => (this.current!.task!.task.source === 'test' ? this.onRerunTests() : void attempt(() => this.runTask(this.current!.task!.task)))),
       this.active === 'terminal' && this.current?.task?.state === 'running' && iconButton('debug-stop', tr`Arrêter la tâche`, () => void api.termKill(this.current!.id)),
+      this.active === 'calls' && h('span', { class: 'term-list' }, ...([['incoming', tr`Appelée par`, 'call-incoming'], ['outgoing', tr`Appelle`, 'call-outgoing']] as const).map(([d, label, name]) =>
+        h('button', { class: d === this.calls.direction ? 'active' : '', ariaPressed: String(d === this.calls.direction), onclick: () => void attempt(() => this.calls.turn(d)) }, icon(name), label))),
+      this.active === 'calls' && iconButton('refresh', tr`Actualiser les appels`, () => void attempt(() => this.calls.refresh())),
+      this.active === 'calls' && iconButton('clear-all', tr`Fermer la hiérarchie des appels`, () => this.calls.reset()),
       this.active === 'journal' && iconButton('copy', tr`Copier tout le journal`, () => this.journal.copyAll()),
       this.active === 'journal' && iconButton('clear-all', tr`Effacer le journal`, () => this.journal.clear()),
       iconButton('add', tr`Nouveau terminal`, () => void attempt(() => this.newTerminal())),

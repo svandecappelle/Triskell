@@ -47,7 +47,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [x] **20. Générer du Go** : squelette de test d'une fonction, méthodes manquantes d'une interface.
 - [ ] **21. Extraire une fonction ou une variable** à partir d'une sélection. *Délicat sans gopls.*
 - [ ] **26. Profilage Go** : lancer un test ou un benchmark avec `pprof`, et voir le temps passé en marge du code.
-- [ ] **27. Hiérarchie des appels** : qui appelle une fonction, et ce qu'elle appelle, en arbre.
+- [x] **27. Hiérarchie des appels** : qui appelle une fonction, et ce qu'elle appelle, en arbre : avec gopls, et en Python.
 - [x] **42. Aller à l’implémentation ou au type**, surtout pour les interfaces Go : avec gopls, et en Python.
   - [ ] essai avec un vrai gopls
   - [ ] plus tard, si besoin : sans gopls

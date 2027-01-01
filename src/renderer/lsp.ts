@@ -16,6 +16,11 @@ const toRange = (r: monaco.IRange): lsp.Range => ({
   end: { line: r.endLineNumber - 1, character: r.endColumn - 1 },
 });
 const fromRange = (r: lsp.Range) => new monaco.Range(r.start.line + 1, r.start.character + 1, r.end.line + 1, r.end.character + 1);
+const inOrder = (a: { line: number; column: number }, b: { line: number; column: number }) => a.line - b.line || a.column - b.column;
+const callItem = (client: Client, item: lsp.CallHierarchyItem): CallItem => ({
+  name: item.name, kind: item.kind, detail: item.detail, path: pathOf(monaco.Uri.parse(item.uri)),
+  line: item.selectionRange.start.line + 1, column: item.selectionRange.start.character + 1, source: { client, item },
+});
 const fromEdit = (e: lsp.TextEdit) => ({ range: fromRange(e.range), text: e.newText });
 
 function markdown(content: lsp.Hover['contents'] | lsp.MarkupContent | string | undefined): monaco.IMarkdownString[] {
@@ -63,6 +68,7 @@ const CAPABILITIES: lsp.ClientCapabilities = {
     definition: {},
     implementation: {},
     typeDefinition: {},
+    callHierarchy: {},
     references: {},
     rename: { prepareSupport: false },
     formatting: {},
@@ -108,7 +114,27 @@ interface Project {
   failed?: boolean;
 }
 const LANGUAGES = new Set(['go', 'python', 'perl']);
-/** Langages où aller à l'implémentation et au type : PerlNavigator ne propose ni l'un ni l'autre. */
+export type CallDirection = 'incoming' | 'outgoing';
+/** Fonction, à la position de son nom. */
+export interface CallItem {
+  name: string;
+  /** `SymbolKind` du protocole. */
+  kind: number;
+  detail?: string;
+  path: string;
+  line: number;
+  column: number;
+  /** À rendre tel quel au serveur qui l'a donné. */
+  source: { client: Client; item: lsp.CallHierarchyItem };
+}
+export interface Call {
+  item: CallItem;
+  /** Où sont les appels, dans le fichier de l'appelant. */
+  sites: { line: number; column: number }[];
+}
+const FUNCTIONS = new Set([6, 9, 12]);
+
+/** Langages avec implémentation, type et hiérarchie des appels : PerlNavigator ne propose rien de cela. */
 export const BEYOND = new Set(['go', 'python']);
 
 export class LanguageClients {
@@ -265,6 +291,7 @@ export class LanguageClients {
       client.rpc.notify('initialized', {});
       client.rpc.notify('workspace/didChangeConfiguration', { settings: server.settings });
       client.ready = true;
+      this.revision++;
       for (const m of monaco.editor.getModels()) this.openIn(client, m);
       this.publishState();
     } catch (e) {
@@ -396,6 +423,7 @@ export class LanguageClients {
   }
 
   private changed(model: monaco.editor.ITextModel, e: monaco.editor.IModelContentChangedEvent): void {
+    this.revision++;
     const uri = uriOf(model);
     for (const c of this.clients) {
       const version = c.versions.get(uri);
@@ -419,6 +447,7 @@ export class LanguageClients {
 
   filesChanged(paths: string[]): void {
     const changed = paths.filter((p) => /\.(go|mod|sum|work|pyi?|toml|p[lm]|t)$|\/\.golangci\.\w+$/.test(p));
+    if (changed.length) this.revision++;
     for (const c of this.clients) {
       if (!c.ready) continue;
       // Un projet peut en utiliser un autre (« replace », go.work) ; le linter, lent, ne lit que le sien.
@@ -475,9 +504,47 @@ export class LanguageClients {
     return out.filter((l) => loaded.has(l.uri.toString()));
   }
 
+  /** Change avec le texte et les serveurs : les positions données avant ne valent plus. */
+  revision = 0;
+
+  private needsGopls(model: monaco.editor.ITextModel): boolean {
+    return this.clients.some((c) => c.server.id === 'triskell-go' && c.versions.has(uriOf(model)));
+  }
+
+  /** Fonction à cet endroit, ou, avec `around`, celle qui l'entoure. */
+  async callItem(model: monaco.editor.ITextModel, position: monaco.IPosition, around = true): Promise<CallItem | null> {
+    const [client] = this.for(model, 'callHierarchyProvider');
+    if (!client) throw new Error(this.needsGopls(model) ? tr`La hiérarchie des appels demande gopls : ajoutez-le depuis « Outils de langage »` : tr`Le serveur de langage n’est pas prêt`);
+    const textDocument = { uri: uriOf(model) };
+    const prepare = async (at: lsp.Position) => (await this.ask<lsp.CallHierarchyItem[]>(client, 'textDocument/prepareCallHierarchy', { textDocument, position: at }))?.[0];
+    const at = toPosition(position);
+    let item = await prepare(at);
+    if (!item && around) {
+      const inside = (r: lsp.Range) => r.start.line <= at.line && at.line <= r.end.line;
+      const deepest = (list: lsp.DocumentSymbol[]): lsp.DocumentSymbol | undefined => {
+        for (const s of list) if (s.range && inside(s.range)) return deepest(s.children ?? []) ?? (FUNCTIONS.has(s.kind) ? s : undefined);
+        return undefined;
+      };
+      const symbols = await this.ask<lsp.DocumentSymbol[]>(client, 'textDocument/documentSymbol', { textDocument });
+      const found = deepest(symbols ?? []);
+      if (found) item = await prepare(found.selectionRange.start);
+    }
+    return item ? callItem(client, item) : null;
+  }
+
+  async calls({ source: { client, item } }: CallItem, direction: CallDirection): Promise<Call[]> {
+    const list = (await client.rpc.request<any[] | null>(`callHierarchy/${direction}Calls`, { item })) ?? [];
+    const calls = list.map((c): Call => ({
+      item: callItem(client, c.from ?? c.to),
+      sites: (c.fromRanges as lsp.Range[]).map((r) => ({ line: r.start.line + 1, column: r.start.character + 1 })).sort(inOrder),
+    }));
+    // Les appelants par fichier ; les fonctions appelées, dans l'ordre du code.
+    return calls.sort((a, b) => (direction === 'incoming' ? a.item.path.localeCompare(b.item.path) || inOrder(a.item, b.item) : inOrder(a.sites[0] ?? a.item, b.sites[0] ?? b.item)));
+  }
+
   private async beyond(model: monaco.editor.ITextModel, position: monaco.IPosition, what: 'implementation' | 'typeDefinition', token: monaco.CancellationToken): Promise<monaco.languages.Location[]> {
     const [client] = this.for(model, `${what}Provider`);
-    if (!client && this.clients.some((c) => c.server.id === 'triskell-go' && c.versions.has(uriOf(model)))) toast(tr`Aller à l’implémentation ou au type demande gopls : ajoutez-le depuis « Outils de langage »`, 'error');
+    if (!client && this.needsGopls(model)) toast(tr`Aller à l’implémentation ou au type demande gopls : ajoutez-le depuis « Outils de langage »`, 'error');
     return this.locations(await this.ask<any>(client, `textDocument/${what}`, { textDocument: { uri: uriOf(model) }, position: toPosition(position) }, token));
   }
 
