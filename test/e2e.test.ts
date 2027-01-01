@@ -4170,6 +4170,7 @@ if (args[0] === 'ps') console.log(s.servers.join('\\n'));
 else if (args[1] === 'inspect') for (const n of args.slice(4)) console.log(JSON.stringify({ id: n, name: '/' + n, image: 'iaas/postgres-18:master', state: { Status: 'running' }, dir: '' }));
 else if (args[1] === '-it') { console.log('PSQL ' + args.at(-1)); setTimeout(() => {}, 60000); }
 else if (sql.includes('pg_database')) csv([['datname'], ...(s.early ? [] : [['blog']]), ['postgres']]);
+else if (sql.includes('json_build_object')) csv([['j'], ['{}']]);
 else if (sql.includes('pg_class')) csv([['a','b','c','d','e'], ...s.tables.map(([n, c]) => ['public', n, 'r', c, s.pending || 0])]);
 else if (s.error) { console.error('ERROR:  ' + s.error); process.exit(1); }
 else if (sql.includes('"items"')) csv([['id', 'data'], ...s.items.slice(Number(/offset (\\d+)/.exec(sql)[1])).slice(0, 201)]);
@@ -4224,13 +4225,196 @@ else csv([['requete'], [sql]]);
     await until(async () => (await cells())[0] === '0 l', 'retour au début');
 
     // Requête libre : elle n'est pas remplacée par l'actualisation.
-    await page.fill('.db-tools textarea', 'show tout');
-    await page.press('.db-tools textarea', 'Control+Enter');
+    await page.click('.sql-input .monaco-editor');
+    await page.keyboard.type('show tout');
+    await page.keyboard.press('Control+Enter');
     await page.waitForSelector('.db-grid td:has-text("show tout")');
     await page.waitForTimeout(2500);
     expect(await cells()).toEqual(['show tout']);
     await page.click('[title^="Ouvrir psql"]');
     await until(async () => (await page.locator('.term:not([hidden]) .xterm-rows').innerText()).includes("PSQL dbname='blog'"), 'psql');
+    expect(errors).toEqual([]);
+  });
+
+  /**
+   * Avec TRISKELL_PSQL, une commande psql qui peut créer une base, le même parcours se fait sur un vrai PostgreSQL :
+   * TRISKELL_PSQL="podman exec -i essai psql -U postgres". Sinon, un faux psql répond comme lui aux requêtes de la vue.
+   */
+  test('vue SQL : structure, ligne liée, filtres, changements, export, saisie, fichier .sql', async (ctx) => {
+    const root = small({
+      'requetes.sql': "-- premières\nselect nom from clients where nom <> ';' order by id limit 1;\n\nselect count(*) as total\nfrom clients;\n",
+      'main.go': 'package main\n',
+    });
+    const db = 'triskell_parcours';
+    const real = process.env.TRISKELL_PSQL?.split(' ');
+    const dir = tempDir('triskell-psql-');
+    const state = join(dir, 'etat.json');
+    const clients: [string, string, string | null][] = [['1', 'Ada', 't'], ['2', 'Léo', 'f'], ['3', "L'Été", null]];
+    const orders: [string, string | null, string][] = [['1', '3', '{"a": 1}'], ['2', null, '{}']];
+    const put = (c: typeof clients, o: typeof orders) => {
+      if (!real) {
+        writeFileSync(`${state}.neuf`, JSON.stringify({ clients: { columns: ['id', 'nom', 'actif'], rows: c }, commandes: { columns: ['id', 'client_id', 'infos'], rows: o } }));
+        return renameSync(`${state}.neuf`, state);
+      }
+      const value = (v: string | null) => (v === null ? 'null' : `'${v.replace(/'/g, "''")}'`);
+      const rows = (list: (string | null)[][]) => list.map((r) => `(${r.map(value).join(', ')})`).join(', ');
+      psql(db, `begin; truncate commandes, clients; insert into clients values ${rows(c)}; insert into commandes values ${rows(o)}; commit`);
+    };
+    const psql = (on: string, ...sql: string[]) => execFileSync(real![0], [...real!.slice(1), '-q', '-v', 'ON_ERROR_STOP=1', '-d', on, ...sql.flatMap((x) => ['-c', x])]);
+    if (real) {
+      psql('postgres', `drop database if exists ${db}`, `create database ${db}`);
+      psql(db, "create table clients (id int primary key, nom text not null default 'x', actif boolean)", 'create table commandes (id int primary key, client_id int references clients, infos json)', "comment on column clients.nom is 'Nom d''usage'", 'create index par_client on commandes (client_id)');
+    }
+    put(clients, orders);
+    writeFileSync(join(dir, 'psql.cjs'), `
+const sql = process.argv.at(-1);
+const data = JSON.parse(require('fs').readFileSync(${JSON.stringify(state)}, 'utf8'));
+const csv = (rows) => console.log(rows.map((r) => r.map((v) => v === null ? '\\x01' : '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\\n'));
+const column = (name, type, more) => ({ name, type, required: false, default: null, comment: null, ...more });
+const key = (table) => ({ name: table + '_pkey', kind: 'p', text: 'PRIMARY KEY (id)', columns: ['id'], target: null });
+const structures = {
+  clients: { columns: [column('id', 'integer', { required: true }), column('nom', 'text', { required: true, default: "'x'::text", comment: "Nom d'usage" }), column('actif', 'boolean')], constraints: [key('clients')], indexes: null },
+  commandes: { columns: [column('id', 'integer', { required: true }), column('client_id', 'integer'), column('infos', 'json')], constraints: [key('commandes'), { name: 'commandes_client_id_fkey', kind: 'f', text: 'FOREIGN KEY (client_id) REFERENCES clients(id)', columns: ['client_id'], target: { schema: 'public', name: 'clients', columns: ['id'] } }], indexes: [{ name: 'par_client', text: 'CREATE INDEX par_client ON public.commandes USING btree (client_id)' }] },
+};
+const table = /from "public"\\."(\\w+)"/.exec(sql)?.[1];
+if (sql.includes('pg_database')) csv([['datname'], ['${db}'], ['postgres']]);
+else if (sql.includes('pg_stat_activity')) csv([['a', 'b', 'c', 'd', 'e'], ...Object.entries(data).map(([n, t]) => ['public', n, 'r', t.rows.length, 0])]);
+else if (sql.includes('json_build_object')) csv([['j'], [JSON.stringify(structures[/relname = '(\\w+)'$/.exec(sql)[1]])]]);
+else if (sql.includes('format_type')) csv([['a', 'b', 'c', 'd'], ...Object.entries(structures).flatMap(([n, t]) => t.columns.map((c) => ['public', n, c.name, c.type]))]);
+else if (table) {
+  const { columns, rows } = data[table];
+  const where = / where ([^]*?)(?: order by| limit|\\n\\))/.exec(sql)?.[1].split(' and ') ?? [];
+  // « json » n'a pas d'égalité.
+  if (where.some((w) => /^"infos" (=|is distinct)/.test(w))) { console.error('ERROR:  operator does not exist: json = unknown'); process.exit(1); }
+  const keep = rows.filter((r) => where.every((w) => {
+    const [, name, test, text] = /"(\\w+)"\\)? (is null|is not null|=|is distinct from)(?: '([^]*)')?$/.exec(w);
+    const v = r[columns.indexOf(name)];
+    if (test === 'is null') return v === null;
+    if (test === 'is not null') return v !== null;
+    return (v === text.replaceAll("''", "'")) === (test === '=');
+  }));
+  const typed = { id: Number, client_id: Number, actif: (v) => v === 't', infos: JSON.parse, nom: String };
+  if (sql.includes('row_to_json')) csv([['j'], ...keep.map((r) => [JSON.stringify(Object.fromEntries(columns.map((c, i) => [c, r[i] === null ? null : typed[c](r[i])])))])]);
+  else csv([columns, ...keep]);
+} else if (/absente/.test(sql)) { console.error('ERROR:  column "absente" does not exist\\nLINE 3:   absente\\n          ^'); process.exit(1); }
+else if (/count/.test(sql)) csv([['total'], [data.clients.rows.length]]);
+else csv([['nom'], [data.clients.rows[0][1]]]);
+`);
+    mkdirSync(join(root, '.triskell'));
+    writeFileSync(join(root, '.triskell', 'settings.json'), JSON.stringify({ databases: { Essai: real ?? [process.execPath, join(dir, 'psql.cjs')] } }));
+    const engines = tempDir('triskell-docker-');
+    const { page, errors, shot } = await launch(ctx, root, { env: { PATH: sealedPath(engines, process.env.PATH) } });
+    const cells = async () => (await page.locator('.db-grid tbody tr').allInnerTexts()).map((r) => r.replace(/\s+/g, ' ').trim());
+    const shows = (rows: string[], what: string) => until(async () => (await cells()).join('\n') === rows.join('\n'), what);
+    const cell = (text: string) => page.locator('.db-grid td', { hasText: text }).first();
+    const menu = async (label: string) => page.click(`.context-menu button:text-is("${label}")`);
+    const input = '.sql-input .monaco-editor';
+    const typed = () => page.evaluate(() => (window as any).__triskell.monaco.editor.getEditors().find((e: any) => e.getContainerDomNode().classList.contains('sql-input')).getValue() as string);
+
+    // Un fichier .sql, avant même d'avoir ouvert la vue : la requête où est le curseur.
+    await openFile(page, 'requetes.sql');
+    await until(async () => (await page.locator('.codelens-decoration a:has-text("Lancer")').count()) === 2, 'un bouton par requête');
+    await cursor(page, 5, 3);
+    await page.keyboard.press('Control+Enter');
+    await shows(['3'], 'requête sous le curseur');
+    await page.locator('.codelens-decoration a:has-text("Lancer")').first().click();
+    await shows(['Ada'], 'bouton de la première requête');
+    await page.waitForSelector('.db-tables .row:has-text("commandes")');
+    expect(await page.locator('.db-tools select').last().inputValue()).toBe(db);
+
+    // Structure : types, clés, lien vers l'autre table.
+    await page.click('.db-tables .row:has-text("commandes")');
+    await shows(['1 3 {"a": 1}', '2 NULL {}'], 'commandes');
+    await page.click('.db-modes button:text-is("Structure")');
+    await until(async () => (await cells()).includes('client_id integer clients (id)'), 'structure');
+    expect((await cells()).some((c) => c.startsWith('par_client CREATE INDEX'))).toBe(true);
+    await shot('sql-structure');
+    await page.click('.db-target:has-text("clients")');
+    await until(async () => (await cells()).includes("nom text oui 'x'::text Nom d'usage"), 'structure de la table liée');
+
+    // D'une commande à son client, et retour.
+    await page.click('.db-tables .row:has-text("commandes")');
+    await page.click('.db-modes button:text-is("Contenu")');
+    await shows(['1 3 {"a": 1}', '2 NULL {}'], 'contenu');
+    expect(await page.locator('.db-grid td .icon-button').count()).toBe(1);
+    await page.locator('.db-grid tr:has-text("1")').nth(0).hover();
+    await page.click('.db-grid td [title="Voir la ligne liée dans « clients »"]');
+    await shows(["3 L'Été NULL"], 'client de la commande');
+    await page.click('[title="Revenir à « commandes »"]');
+    await shows(['1 3 {"a": 1}', '2 NULL {}'], 'retour');
+    // Un type sans égalité se filtre aussi.
+    await cell('{"a": 1}').click({ button: 'right' });
+    await menu('Tout sauf cette valeur');
+    await shows(['2 NULL {}'], 'filtre sur du json');
+
+    // Filtres : une valeur, tout sauf elle, NULL.
+    await page.click('.db-tables .row:has-text("clients")');
+    await shows(['1 Ada t', '2 Léo f', "3 L'Été NULL"], 'clients');
+    await cell("L'Été").click({ button: 'right' });
+    await menu('Seulement cette valeur');
+    await shows(["3 L'Été NULL"], 'seulement');
+    await page.click('.db-filter');
+    await shows(['1 Ada t', '2 Léo f', "3 L'Été NULL"], 'filtre retiré');
+    await cell('NULL').click({ button: 'right' });
+    await menu('Tout sauf cette valeur');
+    await shows(['1 Ada t', '2 Léo f'], 'sauf NULL');
+    await page.click('.db-filter');
+    await shows(['1 Ada t', '2 Léo f', "3 L'Été NULL"], 'tout');
+
+    // Le test écrit : ajouts, changements et suppressions, jusqu'au prochain repère.
+    put([['1', 'Ada', 'f'], ["3", "L'Été", null], ['4', 'Zoé', 't']], [orders[0]]);
+    await page.waitForSelector('.db-changes:text-is("1 ajoutée(s), 1 modifiée(s), 1 supprimée(s)")');
+    expect(await page.locator('.db-grid tr.added').innerText()).toMatch(/4\s+Zoé\s+t/);
+    expect(await page.locator('.db-grid td.changed').getAttribute('title')).toBe('Avant : t');
+    expect(await page.locator('.db-tables .row:has-text("commandes") .db-delta').innerText()).toBe('−1');
+    await shot('sql-changements');
+    await page.click('[title^="Repère"]');
+    await page.waitForSelector('.db-changes', { state: 'detached' });
+    expect(await page.locator('.db-delta').count()).toBe(0);
+
+    // Export : NULL n'est pas un texte vide, et le JSON a ses types.
+    await page.click('.db-bar [title^="Copier ou ouvrir"]');
+    await menu('Ouvrir en CSV dans l’éditeur');
+    await until(async () => (await value(page)) === "id,nom,actif\n1,Ada,f\n3,L'Été,\n4,Zoé,t\n", 'CSV');
+    expect(await page.locator('.tab.active.dirty').count()).toBe(1);
+    await page.click('.db-bar [title^="Copier ou ouvrir"]');
+    await menu('Ouvrir en JSON dans l’éditeur');
+    await until(async () => (await value(page)).startsWith('['), 'JSON');
+    expect(JSON.parse(await value(page))).toEqual([{ id: 1, nom: 'Ada', actif: false }, { id: 3, nom: "L'Été", actif: null }, { id: 4, nom: 'Zoé', actif: true }]);
+
+    // Saisie : colonnes de la table citée, plusieurs lignes, erreur à la bonne ligne, historique.
+    await page.click(input);
+    await page.keyboard.type('select c.no');
+    await page.keyboard.press('Escape');
+    await page.keyboard.type(' from clients c');
+    for (let i = 0; i < ' from clients c'.length; i++) await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Control+Space');
+    await page.waitForSelector('.suggest-widget.visible .monaco-list-row:has-text("nom")');
+    await shot('sql-saisie');
+    await page.keyboard.press('Enter');
+    await until(async () => (await typed()) === 'select c.nom from clients c', 'colonne proposée');
+    await page.keyboard.press('Control+Enter');
+    await page.waitForSelector('.db-grid th:text-is("nom")');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('select 1,');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('absente');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+Enter');
+    await until(async () => (await page.innerText('.db-error')).includes('LINE 2:'), 'erreur à la ligne saisie');
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('ArrowUp');
+    await until(async () => (await typed()).includes('absente'), 'dernière requête');
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('ArrowUp');
+    await until(async () => (await typed()) === 'select c.nom from clients c', 'requête précédente');
+    await page.click('[title="Requêtes déjà lancées"]');
+    await page.fill('.pick input', 'count');
+    await page.keyboard.press('Enter');
+    await until(async () => (await typed()) === 'select count(*) as total\nfrom clients', 'choisie dans la liste');
+    await openFile(page, 'main.go');
+    await page.evaluate(() => (window as any).__triskell.runCommand('sql.run'));
+    await page.waitForSelector('text=Ouvrez d’abord un fichier .sql');
     expect(errors).toEqual([]);
   });
 

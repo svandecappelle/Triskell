@@ -1,6 +1,6 @@
 /** Bases PostgreSQL : celles des conteneurs, lues par leur propre psql (ni port publié, ni mot de passe à saisir), et celles des réglages. */
 import { parseCsv } from '../shared/csv';
-import type { DbOverview, DbResult, DbServer, DbTable, Task } from '../shared/types';
+import type { DbFilter, DbOverview, DbResult, DbSchema, DbServer, DbSort, DbSource, DbStructure, DbTable, DbTableName, Task } from '../shared/types';
 import { commandWords, docker, type Engine, inspect, namedAfter, programTask } from './docker';
 import { exec } from './exec';
 import { slash } from './paths';
@@ -8,6 +8,8 @@ import { tr } from '../shared/i18n';
 
 const PAGE = 200;
 const MAX_ROWS = 1000;
+const MAX_EXPORT = 100_000;
+const MAX_COLUMNS = 20_000;
 const MAX_OUTPUT = 20 << 20;
 const NULL = '\x01';
 /** Une table verrouillée par un test arrêté ne doit pas bloquer la vue, ni la vue bloquer longtemps un test. */
@@ -17,6 +19,7 @@ const READ_ONLY = Object.entries(SESSION).map(([k, v]) => `-c ${k}=${v}`).join('
 const PSQL = 'export PGPASSWORD="$POSTGRES_PASSWORD" PGCLIENTENCODING=UTF8 PGCONNECT_TIMEOUT=5 PGOPTIONS="$1"; shift; exec psql -X -w -U "${POSTGRES_USER:-postgres}" "$@"';
 
 const identifier = (name: string) => `"${name.replace(/"/g, '""')}"`;
+const literal = (value: string) => (value.includes('\\') ? `E'${value.replace(/\\/g, '\\\\').replace(/'/g, "''")}'` : `'${value.replace(/'/g, "''")}'`);
 /** Sous cette forme, psql ne prend pas le nom pour une adresse de connexion. */
 const database = (name: string) => `dbname='${name.replace(/[\\']/g, '\\$&')}'`;
 
@@ -74,7 +77,7 @@ async function query(access: DbAccess, server: string, db: string, sql: string):
     })
     : await docker(access.engine, ['exec', '-i', server, 'sh', '-c', PSQL, 'sh', READ_ONLY, ...options, '-c', sql], stop.signal, watch);
   if (stop.signal.aborted) throw new Error(tr`Résultat trop volumineux : ajoutez LIMIT, ou choisissez moins de colonnes`);
-  if (r.code) throw new Error(explain(r.stderr));
+  if (r.code) throw Object.assign(new Error(explain(r.stderr)), { waited: /(lock|statement) timeout/.test(r.stderr) });
   const [columns = [], ...rows] = parseCsv(r.stdout);
   return { columns, rows: rows.map((row) => row.map((v) => (v === NULL ? null : v))) };
 }
@@ -113,21 +116,105 @@ export async function dbOverview(access: DbAccess, server: string, wanted?: stri
   };
 }
 
-export async function dbRows(access: DbAccess, server: string, db: string, table: { schema: string; name: string }, offset: number, sort?: { column: string; desc: boolean }): Promise<DbResult> {
+/** `text` : compare ce que psql affiche, pour un type sans égalité, comme json. */
+const condition = ({ column, value, not }: DbFilter, text: boolean) => {
+  const name = identifier(column);
+  if (value === null) return `${name} is ${not ? 'not ' : ''}null`;
+  return `${text ? `format('%s', ${name})` : name} ${not ? 'is distinct from' : '='} ${literal(value)}`;
+};
+function tableQuery({ schema, name }: DbTableName, sort: DbSort | undefined, filters: DbFilter[], text: boolean): string {
+  const where = filters.length ? ` where ${filters.map((f) => condition(f, text)).join(' and ')}` : '';
   const order = sort ? ` order by ${identifier(sort.column)}${sort.desc ? ' desc' : ''} nulls last` : '';
-  const { columns, rows } = await query(access, server, db, `select * from ${identifier(table.schema)}.${identifier(table.name)}${order} limit ${PAGE + 1} offset ${Math.max(0, Math.trunc(offset))}`);
+  return `select * from ${identifier(schema)}.${identifier(name)}${where}${order}`;
+}
+/** Essaie l'égalité du type, qui profite des index, puis celle du texte. */
+async function filtered<T>(filters: DbFilter[], run: (text: boolean) => Promise<T>): Promise<T> {
+  try {
+    return await run(false);
+  } catch (e) {
+    if (!filters.some((f) => f.value !== null) || (e as { waited?: boolean }).waited) throw e;
+    return run(true);
+  }
+}
+
+export async function dbRows(access: DbAccess, server: string, db: string, table: DbTableName, offset: number, sort?: DbSort, filters: DbFilter[] = []): Promise<DbResult> {
+  const page = ` limit ${PAGE + 1} offset ${Math.max(0, Math.trunc(offset))}`;
+  const { columns, rows } = await filtered(filters, (text) => query(access, server, db, tableQuery(table, sort, filters, text) + page));
   return { columns, rows: rows.slice(0, PAGE), more: rows.length > PAGE };
 }
 
-/** Requête saisie : seules les premières lignes sont affichées. */
-export async function dbQuery(access: DbAccess, server: string, db: string, sql: string): Promise<DbResult> {
+const names = (numbers: string, table: string) =>
+  `(select json_agg(a.attname order by k.n) from unnest(${numbers}) with ordinality k(num, n) join pg_attribute a on a.attrelid = ${table} and a.attnum = k.num)`;
+/** `to_jsonb(a)` : « attidentity » n'existe pas avant PostgreSQL 10. */
+const STRUCTURE = `select json_build_object(
+  'columns', (select json_agg(json_build_object('name', a.attname, 'type', format_type(a.atttypid, a.atttypmod), 'required', a.attnotnull,
+      'default', case when to_jsonb(a)->>'attidentity' in ('a', 'd') then 'identity' else pg_get_expr(d.adbin, d.adrelid) end, 'comment', col_description(t.oid, a.attnum)) order by a.attnum)
+    from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum where a.attrelid = t.oid and a.attnum > 0 and not a.attisdropped),
+  'constraints', (select json_agg(json_build_object('name', o.conname, 'kind', o.contype, 'text', pg_get_constraintdef(o.oid),
+      'columns', ${names('o.conkey', 'o.conrelid')},
+      'target', case when o.contype = 'f' then (select json_build_object('schema', n.nspname, 'name', f.relname, 'columns', ${names('o.confkey', 'o.confrelid')})
+        from pg_class f join pg_namespace n on n.oid = f.relnamespace where f.oid = o.confrelid) end) order by o.contype <> 'p', o.contype, o.conname)
+    from pg_constraint o where o.conrelid = t.oid and o.contype in ('p', 'u', 'f', 'c', 'x')),
+  'indexes', (select json_agg(json_build_object('name', i.relname, 'text', pg_get_indexdef(x.indexrelid)) order by i.relname)
+    from pg_index x join pg_class i on i.oid = x.indexrelid where x.indrelid = t.oid))
+from pg_class t join pg_namespace s on s.oid = t.relnamespace`;
+
+export async function dbStructure(access: DbAccess, server: string, db: string, { schema, name }: DbTableName): Promise<DbStructure> {
+  const { rows } = await query(access, server, db, `${STRUCTURE} where s.nspname = ${literal(schema)} and t.relname = ${literal(name)}`);
+  if (!rows[0]?.[0]) throw new Error(tr`La table « ${name} » n’existe plus`);
+  const { columns, constraints, indexes } = JSON.parse(rows[0][0]);
+  return { columns: columns ?? [], constraints: constraints ?? [], indexes: indexes ?? [] };
+}
+
+export async function dbSchema(access: DbAccess, server: string, db: string): Promise<DbSchema> {
+  const { rows } = await query(access, server, db, `select n.nspname, c.relname, a.attname, format_type(a.atttypid, a.atttypmod)
+from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
+where c.relkind in ('r', 'p', 'v', 'm', 'f') and not c.relispartition and a.attnum > 0 and not a.attisdropped
+  and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\\_t%'
+order by 1, 2, a.attnum limit ${MAX_COLUMNS}`);
+  return [...Map.groupBy(rows, ([schema, name]) => JSON.stringify([schema, name])).values()]
+    .map((list) => ({ schema: list[0][0]!, name: list[0][1]!, columns: list.map((r) => ({ name: r[2]!, type: r[3]! })) }));
+}
+
+const SELECT = /^(\s|--.*\n|\/\*[\s\S]*?\*\/)*(select|with|values|table)\b/i;
+function checked(sql: string): string {
   // psql lirait une commande à lui, comme « \! ».
   if (sql.trimStart().startsWith('\\')) throw new Error(tr`Les commandes de psql, comme \\d, se tapent dans psql`);
-  const text = sql.replace(/[\s;]+$/, '');
-  // Limitée par PostgreSQL lui-même. Un commentaire final ne doit pas cacher la parenthèse.
-  const limited = /^(\s|--.*\n|\/\*[\s\S]*?\*\/)*(select|with|values|table)\b/i.test(text) ? `select * from (\n${text}\n) requete limit ${MAX_ROWS + 1}` : text;
-  const { columns, rows } = await query(access, server, db, limited);
-  return { columns, rows: rows.slice(0, MAX_ROWS), more: rows.length > MAX_ROWS };
+  return sql.replace(/[\s;]+$/, '');
+}
+/** Limitée par PostgreSQL lui-même. Un commentaire final ne doit pas cacher la parenthèse. */
+const limited = (text: string, max: number, what = '*') => `select ${what} from (\n${text}\n) requete limit ${max + 1}`;
+/** Numéro de ligne d'une erreur, dans la requête saisie : une ligne la précède, et psql, avant la version 17, en ajoute une autre. */
+const realLine = (sql: string) => (e: unknown): never => {
+  const lines = sql.split('\n');
+  if (e instanceof Error) {
+    e.message = e.message.replace(/^LINE (\d+): (.*)/m, (_, n, shown: string) => {
+      const part = shown.replace(/^\.\.\.|\.\.\.$/g, '').trimEnd();
+      const at = [n - 1, n - 2].find((l) => lines[l - 1]?.includes(part)) ?? Math.max(1, n - 1);
+      return `LINE ${at}: ${shown}`;
+    });
+  }
+  throw e;
+};
+
+/** Requête saisie : seules les premières lignes sont affichées. */
+export async function dbQuery(access: DbAccess, server: string, db: string, sql: string, max = MAX_ROWS): Promise<DbResult> {
+  const text = checked(sql);
+  const wrapped = SELECT.test(text);
+  const { columns, rows } = await query(access, server, db, wrapped ? limited(text, max) : text).catch(wrapped ? realLine(text) : (e) => Promise.reject(e));
+  return { columns, rows: rows.slice(0, max), more: rows.length > max };
+}
+
+/** Toutes les lignes, ou presque. `json` : une ligne de JSON par ligne, écrite par PostgreSQL, qui connaît les types ; absent si la requête ne s'y prête pas. */
+export async function dbExport(access: DbAccess, server: string, db: string, source: DbSource, json: boolean): Promise<DbResult & { json?: string[] }> {
+  const run = async (sql: string) => {
+    if (!json || !SELECT.test(sql)) return dbQuery(access, server, db, sql, MAX_EXPORT);
+    const { rows } = await query(access, server, db, limited(sql, MAX_EXPORT, 'row_to_json(requete)')).catch(realLine(sql));
+    return { columns: [], rows: [], json: rows.slice(0, MAX_EXPORT).map(([row]) => row!), more: rows.length > MAX_EXPORT };
+  };
+  if ('sql' in source) return run(checked(source.sql));
+  const { table, sort, filters = [] } = source;
+  return filtered(filters, (text) => run(tableQuery(table, sort, filters, text)));
 }
 
 /** psql dans un terminal, sans la lecture seule. */

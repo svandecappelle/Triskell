@@ -296,6 +296,7 @@ export class Panel {
     // Le terminal se redimensionne en lignes et colonnes ; le reste du panneau suit par la feuille de style.
     for (const t of this.terms) t.xterm.options.fontSize = size;
     this.docker.setFontSize(size);
+    this.database.setFontSize(size);
     this.fit();
   }
 

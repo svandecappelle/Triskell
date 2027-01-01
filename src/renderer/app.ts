@@ -22,6 +22,7 @@ import { Panel } from './panel';
 import { Ports } from './ports';
 import { RemoteAccess } from './remote';
 import { SearchView } from './search';
+import { SqlFiles } from './sql-files';
 import { SessionKeeper } from './session';
 import { TestLenses } from './test-lens';
 import { TestsView } from './tests';
@@ -50,6 +51,7 @@ const tests = new TestsView();
 const testLenses = new TestLenses(editors, tests);
 const goGenerator = new GoGenerator(editors);
 const http = new HttpClient(editors);
+const sqlFiles = new SqlFiles(editors);
 const tools = new ToolsView();
 const panel = new Panel(new CallsView(lsp, (uri) => editors.ensureModel(uri)));
 const session = new SessionKeeper(editors);
@@ -206,6 +208,11 @@ lsp.onState = (states) => {
   const words = { ready: tr`prêt`, starting: tr`démarrage…`, busy: tr`en cours…`, stopped: tr`arrêté` };
   status.servers.replaceChildren(...states.map((s) => h('span', { class: `server ${s.state}`, title: tr`${s.id} : ${words[s.state]}${s.detail ? ` (${s.detail})` : ''}` }, icon(icons[s.state], icons[s.state] === 'loading' ? 'codicon-modifier-spin' : ''), s.id)));
 };
+sqlFiles.onRun = (sql) => {
+  panel.show('database');
+  void attempt(() => panel.database.runText(sql));
+};
+panel.database.onOpenText = (text, language) => editors.newFile(undefined, text, language === 'csv' ? undefined : language);
 panel.calls.onOpen = (path, line, column) => void attempt(() => editors.open(path, { line, column }));
 panel.onOpenProblem = (path, line, column) => void attempt(() => editors.open(path, { line, column }));
 panel.onOpenLink = (paths, { line, column }) => void attempt(async () => {
@@ -253,11 +260,12 @@ tests.onStopCommand = () => panel.stopTests();
 panel.onRerunTests = tests.rerun;
 debug.onCommand = (task, watch) => panel.runTests(task, watch);
 debug.onStopCommand = () => panel.stopTests();
-tests.onBeforeRun = () => editors.saveAll(true);
+tests.onBeforeRun = () => (panel.database.mark(), editors.saveAll(true));
 tests.onCoverage = (report) => coverage.set(report);
 tests.onOpenFile = (path, line) => void attempt(() => editors.open(path, { line }));
 tests.onDebug = (item) => {
   tests.again = () => tests.onDebug(item);
+  panel.database.mark();
   void debug.debugTest(item);
 };
 tests.onOpen = (item) => void attempt(async () => {
@@ -497,6 +505,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'generate.implement': { label: tr`Go : implémenter une interface…`, run: () => goGenerator.implement() },
   'run.file': { label: tr`Exécuter le fichier`, keys: 'ctrl+f5', run: runFile },
   'http.send': { label: tr`HTTP : envoyer la requête sous le curseur, ou les appels .hurl jusqu’à elle (Ctrl+Entrée)`, run: () => http.sendAtCursor() },
+  'sql.run': { label: tr`SQL : lancer la requête sous le curseur (Ctrl+Entrée)`, run: () => sqlFiles.runAtCursor() },
   'task.run': { label: tr`Lancer une tâche du projet (make, linter, script)…`, keys: 'ctrl+shift+b', run: runTask },
   'debug.start': { label: tr`Déboguer / continuer`, keys: 'f5', run: () => debug.startOrContinue() },
   'debug.stop': { label: tr`Arrêter le débogage`, keys: 'shift+f5', run: () => debug.stop() },

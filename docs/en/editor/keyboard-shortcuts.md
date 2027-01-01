@@ -30,7 +30,7 @@ For Neovim or Emacs shortcuts, see [Neovim and Emacs](neovim-emacs.md).
 | Ctrl+F8 | in a Git comparison, stage or unstage the selected lines, or else the block |
 | Ctrl+, | global settings |
 | Ctrl+Shift+M | Markdown preview |
-| Ctrl+Enter | in a `.http` file, send the request under the cursor; in a `.hurl` file, run the calls up to it |
+| Ctrl+Enter | in a `.http` file, send the request under the cursor; in a `.hurl` file, run the calls up to it; in a `.sql` file or the **SQL** tab, run the query |
 | Ctrl+F10 | run the test under the cursor |
 | F9, F10, F11, Shift+F11 | breakpoint, step over, step into, step out |
 | Ctrl+`+`, Ctrl+`-`, Ctrl+0, Ctrl+wheel | text size of the active area: editor, side bar (file tree) or bottom panel (terminal). The wheel acts on the area under the pointer |

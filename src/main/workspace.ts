@@ -1,7 +1,7 @@
 /** Dossier ouvert : tout ce qui lit ses fichiers ou lance ses programmes. Tourne sur le poste, ou sur le serveur dans l'agent SSH. */
 import { existsSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
-import type { ContainerAction, GitCarried, GitPart, GitStash, Language, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem, TestPurpose } from '../shared/types';
-import { dbOverview, dbQuery, dbRows, dbServers, dbShell } from './database';
+import type { ContainerAction, DbFilter, DbSort, DbSource, DbTableName, GitCarried, GitPart, GitStash, Language, LaunchConfig, LspServer, MainEvents, Settings, Task, TestItem, TestPurpose } from '../shared/types';
+import { dbExport, dbOverview, dbQuery, dbRows, dbSchema, dbServers, dbShell, dbStructure } from './database';
 import { containerDo, containerLogs, containers, containerShell, engine } from './docker';
 import { debugPlan, type DebugRequest, expand, goAttach, perlIncludes, preflight } from './debug';
 import * as files from './files';
@@ -270,7 +270,10 @@ export function createWorkspace(host: WorkspaceHost) {
     // ---- bases de données ----
     dbServers: () => (trustedRoot(), dbServers(dbAccess(), ...ownRoots())),
     dbOverview: (server: string, db?: string) => (trustedRoot(), dbOverview(dbAccess(), server, db)),
-    dbRows: (server: string, db: string, table: { schema: string; name: string }, offset: number, sort?: { column: string; desc: boolean }) => (trustedRoot(), dbRows(dbAccess(), server, db, table, offset, sort)),
+    dbRows: (server: string, db: string, table: DbTableName, offset: number, sort?: DbSort, filters?: DbFilter[]) => (trustedRoot(), dbRows(dbAccess(), server, db, table, offset, sort, filters)),
+    dbStructure: (server: string, db: string, table: DbTableName) => (trustedRoot(), dbStructure(dbAccess(), server, db, table)),
+    dbSchema: (server: string, db: string) => (trustedRoot(), dbSchema(dbAccess(), server, db)),
+    dbExport: (server: string, db: string, source: DbSource, json: boolean) => (trustedRoot(), dbExport(dbAccess(), server, db, source, json)),
     dbQuery: (server: string, db: string, sql: string) => (trustedRoot(), dbQuery(dbAccess(), server, db, sql)),
     dbShell: (server: string, db: string) => dbShell(dbAccess(), trustedRoot(), server, db),
 

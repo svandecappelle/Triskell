@@ -481,10 +481,13 @@ export class EditorArea {
   }
 
   /** Onglet vide où écrire aussitôt ; le nom n'est demandé qu'à l'enregistrement. */
-  newFile(folder = this.suggestFolder()): void {
+  newFile(folder = this.suggestFolder(), text = '', language?: string): void {
     let n = 1;
     while (this.docs.has(untitled(n))) n++;
+    if (language) chosenLanguages.set(untitled(n), language);
     const doc = this.createUntitled(untitled(n), '', folder);
+    // Après coup : ce texte n'est enregistré nulle part.
+    if (text) doc.model.setValue(text);
     const group = this.current;
     group.show(group.add({ key: doc.path, path: doc.path, doc }));
     group.editor.focus();
