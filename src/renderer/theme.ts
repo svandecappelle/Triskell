@@ -36,7 +36,7 @@ function monacoTheme({ base, colors: c, syntax: s }: Theme): monaco.editor.IStan
       ...rule(s.comment, 'comment'),
       ...rule(s.keyword, 'keyword', 'keyword.json', 'tag', 'metatag'),
       ...rule(s.string, 'string', 'string.value.json', 'string.yaml', 'attribute.value', 'regexp'),
-      ...rule(s.number, 'number', 'constant'),
+      ...rule(s.number, 'number', 'number.hex', 'constant'),
       ...rule(s.type, 'type', 'predefined', 'attribute.name'),
       ...rule(s.variable, 'variable', 'variable.predefined', 'string.key.json'),
       ...rule(s.operator, 'delimiter', 'operator', 'operators'),

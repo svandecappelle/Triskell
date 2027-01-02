@@ -19,7 +19,7 @@ Un thème peut aussi n'indiquer que ce qu'il change. Placé dans les réglages d
 
 ## Thèmes intégrés et clés
 
-Thèmes intégrés : `dark`, `light`, `seti`, `one-dark`, `dracula`, `nord`, `monokai`, `gruvbox`, `solarized-dark`, `solarized-light`, `github-light`, `contraste`.
+Thèmes intégrés : `dark`, `light`, `seti`, `one-dark`, `dracula`, `nord`, `monokai`, `gruvbox`, `black-blue`, `solarized-dark`, `solarized-light`, `github-light`, `contraste`.
 
 Clés de `colors` : `bg`, `side`, `panel`, `line`, `text`, `muted`, `accent`, `accentText`, `hover`, `selection`, `error`, `warning`, `ok`.
 

@@ -19,7 +19,7 @@ A theme can also state only what it changes. Placed in the project settings, it 
 
 ## Built-in themes and keys
 
-Built-in themes: `dark`, `light`, `seti`, `one-dark`, `dracula`, `nord`, `monokai`, `gruvbox`, `solarized-dark`, `solarized-light`, `github-light`, `contraste` (high contrast).
+Built-in themes: `dark`, `light`, `seti`, `one-dark`, `dracula`, `nord`, `monokai`, `gruvbox`, `black-blue`, `solarized-dark`, `solarized-light`, `github-light`, `contraste` (high contrast).
 
 Keys of `colors`: `bg`, `side`, `panel`, `line`, `text`, `muted`, `accent`, `accentText`, `hover`, `selection`, `error`, `warning`, `ok`.
 
