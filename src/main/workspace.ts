@@ -176,6 +176,8 @@ export function createWorkspace(host: WorkspaceHost) {
 
     // ---- serveurs de langage et débogueurs ----
     lspServers: (at?: string): LspServer[] => serverSpecs(trustedRoot(at), settings(at)).map((s) => s.server),
+    /** Langages présents dans le projet : seuls leurs serveurs démarrent avec lui. */
+    lspLanguages: (at?: string) => files.languages(trustedRoot(at)),
     lspMissing: (at?: string) => missingServers(trustedRoot(at), settings(at)),
     async lspStart(id: string, at?: string): Promise<number> {
       const found = serverSpecs(trustedRoot(at), settings(at)).find((s) => s.server.id === id);

@@ -73,6 +73,9 @@ Without a setting, `.venv` or `venv` at the root of the project is used for Pyth
 
 ### Language servers
 
+When a project opens, only the servers of the languages it has files for are started. The others wait until you open one of their files.
+To restart one, click its name in the status bar. The **Restart or start a language server…** command (Ctrl+Shift+P) also lists those that are waiting, and **Restart all**.
+
 `lsp` has one part per server. By default:
 
 ```json

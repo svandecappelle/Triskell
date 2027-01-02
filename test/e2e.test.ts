@@ -1436,7 +1436,9 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.click('text="Retirer de l’espace de travail"');
     await page.waitForSelector('.tree .row.root', { state: 'detached' });
     await page.click('.status button[title="Problèmes"]');
-    expect(await page.locator('.panel .row:has-text("absenteDeB")').count()).toBe(0);
+    // La liste des problèmes se redessine un instant après.
+    await page.waitForSelector('.panel .row:has-text("absenteDeB")', { state: 'detached' });
+    expect(await page.locator('.toast.error').allInnerTexts()).toEqual([]);
     await page.click('.activity [title="Tests"]');
     await page.waitForSelector('.row.test:has-text("test_dans_a")');
     expect(await page.locator('.row.test:has-text("TestDansB")').count()).toBe(0);
@@ -1744,6 +1746,50 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect([...first.errors, ...second.errors]).toEqual([]);
   });
 
+  test('serveurs de langage : ceux du projet au lancement, les autres à la demande, redémarrés un par un', async (ctx) => {
+    const root = small({ 'a.py': 'x: int = "texte"\n', 'notes.txt': 'rien\n' });
+    const { page, errors } = await launch(ctx, root);
+    const go = has('gopls') ? 'gopls' : 'triskell-go';
+    const servers = () => page.locator('.status .server').allInnerTexts();
+    const proc = (id: string) => page.evaluate((x) => (window as any).__triskell.lsp.clients.filter((c: any) => c.server.id === x).map((c: any) => c.procId).join(), id);
+    const choose = async (text: string) => {
+      await page.waitForSelector('.pick-item');
+      await page.fill('.pick input', text);
+      await page.waitForSelector(`.pick-item.active:has-text("${text}")`);
+      await page.keyboard.press('Enter');
+    };
+    // Aucun fichier ouvert : Python est là, ni Go ni Perl.
+    await ready(page, 'basedpyright');
+    expect((await servers()).filter((s) => /go|perl/.test(s))).toEqual([]);
+
+    // Un clic sur un serveur propose de le relancer, seul.
+    await openFile(page, 'a.py');
+    await until(async () => (await markers(page, 'a.py')).length, 'erreur de type');
+    const old = await proc('basedpyright');
+    await page.click('.status .server:has-text("basedpyright")');
+    await page.waitForSelector('.pick-item.active:has-text("Redémarrer basedpyright")');
+    await page.keyboard.press('Enter');
+    await until(async () => { const now = await proc('basedpyright'); return now && now !== old; }, 'nouveau processus');
+    await ready(page, 'basedpyright');
+    await until(async () => (await markers(page, 'a.py')).length, 'erreur de type retrouvée');
+
+    // Démarré à la main, sans fichier Go ; il revient quand tout est relancé.
+    await page.evaluate(() => void (window as any).__triskell.runCommand('lsp.pick'));
+    await choose(`Démarrer ${go}`);
+    await ready(page, go);
+    const python = await proc('basedpyright');
+    await page.evaluate(() => void (window as any).__triskell.runCommand('lsp.pick'));
+    await choose('Tout redémarrer');
+    await until(async () => { const now = await proc('basedpyright'); return now && now !== python; }, 'tout relancé');
+    await ready(page, go);
+
+    // Un premier fichier Perl lance le sien.
+    writeFileSync(join(root, 'b.pl'), 'print 1;\n');
+    await openFile(page, 'b.pl');
+    await ready(page, 'triskell-perl');
+    expect(errors).toEqual([]);
+  });
+
   test('.editorconfig : indentation, fins de ligne, changement pendant que les fichiers sont ouverts', async (ctx) => {
     const root = project();
     const read = (name: string) => readFileSync(join(root, name), 'utf8');
@@ -1766,7 +1812,8 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.keyboard.press('Control+s');
     await until(() => read('main.pl').includes('\r\n   # ici\r\n'), 'enregistré avec les fins de ligne demandées');
     expect(read('main.pl').replaceAll('\r\n', '')).not.toMatch(/[\r\n]/);
-    expect(await page.locator('.tab.dirty').count()).toBe(0);
+    // Le fichier est écrit un instant avant que l'onglet l'apprenne.
+    await page.waitForSelector('.tab.dirty', { state: 'detached' });
 
     await openFile(page, 'Windows.pm');
     expect(await options()).toEqual([false, 6, 6]);
@@ -4228,7 +4275,7 @@ console.log(JSON.stringify({ Issues }));
     await page.keyboard.press('Control+s');
     const server = page.locator('.server', { hasText: 'golangci-lint' });
     await page.locator('.server.busy', { hasText: 'golangci-lint' }).waitFor();
-    expect(await server.getAttribute('title')).toBe('golangci-lint : en cours… (Vérification du projet)');
+    expect(await server.getAttribute('title')).toBe('golangci-lint : en cours… (Vérification du projet)\nCliquer pour le redémarrer');
     await shot('golangci-lint-en-cours');
     rmSync(join(bin, 'lent'));
     await ready(page, 'golangci-lint');
