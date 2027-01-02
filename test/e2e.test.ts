@@ -1436,7 +1436,9 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.click('text="Retirer de l’espace de travail"');
     await page.waitForSelector('.tree .row.root', { state: 'detached' });
     await page.click('.status button[title="Problèmes"]');
-    expect(await page.locator('.panel .row:has-text("absenteDeB")').count()).toBe(0);
+    // La liste des problèmes se redessine un instant après.
+    await page.waitForSelector('.panel .row:has-text("absenteDeB")', { state: 'detached' });
+    expect(await page.locator('.toast.error').allInnerTexts()).toEqual([]);
     await page.click('.activity [title="Tests"]');
     await page.waitForSelector('.row.test:has-text("test_dans_a")');
     expect(await page.locator('.row.test:has-text("TestDansB")').count()).toBe(0);
@@ -1766,7 +1768,8 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     await page.keyboard.press('Control+s');
     await until(() => read('main.pl').includes('\r\n   # ici\r\n'), 'enregistré avec les fins de ligne demandées');
     expect(read('main.pl').replaceAll('\r\n', '')).not.toMatch(/[\r\n]/);
-    expect(await page.locator('.tab.dirty').count()).toBe(0);
+    // Le fichier est écrit un instant avant que l'onglet l'apprenne.
+    await page.waitForSelector('.tab.dirty', { state: 'detached' });
 
     await openFile(page, 'Windows.pm');
     expect(await options()).toEqual([false, 6, 6]);

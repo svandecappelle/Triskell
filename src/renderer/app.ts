@@ -408,12 +408,16 @@ async function removeFolder(root: string): Promise<void> {
   if (await editors.closeFolder(root)) await useFolders(await api.removeFolder(root));
 }
 async function useFolders(folders: Folder[]): Promise<void> {
+  const added = folders.some((f) => !workspace.folders.some((old) => old.root === f.root));
   workspace.folders = folders;
-  await loadSettings();
+  // Un dossier ajouté attend ses réglages. Un dossier retiré, lui, quitte toutes les vues aussitôt :
+  // un fichier modifié pendant la lecture des réglages ferait relire à Git un dossier qui n'est plus ouvert.
+  if (added) await loadSettings();
   tests.foldersChanged();
   editors.foldersChanged();
   lsp.foldersChanged();
   void git.foldersChanged().then(() => annotations.update(git.repositories));
+  if (!added) await loadSettings();
   await explorer.refresh();
 }
 
