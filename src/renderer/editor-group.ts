@@ -78,6 +78,7 @@ export class Group {
   private readonly empty = h('div', { class: 'empty' },
     h('h1', {}, 'Triskell'),
     h('p', {}, tr`Ctrl+P pour ouvrir un fichier, Ctrl+Maj+P pour toutes les commandes.`));
+  private diffModel?: monaco.editor.IDiffEditorViewModel;
   private readonly bpDecorations: monaco.editor.IEditorDecorationsCollection;
   private readonly currentLine: monaco.editor.IEditorDecorationsCollection;
 
@@ -236,7 +237,7 @@ export class Group {
     this.splitButton.hidden = !tab;
     this.renderDiffBar();
     this.diffSide = 'modified';
-    this.diffEditor.setModel(tab?.diff ?? null);
+    this.compare(tab?.diff);
     this.lockDiff();
     this.editor.setModel(tab?.doc?.model ?? null);
     if (tab?.doc) {
@@ -255,6 +256,17 @@ export class Group {
     this.area.onSession();
   }
 
+  /**
+   * Laissé à Monaco, le calcul des différences ne s'annule qu'après la destruction de ses textes, et finit en erreur.
+   * Ici, il l'est avant de rendre la main à qui les détruit.
+   */
+  private compare(diff: Tab['diff']): void {
+    const before = this.diffModel;
+    this.diffModel = diff && this.diffEditor.createViewModel(diff);
+    this.diffEditor.setModel(this.diffModel ?? null);
+    before?.dispose();
+  }
+
   /** Seul un fichier des dossiers ouverts se modifie dans sa comparaison. */
   lockDiff(): void {
     const doc = this.active?.diff?.doc;
@@ -271,7 +283,7 @@ export class Group {
       this.active = undefined;
       this.panes.show(undefined);
       this.editor.setModel(null);
-      this.diffEditor.setModel(null);
+      this.compare(undefined);
       this.preview.show(undefined);
       this.response.show(undefined);
       if (showNext) this.show(this.tabs[Math.min(i, this.tabs.length - 1)]);
