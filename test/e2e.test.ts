@@ -439,11 +439,55 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(saved().tools).toBeTruthy(); // les autres réglages sont gardés
     await shot('icones-clair');
 
+    // Éditeur de thème : chaque couleur se voit aussitôt, rien n'est écrit avant d'enregistrer.
+    const color = (key: string, kind = 'text') => page.locator(`.theme-row[data-key="${key}"] input[type="${kind}"]`);
     await run('theme.create');
+    await color('bg').fill('#102030');
+    await until(async () => (await bg()) === both('rgb(16, 32, 48)'), 'aperçu d’une couleur');
+    // Texte foncé sur un fond devenu sombre : signalé.
+    expect(await page.locator('.theme-row[data-key="text"] .theme-warning').getAttribute('title')).toContain('Fond de l’éditeur');
+    // L'éditeur de thème, lui, reste lisible.
+    expect(await color('bg').evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color])).toEqual(['rgb(253, 253, 252)', 'rgb(35, 39, 46)']);
+    await color('bg').fill('#10');
+    await color('bg').blur();
+    expect(await color('bg').inputValue()).toBe('#102030');
+    await shot('theme-editeur');
+    await page.click('.theme-editor button:has-text("Annuler")');
+    await until(async () => (await bg()) === both('rgb(255, 255, 255)'), 'retour après Annuler');
+    expect(saved().theme).toBe('github-light');
+    expect(saved().themes).toBeUndefined();
+
+    await run('theme.create');
+    await page.click('.theme-editor button.primary');
+    await page.waitForSelector('.toast.error:has-text("Donnez un nom")');
+    await page.fill('.theme-editor input[aria-label="Nom du thème"]', 'Mon équipe');
+    await color('accent', 'color').fill('#aa3366');
+    expect(await color('accent').inputValue()).toBe('#aa3366');
+    await page.click('.theme-editor button.primary');
+    await page.waitForSelector('.theme-editor', { state: 'hidden' });
+    expect(saved()).toMatchObject({ theme: 'mon-equipe', themes: { 'mon-equipe': { label: 'Mon équipe', colors: { bg: '#ffffff', accent: '#aa3366' } } } });
+
+    // Son propre thème se modifie sur place, se duplique et se supprime.
+    await run('theme.create');
+    expect(await page.inputValue('.theme-editor input[aria-label="Nom du thème"]')).toBe('Mon équipe');
+    await page.selectOption('.theme-editor select', 'nord');
+    await until(async () => (await bg()) === both('rgb(46, 52, 64)'), 'couleurs reprises');
+    await page.click('.theme-editor button[title^="Dupliquer"]');
+    await page.click('.theme-editor button.primary');
+    await page.waitForSelector('.theme-editor', { state: 'hidden' });
+    expect(saved()).toMatchObject({ theme: 'mon-equipe-copie', themes: { 'mon-equipe': { colors: { bg: '#ffffff' } }, 'mon-equipe-copie': { label: 'Mon équipe (copie)', colors: { bg: '#2e3440' } } } });
+    await run('theme.create');
+    await page.click('.theme-editor button[title="Supprimer ce thème"]');
+    await page.waitForSelector('.theme-editor', { state: 'hidden' });
+    expect(saved().theme).toBe('auto');
+    expect(Object.keys(saved().themes)).toEqual(['mon-equipe']);
+
+    await run('theme.pick');
     await page.fill('.pick input', 'Mon équipe');
     await page.keyboard.press('Enter');
+    await until(async () => (await bg()) === both('rgb(255, 255, 255)') && saved().theme === 'mon-equipe', 'thème personnel choisi');
+    await run('settings.user');
     await page.waitForSelector('.tab.active:has-text("settings.json")');
-    expect(saved()).toMatchObject({ theme: 'mon-equipe', themes: { 'mon-equipe': { label: 'Mon équipe', colors: { bg: '#ffffff' } } } });
     // Le schéma des réglages donne une pastille de couleur, et signale une clé erronée.
     await page.evaluate(() => {
       const e = (window as any).__triskell.editors.editor;

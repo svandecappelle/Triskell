@@ -252,6 +252,12 @@ button.group:hover { background: var(--hover); }
 .pick-item .codicon { align-self: center; color: var(--accent); }
 .pick-item.active { background: var(--selection); }
 .dialog { width: min(480px, 90vw); margin: 16vh auto 0; background: var(--side); border: 1px solid var(--line); border-radius: 8px; padding: 16px; box-shadow: 0 12px 40px #0006; }
+.theme-editor { width: 300px; max-width: 45vw; flex-shrink: 0; display: flex; flex-direction: column; color: var(--text); background: var(--side); border-left: 1px solid var(--line); } .theme-editor[hidden] { display: none; }
+.theme-editor header, .theme-editor footer { display: flex; align-items: center; gap: 6px; padding: 8px 12px; } .theme-editor header h2 { flex: 1; font-size: 13px; margin: 0; } .theme-editor footer { border-top: 1px solid var(--line); }
+.theme-fields { flex: 1; overflow: auto; padding: 0 12px 12px; } .theme-fields > label { display: block; margin-bottom: 8px; } .theme-fields h3 { font-size: 12px; margin: 14px 0 4px; color: var(--muted); }
+.theme-row { display: flex; align-items: center; gap: 6px; padding: 2px 0; } .theme-row > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme-row input[type='text'] { width: 82px; padding: 2px 6px; font-family: monospace; } .theme-row input.wrong { border-color: var(--error); } .theme-warning { color: var(--warning); } .theme-warning[hidden] { display: none; }
+.theme-row input[type='color'] { width: 30px; height: 24px; padding: 1px; flex-shrink: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
 .dialog h2 { font-size: 14px; margin: 0 0 8px; }
 .dialog p { margin: 0 0 12px; white-space: pre-line; overflow-wrap: anywhere; }
 .dialog input { width: 100%; }

@@ -48,9 +48,9 @@ export const BUILTIN: Record<string, Theme> = {
 /** Absent des listes tant qu'on ne l'a pas trouvé. */
 export const SECRET_THEME = 'matrix';
 
-const HEX = /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/i;
+export const HEX = /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/i;
 /** Monaco n'accepte pas la forme courte #rgb. */
-const normalize = (c: string) => (c.length === 4 ? `#${[...c.slice(1)].map((x) => x + x).join('')}` : c);
+export const normalize = (c: string) => (c.length === 4 ? `#${[...c.slice(1)].map((x) => x + x).join('')}` : c);
 
 /** Thème prêt à l'emploi ; les valeurs inutilisables sont signalées et ignorées. */
 export function resolveTheme(id: string, custom: Record<string, CustomTheme> = {}, trail: string[] = []): { theme: Theme; problems: string[] } {
@@ -73,9 +73,44 @@ export function resolveTheme(id: string, custom: Record<string, CustomTheme> = {
   };
   const colors = apply(parent.theme.colors, own.colors, 'colors');
   return {
-    theme: { label: own.label || id, base: luminance(colors.bg) > 0.35 ? 'light' : 'dark', colors, syntax: apply(parent.theme.syntax, own.syntax, 'syntax') },
+    theme: themeOf(own.label || id, colors, apply(parent.theme.syntax, own.syntax, 'syntax')),
     problems,
   };
+}
+
+/** Clair ou sombre : le fond en décide. */
+export const themeOf = (label: string, colors: Colors, syntax: Syntax): Theme => ({ label, base: luminance(colors.bg) > 0.35 ? 'light' : 'dark', colors, syntax });
+
+/** Thème à écrire dans les réglages. Celui qui en prolonge un autre n'écrit que ses différences, pour continuer de le suivre. */
+export function customFrom(id: string, label: string, colors: Colors, syntax: Syntax, custom: Record<string, CustomTheme> = {}): CustomTheme {
+  const own = Object.hasOwn(custom, id) ? custom[id] : undefined;
+  if (!own || (own.extends === undefined && !Object.hasOwn(BUILTIN, id))) return { label, colors, syntax };
+  const parent = resolveTheme(id, { ...custom, [id]: { extends: own.extends } }).theme;
+  const changed = <T extends Record<string, string>>(now: T, from: T, written: object = {}) =>
+    Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== from[k] || Object.hasOwn(written, k))) as Partial<T>;
+  return { ...own, label, colors: changed(colors, parent.colors, own.colors), syntax: changed(syntax, parent.syntax, own.syntax) };
+}
+
+export function contrast(a: string, b: string): number {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+/** Textes trop proches de leur fond pour se lire sans effort. */
+export function hardToRead({ colors: c, syntax }: Theme): { key: string; on: keyof Colors; ratio: number; min: number }[] {
+  const low: ReturnType<typeof hardToRead> = [];
+  const check = (key: string, color: string, on: keyof Colors, min: number) => {
+    const ratio = contrast(color, c[on]);
+    if (!(ratio >= min)) low.push({ key, on, ratio, min });
+  };
+  for (const on of ['bg', 'side', 'panel', 'selection', 'hover'] as const) check('text', c.text, on, 4.5);
+  for (const on of ['bg', 'side', 'panel'] as const) {
+    check('muted', c.muted, on, 4.5);
+    for (const k of ['accent', 'error', 'warning', 'ok'] as const) check(k, c[k], on, 4);
+  }
+  check('accentText', c.accentText, 'accent', 4.5);
+  for (const [k, v] of Object.entries(syntax)) check(k, v, 'bg', 4);
+  return low;
 }
 
 export function luminance(hex: string): number {

@@ -320,12 +320,21 @@ export function createApi(window: BrowserWindow, userData: string, onRecent: () 
     saveGlobalTestCommands: (language: Language, value: unknown) => saveGlobalTestCommands(language, value),
     chooseKeymap: (id: Keymap) => saveUserSetting('keymap', id),
     chooseLanguage: (id: Settings['language']) => saveUserSetting('language', id),
-    /** Ajoute un thème aux réglages utilisateur et le choisit. */
-    createTheme(id: string, theme: CustomTheme): void {
+    /** Thèmes des réglages utilisateur, sans ceux du projet. */
+    userThemes: () => loadSettings(null, false).themes,
+    /** Écrit un thème dans les réglages utilisateur et le choisit. */
+    saveTheme(id: string, theme: CustomTheme, added: boolean): void {
       const own = loadSettings(null, false).themes;
-      if (Object.hasOwn(own, id)) throw new Error(tr`Le thème « ${id} » existe déjà`);
+      if (added && Object.hasOwn(own, id)) throw new Error(tr`Le thème « ${id} » existe déjà`);
       saveUserSetting('themes', { ...own, [id]: theme });
       saveUserSetting('theme', id);
+    },
+    deleteTheme(id: string): void {
+      const { theme, themes: { [id]: _old, ...others } } = loadSettings(null, false);
+      const child = Object.entries(others).find(([, t]) => t.extends === id);
+      if (child) throw new Error(tr`Le thème « ${child[1].label || child[0]} » part de celui-ci : supprimez-le d’abord`);
+      if (theme === id) saveUserSetting('theme', 'auto');
+      saveUserSetting('themes', others);
     },
     async settingsFile(scope: 'user' | 'workspace', at?: string): Promise<string> {
       if (scope === 'workspace') return folder.projectSettingsFile(at);
