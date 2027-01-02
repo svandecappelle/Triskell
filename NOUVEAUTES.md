@@ -1,4 +1,14 @@
-- Liens Lancer, Déboguer et Couverture : présents au-dessus de tous les tests Python que désigne « python_files » dans la configuration de pytest, y compris aux formats de pytest 9 
-- Ces liens ne se perdent plus quand l'éditeur perd le focus juste après l'ouverture d'un fichier 
-- Tests Python : la liste reste affichée quand pytest ne peut pas charger les tests, avec la cause et le Python employé 
-- Après un changement de raccourcis clavier, la frappe ne quitte plus la palette ou la ligne de commande de Vim
+- Vue « Repères » : plan du fichier, marque-pages (Ctrl+F9), TODO et FIXME du projet. Le chemin, la classe et la fonction du curseur s'affichent au-dessus du code
+- Indications dans le code : noms des paramètres et types déduits, en Python, et en Go avec gopls. Masquées au départ, à activer dans le menu Affichage
+- Hiérarchie des appels (Maj+Alt+H) : qui appelle une fonction, et ce qu'elle appelle, en Python, et en Go avec gopls
+- Aller à l'implémentation (Ctrl+F12) ou au type, en Python, et en Go avec gopls
+- Mettre en forme la sélection seulement (Ctrl+K Ctrl+F)
+- Git : indexer, désindexer ou annuler des lignes choisies, agir sur plusieurs fichiers à la fois, modifier le fichier dans la comparaison, passer au fichier modifié suivant (Ctrl+F7)
+- Git : les auteurs des lignes ont leur propre colonne, à gauche des numéros, au lieu d'être mêlés au code
+- Vue SQL : structure des tables, ligne liée par une clé étrangère, filtres, changements faits par un test surlignés, export en CSV ou en JSON
+- Requêtes SQL : saisie sur plusieurs lignes avec tables et colonnes proposées, historique, et lancement depuis un fichier .sql
+- Éditeur de thème : créer et modifier ses couleurs à l'écran, avec aperçu immédiat. Nouveau thème « Black & Blue »
+- Git : indexer un seul bloc ajouté ne range plus ses lignes au mauvais endroit
+- « Aller à la définition » et « Trouver les références » répondent de nouveau depuis le menu et la palette
+- Windows : les marques et les auteurs Git ne disparaissent plus quand l'index est en cours d'écriture
+- Les nombres hexadécimaux suivent la couleur du thème
