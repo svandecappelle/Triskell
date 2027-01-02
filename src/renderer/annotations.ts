@@ -6,14 +6,11 @@ import type { EditorArea } from './editor';
 import type { Group } from './editor-group';
 import { compareVersions } from './file-history';
 import { ago, type Repository } from './git';
-import { attempt, toast } from './ui';
+import { attempt, contextMenu, h, toast } from './ui';
 import { formatLocale, tr } from '../shared/i18n';
 
 const NBSP = '\u00a0';
-const AUTHOR_WIDTH = 16;
 const HASH_WIDTH = 7;
-/** Lignes préparées de part et d'autre de l'écran. */
-const AROUND = 60;
 type Model = monaco.editor.ITextModel;
 
 /** Choix communs aux deux côtés. */
@@ -73,9 +70,8 @@ class Side {
   private blame?: { model: Model; version: number; commits: GitBlameCommit[]; lines: number[]; origins: number[] };
   private readonly marks: monaco.editor.IEditorDecorationsCollection;
   private readonly inline: monaco.editor.IEditorDecorationsCollection;
-  private readonly column: monaco.editor.IEditorDecorationsCollection;
-  /** Lignes qui portent la colonne des auteurs. */
-  private columnAt?: { first: number; last: number };
+  /** Git ne connaît pas le fichier affiché : la colonne n'aurait rien à dire. */
+  private unknown = false;
   private request = 0;
   private diffTimer?: number;
   private blameTimer?: number;
@@ -85,8 +81,8 @@ class Side {
     editor.onDidChangeModel(() => void this.refresh());
     this.marks = editor.createDecorationsCollection();
     this.inline = editor.createDecorationsCollection();
-    this.column = editor.createDecorationsCollection();
-    editor.onDidChangeModelContent(() => {
+    editor.onDidChangeModelContent((e) => {
+      this.shiftBlame(e.changes);
       clearTimeout(this.diffTimer);
       this.diffTimer = window.setTimeout(() => this.drawChanges(), 100);
       this.scheduleBlame(600);
@@ -94,12 +90,16 @@ class Side {
     editor.onDidChangeCursorPosition(() => this.drawInline());
     editor.onDidScrollChange((e) => e.scrollTopChanged && this.drawColumn());
     editor.onDidLayoutChange(() => this.drawColumn());
+    // Ligne repliée, texte agrandi, retour à la ligne.
+    editor.onDidContentSizeChange(() => this.drawColumn());
+    group.blame.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? editor.getOption(monaco.editor.EditorOption.lineHeight) : 1;
+      editor.setScrollTop(editor.getScrollTop() + e.deltaY * unit);
+    }, { passive: false });
     editor.onMouseDown((e) => {
       if (!e.event.leftButton || !e.target.position || !group.path) return;
-      const on = (name: string) => e.target.element?.classList.contains(name);
-      if (on('git-mark')) owner.onOpenChange(group.path, e.target.position.lineNumber);
-      else if (on('blame-commit')) this.openChanges(e.target.position.lineNumber);
-      else if (on('blame-column')) void this.openCommit(e.target.position.lineNumber);
+      if (e.target.element?.classList.contains('git-mark')) owner.onOpenChange(group.path, e.target.position.lineNumber);
     });
     const action = (id: string, label: string, order: number, run: () => unknown) => editor.addAction({ id, label, contextMenuGroupId: '9_git', contextMenuOrder: order, run: () => void run() });
     action('triskell.versions', tr`Git : comparer avec la version précédente`, 1, () => owner.compareVersions(group));
@@ -118,10 +118,15 @@ class Side {
     const model = this.group.editor.getModel();
     const { source } = this;
     if (this.base?.model !== model) this.base = undefined;
-    if (this.blame?.model !== model) this.blame = undefined;
+    if (this.blame?.model !== model) {
+      this.blame = undefined;
+      this.unknown = false;
+      this.drawColumn();
+    }
     const text = model && source ? await source.git.gitBase(source.path).catch(() => null) : null;
     if (request !== this.request) return;
     this.base = model && text !== null ? { model, lines: text.split(/\r?\n/) } : undefined;
+    this.unknown = !this.base;
     this.drawChanges();
     if (!this.base) this.blame = undefined;
     this.drawBlame();
@@ -199,45 +204,74 @@ class Side {
 
   private drawBlame(): void {
     this.drawInline();
-    this.columnAt = undefined;
     this.drawColumn();
   }
 
-  /** Seulement autour de l'écran : décorer toutes les lignes d'un gros fichier fige l'éditeur. */
-  private drawColumn(): void {
-    const { editor } = this.group;
+  /** En attendant la prochaine lecture, les auteurs suivent leurs lignes ; celles qu'on ajoute n'en ont pas. */
+  private shiftBlame(changes: monaco.editor.IModelContentChange[]): void {
     const b = this.blame;
-    if (!shown.column || !b || b.model !== editor.getModel()) return this.column.length ? this.column.clear() : undefined;
-    const visible = editor.getVisibleRanges();
-    if (!visible.length) return;
-    const [top, bottom] = [visible[0].startLineNumber, visible.at(-1)!.endLineNumber];
-    const old = this.columnAt;
-    if (old && old.first <= Math.max(1, top - 5) && old.last >= Math.min(b.lines.length, bottom + 5)) return;
-    // Texte modifié depuis : les numéros de ligne ne vont plus, une nouvelle lecture arrive.
-    if (old && b.version !== b.model.getVersionId()) return;
-    const [first, last] = [Math.max(1, top - AROUND), Math.min(b.lines.length, bottom + AROUND)];
-    this.columnAt = { first, last };
-    const label = ({ hash, author, time }: GitBlameCommit) => {
-      const name = hash ? author : tr`Non validé`;
-      return `${(name.length > AUTHOR_WIDTH ? `${name.slice(0, AUTHOR_WIDTH - 1)}…` : name).padEnd(AUTHOR_WIDTH)} ${hash ? new Date(time * 1000).toLocaleDateString(formatLocale(), { day: '2-digit', month: '2-digit', year: '2-digit' }) : ''.padEnd(8)} `;
-    };
-    const blank = NBSP.repeat(HASH_WIDTH + AUTHOR_WIDTH + 11);
-    const cursorStops = monaco.editor.InjectedTextCursorStops.None;
-    this.column.set(b.lines.slice(first - 1, last).map((c, i) => {
-      const commit = b.commits[c];
-      const text = label(commit).replaceAll(' ', NBSP);
-      const author = (content: string) => ({ content, inlineClassName: 'blame-column', cursorStops });
-      return {
-        range: new monaco.Range(first + i, 1, first + i, 1),
-        options: {
-          showIfCollapsed: true,
-          // Seule la première ligne d'un même commit porte son identifiant et son nom.
-          ...(c === b.lines[first + i - 2] ? { before: author(blank) }
-            : !commit.hash ? { before: author(NBSP.repeat(HASH_WIDTH + 1) + text) }
-              : { before: { content: commit.hash.slice(0, HASH_WIDTH), inlineClassName: 'blame-commit', cursorStops }, after: author(NBSP + text) }),
-        },
-      };
-    }));
+    if (!b || b.model !== this.group.editor.getModel()) return;
+    for (const { range, text } of [...changes].sort((x, y) => y.rangeOffset - x.rangeOffset)) {
+      const added = text.split(/\r\n|\r|\n/).length - 1;
+      const removed = range.endLineNumber - range.startLineNumber;
+      // Des lignes entières insérées au-dessus poussent aussi celle-ci.
+      const from = range.startColumn === 1 && /[\r\n]$/.test(text) ? range.startLineNumber - 1 : range.startLineNumber;
+      if (added || removed) b.lines = [...b.lines.slice(0, from), ...new Array<number>(added).fill(-1), ...b.lines.slice(from + removed)];
+    }
+    this.drawColumn();
+  }
+
+  /** Une case par suite de lignes d'un même commit, à la hauteur de ces lignes ; seulement celles à l'écran. */
+  private drawColumn(): void {
+    const { editor, blame: host } = this.group;
+    const b = this.blame;
+    host.hidden = !shown.column || this.unknown || !this.source;
+    if (host.hidden || !b || b.model !== editor.getModel()) return host.replaceChildren();
+    host.style.fontSize = `${editor.getOption(monaco.editor.EditorOption.fontInfo).fontSize * 0.85}px`;
+    const lineHeight = editor.getOption(monaco.editor.EditorOption.lineHeight);
+    const scrolled = editor.getScrollTop();
+    const ranges = editor.getVisibleRanges().map((r) => [r.startLineNumber, r.endLineNumber]);
+    if (!ranges.length) return host.replaceChildren();
+    // Monaco ne compte que les lignes entières : celles coupées par un bord s'ajoutent. Repliées, plusieurs lignes ont la même hauteur.
+    const top = (line: number) => editor.getTopForLineNumber(line);
+    const [start, last] = [ranges[0][0], ranges.at(-1)![1]];
+    if (start > 1 && top(start) > scrolled) {
+      let line = start - 1;
+      while (line > 1 && top(line - 1) === top(line)) line--;
+      ranges.unshift([line, line]);
+    }
+    let after = last + 1;
+    while (after <= b.lines.length && top(after) === top(last)) after++;
+    if (after <= b.lines.length) ranges.push([after, after]);
+    // Le même commit de part et d'autre d'une partie repliée ne fait qu'une case.
+    const runs: { index: number; first: number; last: number }[] = [];
+    for (const [from, to] of ranges) {
+      for (let line = from; line <= Math.min(to, b.lines.length); line++) {
+        const run = runs.at(-1);
+        if (run?.index === b.lines[line - 1]) run.last = line;
+        else runs.push({ index: b.lines[line - 1], first: line, last: line });
+      }
+    }
+    const cells = runs.map(({ index, first, last }) => this.cell(b.commits[index], first, top(first) - scrolled, editor.getBottomForLineNumber(last) - top(first), lineHeight));
+    host.replaceChildren(...cells);
+  }
+
+  private cell(commit: GitBlameCommit | undefined, line: number, top: number, height: number, lineHeight: number): HTMLElement {
+    const date = commit?.hash ? new Date(commit.time * 1000) : undefined;
+    const cell = h('div', {
+      class: `blame-column${commit?.hash ? '' : ' pending'}`,
+      title: date ? `${commit!.subject}\n${commit!.author}, ${date.toLocaleString(formatLocale(), { dateStyle: 'long', timeStyle: 'short' })}` : '',
+      onclick: () => void this.openCommit(line),
+      oncontextmenu: (e: MouseEvent) => contextMenu(e, [
+        { label: tr`Git : voir le commit de cette ligne`, run: () => void this.openCommit(line) },
+        { label: tr`Git : afficher ou masquer l’auteur de chaque ligne`, run: () => this.owner.toggleColumn() },
+      ]),
+    },
+      commit && h('span', { class: 'blame-author' }, commit.hash ? commit.author : tr`Non validé`),
+      date && h('span', { class: 'blame-date' }, date.toLocaleDateString(formatLocale(), { day: '2-digit', month: '2-digit', year: '2-digit' })),
+      date && h('button', { class: 'blame-commit', tabIndex: -1, onclick: (e: MouseEvent) => (e.stopPropagation(), this.openChanges(line)) }, commit!.hash.slice(0, HASH_WIDTH)));
+    Object.assign(cell.style, { top: `${top}px`, height: `${height}px`, lineHeight: `${lineHeight}px` });
+    return cell;
   }
 
   private drawInline(): void {

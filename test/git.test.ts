@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, WINDOWS } from '../src/main/paths';
 import { expect, test } from 'vitest';
 import * as git from '../src/main/git';
@@ -488,4 +488,32 @@ test.concurrent('versions d’un fichier : renommage suivi, ancien nom, suppress
   expect(await git.versionsOf(root, 'neuf é.txt', 2)).toHaveLength(2);
   expect((await git.versionsOf(root, 'vieux.txt', 10)).at(-1)!.hash).toBe(first);
   expect(await git.versionsOf(root, 'absent', 10)).toEqual([]);
+});
+
+test.concurrent('index illisible un instant, remplacé par une autre commande : la lecture est reprise', async () => {
+  const { root, write, commit } = repo();
+  write('a.txt', 'un\n');
+  commit('départ');
+  const index = join(root, '.git', 'index');
+  const close = () => (WINDOWS ? sh(root, 'icacls', index, '/deny', '*S-1-1-0:(R)') : chmodSync(index, 0));
+  const open = () => (WINDOWS ? sh(root, 'icacls', index, '/remove:d', '*S-1-1-0') : chmodSync(index, 0o644));
+  for (const [read, expected] of [
+    [() => git.base(root, 'a.txt'), 'un\n'],
+    [async () => (await git.blame(root, 'a.txt', 'un\n')).commits[0].subject, 'départ'],
+    [async () => (await git.status(root)).branch, 'master'],
+  ] as const) {
+    close();
+    const found = read();
+    await new Promise((done) => setTimeout(done, 100));
+    open();
+    expect(await found).toBe(expected);
+  }
+  // Illisible pour de bon : l'échec finit par se dire.
+  close();
+  try {
+    expect(await git.base(root, 'a.txt')).toBeNull();
+    await expect(git.blame(root, 'a.txt', 'un\n')).rejects.toThrow('Permission denied');
+  } finally {
+    open();
+  }
 });

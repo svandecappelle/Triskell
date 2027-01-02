@@ -3582,6 +3582,45 @@ process.stdin.on('data', (d) => {
     await page.evaluate(() => (window as any).__triskell.runCommand('git.blameColumn'));
     await page.waitForSelector('.blame-column:has-text("Camille")');
     await shot('git-marge');
+    // Une colonne à part : rien dans le texte affiché, ni par-dessus.
+    expect((await page.locator('.view-line:not(:has(.blame-inline))').allTextContents()).join()).not.toContain('Camille');
+    const [column, code] = [(await page.locator('.blame').first().boundingBox())!, (await page.locator('.editor-host').first().boundingBox())!];
+    expect(column.width).toBeGreaterThan(100);
+    expect(column.x + column.width).toBeLessThanOrEqual(code.x + 1);
+    // Une ligne ajoutée pousse les auteurs avec le code, sans attendre Git. Un repli aussi.
+    const at = (line: number) => page.evaluate((l) => {
+      const { editor } = (window as any).__triskell.editors;
+      const y = editor.getDomNode().getBoundingClientRect().top + editor.getTopForLineNumber(l) - editor.getScrollTop() + 5;
+      const cell = [...document.querySelectorAll('.blame-column')].find((c) => c.getBoundingClientRect().top <= y && c.getBoundingClientRect().bottom > y);
+      return cell?.querySelector('.blame-author')?.textContent ?? '';
+    }, line);
+    await page.evaluate(() => (window as any).__triskell.editors.editor.setScrollTop(0));
+    await until(async () => (await at(1)) === 'Non validé' && (await at(2)) === 'Camille Auteur', 'auteurs en face de leurs lignes');
+    expect(await page.evaluate(() => {
+      const { editor } = (window as any).__triskell.editors;
+      editor.pushUndoStop();
+      editor.executeEdits('test', [{ range: { startLineNumber: 2, startColumn: 1, endLineNumber: 2, endColumn: 1 }, text: '# a\n# b\n' }]);
+      const top = (l: number) => editor.getTopForLineNumber(l) - editor.getTopForLineNumber(1);
+      const from = document.querySelector('.blame')!.getBoundingClientRect().top;
+      const camille = [...document.querySelectorAll('.blame-column')].find((c) => c.textContent!.includes('Camille'))!;
+      return Math.round(camille.getBoundingClientRect().top - from) - top(4);
+    })).toBe(0);
+    // L'annulation ramène le curseur à l'écran : dans une petite fenêtre, la ligne 1 en sort.
+    await page.evaluate(() => {
+      const { editor } = (window as any).__triskell.editors;
+      editor.trigger('test', 'undo', null);
+      editor.setScrollTop(0, 1);
+    });
+    await until(async () => (await at(1)) === 'Non validé' && (await at(2)) === 'Camille Auteur', 'ajout annulé');
+    // Partie repliée : toujours en face, sans répéter l'auteur.
+    await page.evaluate(() => (window as any).__triskell.editors.editor.trigger('test', 'editor.foldAll', null));
+    await until(() => page.evaluate(() => {
+      const { editor } = (window as any).__triskell.editors;
+      const last = [...document.querySelectorAll('.blame-column')].at(-1)!.getBoundingClientRect();
+      return editor.getVisibleRanges().length > 1 && Math.abs(last.top - document.querySelector('.blame')!.getBoundingClientRect().top + editor.getScrollTop() - editor.getTopForLineNumber(10)) < 1;
+    }), 'auteurs et partie repliée');
+    expect(await page.locator('.blame-column:has-text("Camille")').count()).toBe(1);
+    await page.evaluate(() => (window as any).__triskell.editors.editor.trigger('test', 'editor.unfoldAll', null));
     // L'identifiant ouvre le commit et ce qu'il a changé dans ce fichier, à la ligne d'origine ; la ligne modifiée n'en a pas.
     const first = git('rev-list', '--max-parents=0', 'HEAD').slice(0, 7);
     await until(async () => [...new Set(await page.locator('.blame-commit').allTextContents())].join() === first, 'identifiants');
@@ -5194,7 +5233,7 @@ echo "=== 1 passed in 0.01s ==="
     await menu('Git : afficher ou masquer l’auteur de chaque ligne');
     await page.waitForSelector('.blame-column:has-text("Alice")');
     await shot('auteurs');
-    await page.locator('.view-line:has-text("deux") .blame-column').click();
+    await page.locator('.blame-column[title^="retouche"]').first().click();
     await page.waitForSelector('.git-pinned .commit-detail:has-text("retouche")');
 
     // Deux comparaisons côte à côte : chaque barre agit sur la sienne.
@@ -5223,11 +5262,16 @@ echo "=== 1 passed in 0.01s ==="
     await again.page.waitForSelector('.blame-column:has-text("Alice")');
     // Seules les lignes proches de l'écran la portent, mais elle suit le défilement.
     await openFile(again.page, 'long.txt');
-    await again.page.waitForSelector('.view-line:has-text("l5") .blame-column');
+    await again.page.waitForSelector('.view-line:has-text("l5")');
+    await again.page.waitForSelector('.editor-group:has(.tab.active:has-text("long.txt")) .blame-column:has-text("Alice")');
     const bare = (line: number) => again.page.evaluate(async (l) => {
       (window as any).__triskell.editors.editor.revealLineInCenter(l, 1);
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      return [...document.querySelectorAll('.editor-group .view-line')].filter((v) => /l\d/.test(v.textContent!) && !v.querySelector('.blame-column')).length;
+      const group = [...document.querySelectorAll('.editor-group')].find((g) => g.querySelector('.tab.active')!.textContent!.includes('long.txt'))!;
+      const cells = [...group.querySelectorAll('.blame-column')].map((c) => c.getBoundingClientRect());
+      const host = group.querySelector('.editor-host')!.getBoundingClientRect();
+      const middles = [...group.querySelectorAll('.view-line')].filter((v) => /l\d/.test(v.textContent!)).map((v) => v.getBoundingClientRect()).map((v) => (v.top + v.bottom) / 2);
+      return middles.filter((y) => y > host.top && y < host.bottom && !cells.some((c) => c.top <= y && c.bottom >= y)).length;
     }, line);
     for (const line of [1500, 3000, 1]) expect(await bare(line)).toBe(0);
   });
