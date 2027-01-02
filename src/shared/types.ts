@@ -259,6 +259,8 @@ export interface Session {
   active?: string;
   split?: { active?: string; focused: boolean; ratio: number };
   breakpoints: { path: string; line: number; condition?: string; hitCondition?: string; logMessage?: string }[];
+  /** Absents d'une session d'avant les marque-pages. */
+  bookmarks?: { path: string; line: number; text: string }[];
   /** Exceptions choisies pour le débogage, par langage ; absent : celles par défaut. */
   exceptions?: Record<string, string[]>;
   /** Langages choisis à la main, par fichier, même fermé. */

@@ -35,6 +35,7 @@ Triskell est un logiciel libre, sous licence MIT, construit avec Electron et Mon
 - [Neovim et Emacs](editor/neovim-emacs.md) : utiliser les raccourcis de Neovim ou d'Emacs dans l'éditeur de Triskell.
 - [Fichiers et onglets](editor/files-and-tabs.md) : créer un fichier, retrouver les récents, partager l'éditeur, choisir le langage et l'encodage d'un fichier et reprendre sa session.
 - [Rechercher](editor/search.md) : aller à un symbole du projet, chercher un texte et le remplacer dans tous les fichiers.
+- [Se repérer dans le code](editor/landmarks.md) : plan du fichier, chemin au-dessus du code, marque-pages, liste des TODO et indications dans le code.
 - [Plusieurs dossiers](editor/workspaces.md) : ouvrir plusieurs projets dans la même fenêtre, chacun avec ses outils, son dépôt Git et ses réglages.
 - [Aperçu Markdown](editor/markdown-preview.md) : voir un fichier Markdown mis en forme à côté de son texte, pendant la frappe.
 

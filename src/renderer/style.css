@@ -122,6 +122,13 @@ button.group:hover { background: var(--hover); }
 /* Éditeur étroit, souvent partagé : le nom seul, le code garde la place. */
 @container code-area (max-width: 420px) { .blame { flex-basis: 5.5em; } .blame-column { padding: 0 4px; } .blame-commit { display: none; } }
 .blame-commit { flex-shrink: 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-family: 'JetBrains Mono', 'DejaVu Sans Mono', monospace; } .blame-commit:hover { text-decoration: underline; }
+.crumbs { display: flex; align-items: center; gap: 2px; height: 22px; padding: 0 8px; flex-shrink: 0; overflow: hidden; white-space: nowrap; font-size: 12px; color: var(--muted); background: var(--bg); } .crumbs[hidden] { display: none; }
+.crumbs button { display: flex; align-items: center; gap: 3px; min-width: 40px; padding: 0 3px; border: 0; background: none; color: inherit; } .crumbs button:hover { color: var(--text); } .crumbs .codicon { font-size: 13px; flex-shrink: 0; } .crumbs button > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.crumbs .crumb-path { display: block; flex-shrink: 8; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
+.landmark-sections { flex: 1; overflow: auto; } .landmark-sections > .tree { overflow: visible; flex: none; padding-bottom: 6px; }
+.landmarks .twist { width: 16px; flex-shrink: 0; } .landmarks .row > .code { overflow: hidden; text-overflow: ellipsis; } .landmarks .row > .code + small { flex-shrink: 0; }
+.todo-todo, .todo-fixme { flex-shrink: 0; font-size: 11px; font-weight: 700; color: var(--accent); } .todo-fixme { color: var(--warning); }
+.monaco-editor .line-numbers.bookmark { color: var(--accent-text) !important; background: var(--accent); border-radius: 3px; }
 .diff-bar { padding: 4px 10px; border-bottom: 1px solid var(--line); background: var(--side); }
 .diff-tools { white-space: nowrap; overflow-x: auto; scrollbar-width: none; display: flex; align-items: center; gap: 6px; } .diff-tools button:not(.icon-button) { padding: 1px 8px; } .diff-tools .version { overflow: hidden; text-overflow: ellipsis; } .diff-tools > :not(.version) { flex-shrink: 0; }
 .s-A, .s-new { color: var(--ok); } .s-D, .s-U { color: var(--error); }

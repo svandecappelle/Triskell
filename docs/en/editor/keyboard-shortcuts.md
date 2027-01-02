@@ -16,6 +16,8 @@ For Neovim or Emacs shortcuts, see [Neovim and Emacs](neovim-emacs.md).
 | F12, Shift+F12, F2 | definition, references, rename |
 | Ctrl+F12 | implementation (Python, and Go with gopls); the type is in the right-click menu |
 | Shift+Alt+H | call hierarchy (Python, and Go with gopls): what calls the function, or what it calls |
+| Ctrl+F9 | add or remove a [bookmark](landmarks.md) |
+| Ctrl+F11 / Ctrl+Shift+F11 | next / previous bookmark |
 | Shift+Alt+O / Ctrl+. | organize imports / quick fixes |
 | Ctrl+F5 / F5 | run / debug the active file |
 | Ctrl+Shift+B | run a project task |

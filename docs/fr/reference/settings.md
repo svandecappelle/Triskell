@@ -78,7 +78,8 @@ Sans réglage, `.venv` ou `venv` à la racine du projet est utilisé pour Python
 ```json
 "lsp": {
   "basedpyright": { "analysis": { "typeCheckingMode": "standard", "autoImportCompletions": true, "diagnosticMode": "openFilesOnly" } },
-  "gopls": { "staticcheck": true, "usePlaceholders": true, "completeUnimported": true }
+  "gopls": { "staticcheck": true, "usePlaceholders": true, "completeUnimported": true,
+    "hints": { "parameterNames": true, "assignVariableTypes": true, "rangeVariableTypes": true, "constantValues": true } }
 }
 ```
 

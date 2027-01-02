@@ -14,6 +14,7 @@ import { GitView } from './git';
 import { GoGenerator } from './go-generate';
 import { HttpClient } from './http';
 import { Keymaps } from './keymap';
+import { LandmarksView } from './landmarks';
 import { BEYOND, LanguageClients } from './lsp';
 import { LoadView } from './load';
 import { pour, RainBackground, unlocked, wakeUp } from './matrix';
@@ -54,6 +55,7 @@ const goGenerator = new GoGenerator(editors);
 const http = new HttpClient(editors);
 const sqlFiles = new SqlFiles(editors);
 const tools = new ToolsView();
+const landmarks = new LandmarksView(editors, lsp);
 const panel = new Panel(new CallsView(lsp, (uri) => editors.ensureModel(uri)));
 const session = new SessionKeeper(editors);
 const remote = new RemoteAccess();
@@ -67,6 +69,7 @@ const views = {
   git: { title: 'Git', icon: 'source-control', view: git },
   debug: { title: tr`Débogage`, icon: 'debug-alt', view: debug },
   tests: { title: 'Tests', icon: 'beaker', view: tests },
+  landmarks: { title: tr`Repères : plan, marque-pages, TODO`, icon: 'list-tree', view: landmarks },
   tools: { title: tr`Outils de langage`, icon: 'tools', view: tools },
 };
 type ViewId = keyof typeof views;
@@ -111,6 +114,7 @@ function showView(id: ViewId): void {
   if (id === 'git') void git.refresh();
   if (id === 'tools') void tools.refresh();
   if (id === 'tests') void tests.discover();
+  if (id === 'landmarks') landmarks.refresh();
 }
 
 resizable(sideHandle, (e) => (sidebar.style.width = `${Math.max(180, Math.min(innerWidth * 0.6, e.clientX - activity.offsetWidth))}px`));
@@ -193,6 +197,7 @@ explorer.onHistory = (path) => (showView('git'), void git.showHistory(path));
 search.onOpen = (path, hit) => void attempt(() => editors.open(path, { line: hit.line, column: hit.column }));
 editors.onActive = (path) => {
   void explorer.reveal(path);
+  landmarks.focusChanged();
   updateCursor();
   showBranch();
   lsp.publishState();
@@ -202,6 +207,7 @@ editors.onActive = (path) => {
 editors.onSaved = (path) => {
   lsp.saved(path);
   void git.refresh([path]);
+  landmarks.changed();
   if (path.endsWith('/settings.json') && /\.?triskell\/settings\.json$/.test(path)) void loadSettings().then(() => attempt(() => lsp.restart()));
 };
 editors.onCalls = () => runCommand('editor.calls');
@@ -211,7 +217,11 @@ editors.formatter = async (model) => {
 };
 lsp.onMarkers = () => panel.refreshProblems();
 panel.closedProblems = () => lsp.closedProblems();
+let serversReady = '';
 lsp.onState = (states) => {
+  const now = states.filter((s) => s.state === 'ready').map((s) => s.id).join(' ');
+  if (now !== serversReady) landmarks.serversChanged();
+  serversReady = now;
   const icons = { ready: 'pass', starting: 'loading', busy: 'loading', stopped: 'error' };
   const words = { ready: tr`prêt`, starting: tr`démarrage…`, busy: tr`en cours…`, stopped: tr`arrêté` };
   status.servers.replaceChildren(...states.map((s) => h('span', { class: `server ${s.state}`, title: tr`${s.id} : ${words[s.state]}${s.detail ? ` (${s.detail})` : ''}` }, icon(icons[s.state], icons[s.state] === 'loading' ? 'codicon-modifier-spin' : ''), s.id)));
@@ -301,6 +311,7 @@ on('fs-changed', (paths) => {
   void editors.externalChange(paths);
   void git.refresh(paths);
   lsp.filesChanged(paths);
+  landmarks.changed();
 });
 
 const ENCODING_NAMES: Record<Encoding, string> = { 'windows-1252': 'Windows-1252' };
@@ -365,6 +376,7 @@ async function openFolder(path?: string | null): Promise<void> {
     tests.reset();
     git.reset();
     search.reset();
+    landmarks.reset();
     annotations.update([]);
     status.branch.replaceChildren();
     Object.assign(workspace, opened);
@@ -434,6 +446,12 @@ function goBeyond(action: string): void {
   if (BEYOND.has(model.getLanguageId())) editors.action(action);
   else toast(tr`Indisponible pour ce langage`, 'error');
 }
+function toggleHints(): void {
+  editors.toggleHints();
+  const model = editors.editor.getModel();
+  const missing = editors.hints && model && lsp.noHints(model);
+  if (missing) toast(missing);
+}
 async function showCalls(): Promise<void> {
   const { editor } = editors;
   const model = editor.getModel();
@@ -483,6 +501,12 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'git.lineCommit': { label: tr`Git : voir le commit de la ligne`, run: () => annotations.openCommit() },
   'git.blameColumn': { label: tr`Git : afficher ou masquer l’auteur de chaque ligne (blame)`, run: () => annotations.toggleColumn() },
   'git.blameInline': { label: tr`Git : afficher ou masquer l’auteur de la ligne courante`, run: () => annotations.toggleInline() },
+  'view.landmarks': { label: tr`Afficher les repères : plan du fichier, marque-pages, TODO`, run: () => showView('landmarks') },
+  'view.crumbs': { label: tr`Chemin dans le code, au-dessus de l’éditeur : afficher ou masquer`, run: () => landmarks.toggleCrumbs() },
+  'bookmark.toggle': { label: tr`Ajouter ou retirer un marque-page`, keys: 'ctrl+f9', run: () => landmarks.toggleBookmark() },
+  'bookmark.next': { label: tr`Marque-page suivant`, keys: 'ctrl+f11', run: () => landmarks.goToBookmark(1) },
+  'bookmark.previous': { label: tr`Marque-page précédent`, keys: 'ctrl+shift+f11', run: () => landmarks.goToBookmark(-1) },
+  'editor.hints': { label: tr`Indications dans le code (paramètres et types) : afficher ou masquer`, run: toggleHints },
   'git.branch': { label: tr`Changer de branche Git…`, run: () => git.switchBranch() },
   'git.fetch': { label: tr`Git : vérifier les nouveautés distantes`, run: () => git.fetch() },
   'git.pull': { label: tr`Git : récupérer (pull)`, run: () => git.pull() },

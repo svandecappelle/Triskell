@@ -78,7 +78,8 @@ Without a setting, `.venv` or `venv` at the root of the project is used for Pyth
 ```json
 "lsp": {
   "basedpyright": { "analysis": { "typeCheckingMode": "standard", "autoImportCompletions": true, "diagnosticMode": "openFilesOnly" } },
-  "gopls": { "staticcheck": true, "usePlaceholders": true, "completeUnimported": true }
+  "gopls": { "staticcheck": true, "usePlaceholders": true, "completeUnimported": true,
+    "hints": { "parameterNames": true, "assignVariableTypes": true, "rangeVariableTypes": true, "constantValues": true } }
 }
 ```
 

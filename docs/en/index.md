@@ -37,6 +37,7 @@ Triskell is free software under the MIT license, built with Electron and Monaco,
 - [Neovim and Emacs](editor/neovim-emacs.md): use Neovim or Emacs shortcuts in Triskell's editor.
 - [Files and tabs](editor/files-and-tabs.md): create a file, find recent ones, split the editor, choose a file's language and encoding, and restore your session.
 - [Search](editor/search.md): go to a symbol in the project, search for text and replace it across all files.
+- [Find your way in the code](editor/landmarks.md): file outline, path above the code, bookmarks, TODO list and hints in the code.
 - [Several folders](editor/workspaces.md): open several projects in the same window, each with its own tools, Git repository and settings.
 - [Markdown preview](editor/markdown-preview.md): see a formatted Markdown file next to its text, as you type.
 

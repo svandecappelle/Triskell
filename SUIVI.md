@@ -39,6 +39,10 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
   - [ ] plus tard, si besoin : `charset`, espaces en fin de ligne et dernière ligne
 - [x] **43. Mettre en forme la sélection seulement**, pour ne pas reformater un vieux fichier en entier.
   - [ ] essai avec un vrai perltidy
+- [x] **57. Plan du fichier** : fonctions et types en arbre, et chemin du curseur au-dessus du code.
+- [x] **58. Marque-pages** : ils suivent leur ligne et reviennent à la réouverture du dossier.
+- [x] **59. Liste des TODO et FIXME** du projet, sans ceux des dépendances.
+- [x] **60. Indications dans le code** : noms des paramètres et types déduits, en Python, et en Go avec gopls.
 - [ ] **45. Vue SQL : SQLite et MySQL**, en plus de PostgreSQL.
 - [ ] **49. Docker Compose** : services du projet, même pas encore créés ; tout lancer, arrêter ou reconstruire. Arrêter ferait un `stop`, jamais un `down`, qui supprime les conteneurs. *À trancher.*
 - [ ] **50. État des conteneurs** : santé, mémoire et processeur, raison d'un arrêt (code de sortie, manque de mémoire). *À trancher, avec le 49.*

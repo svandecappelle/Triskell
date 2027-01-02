@@ -2653,6 +2653,109 @@ with zipfile.ZipFile('v1.0.0.zip','w') as z:
     expect(errors).toEqual([]);
   });
 
+  test('repères : plan et chemin dans le code, marque-pages, TODO du projet', async (ctx) => {
+    const python = 'import os\n\n\nclass Compte:\n    def __init__(self):\n        self.solde = 0\n\n    def verser(self, montant):\n        # TODO: refuser un montant négatif\n        total = self.solde + montant\n        self.solde = total\n\n\ndef ouvrir():\n    return Compte()\n';
+    const root = small({ 'src/compte.py': python, 'notes.md': '# Notes\n\n## Idées\n\nFIXME tout relire\n\n## Suite\n', 'vendor/lib.go': 'package lib\n\n// TODO pas le nôtre\n', 'a.txt': 'rien, TODOS non plus\n' });
+    const { app, page, errors, shot, home } = await launch(ctx, root);
+    const run = (id: string) => page.evaluate((i) => (window as any).__triskell.runCommand(i), id);
+    const outline = () => page.locator('.landmarks [data-section="outline"] + .tree .row').allInnerTexts().then((all) => all.map((t) => t.trim()));
+    const crumbs = () => page.locator('.editor-group .crumbs:visible').first().locator('button').allInnerTexts().then((all) => all.map((t) => t.trim()));
+    const marked = () => page.locator('.landmarks [data-section="bookmarks"] + .tree .row').allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, ' ').trim()));
+
+    // Plan : les variables des fonctions n'y sont pas, le curseur y est montré.
+    await run('view.landmarks');
+    await openFile(page, 'compte.py');
+    await ready(page, 'basedpyright');
+    await until(async () => (await outline()).filter((n) => n !== 'solde').join() === 'Compte,__init__,verser,ouvrir', 'plan du fichier Python');
+    await cursor(page, 10, 9);
+    await until(async () => (await crumbs()).join(' / ') === 'src › compte.py / Compte / verser', 'chemin dans le code');
+    expect((await page.innerText('.landmarks [data-section="outline"] + .tree .row.chosen')).trim()).toBe('verser');
+    await page.locator('.landmarks .row', { hasText: 'ouvrir' }).first().click();
+    await until(async () => (await crumbs()).at(-1) === 'ouvrir', 'aller à une fonction');
+    await page.locator('.landmarks .row', { hasText: 'Compte' }).first().locator('.twist').click();
+    expect(await outline()).toEqual(['Compte', 'ouvrir']);
+    await page.locator('.landmarks .row', { hasText: 'Compte' }).first().locator('.twist').click();
+
+    // Le second côté a son propre plan, et la fonction reste lisible dans un volet étroit.
+    await cursor(page, 10, 9);
+    await run('editor.split');
+    const aside = page.locator('.editor-group .crumbs:visible').nth(1);
+    await until(async () => (await aside.innerText()).replace(/\s+/g, ' ').includes('verser'), 'chemin du second côté');
+    await until(async () => (await outline()).includes('verser'), 'plan du second côté');
+    expect(await aside.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await run('file.close');
+    await until(async () => (await page.locator('.editor-group .crumbs:visible').count()) === 1, 'un seul côté');
+
+    // TODO : ni les dépendances, ni un mot qui lui ressemble.
+    const todos = () => page.locator('.landmarks [data-section="todo"] + .tree .row').allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, ' ').trim()));
+    await until(async () => (await todos()).join(' | ') === 'notes.md 1 | 5 FIXME tout relire | src/compte.py 1 | 9 TODO refuser un montant négatif', 'TODO du projet');
+
+    // Marque-pages : ils suivent leur ligne, d'un fichier à l'autre.
+    await cursor(page, 10);
+    await page.keyboard.press('Control+F9');
+    await until(async () => (await marked()).join() === 'total = self.solde + montant compte.py:10', 'marque-page ajouté');
+    await page.waitForSelector('.line-numbers.bookmark:text-is("10")');
+    await page.evaluate(() => (window as any).__triskell.editors.editor.executeEdits('test', [{ range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 }, text: '# un\n# deux\n' }]));
+    await until(async () => (await marked()).join() === 'total = self.solde + montant compte.py:12', 'marque-page déplacé avec sa ligne');
+    await page.waitForSelector('.line-numbers.bookmark:text-is("12")');
+    await page.keyboard.press('Control+s');
+    await openFile(page, 'notes.md');
+    await until(async () => (await outline()).join() === 'Notes,Idées,Suite', 'plan du Markdown');
+    await cursor(page, 5);
+    await run('bookmark.toggle');
+    const at = () => page.evaluate(() => `${(window as any).__triskell.editors.path.split('/').pop()}:${(window as any).__triskell.editors.editor.getPosition().lineNumber}`);
+    await page.keyboard.press('Control+F11');
+    await until(async () => (await at()) === 'compte.py:12', 'marque-page suivant');
+    await page.keyboard.press('Control+F11');
+    await until(async () => (await at()) === 'notes.md:5', 'retour au premier');
+    await shot('reperes');
+    await openFile(page, 'a.txt');
+    await page.waitForSelector('.landmarks >> text=Pas de plan pour ce langage');
+
+    // Une ligne ajoutée au-dessus pendant que Triskell est fermé.
+    await page.waitForTimeout(1500);
+    await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
+    writeFileSync(join(root, 'notes.md'), `avant\n${readFileSync(join(root, 'notes.md'), 'utf8')}`);
+    const again = await launch(ctx, root, { home });
+    await again.page.evaluate(() => (window as any).__triskell.runCommand('view.landmarks'));
+    const kept = () => again.page.locator('.landmarks [data-section="bookmarks"] + .tree .row').allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, ' ').trim()));
+    await until(async () => (await kept()).join(' | ') === 'FIXME tout relire notes.md:6 | total = self.solde + montant compte.py:12', 'marque-pages gardés');
+    await again.page.locator('.landmarks .row', { hasText: 'notes.md:6' }).hover();
+    await again.page.click('.landmarks .row:has-text("notes.md:6") [title="Retirer ce marque-page"]');
+    await until(async () => (await kept()).length === 1, 'marque-page retiré');
+    expect([...errors, ...again.errors]).toEqual([]);
+  });
+
+  test('indications dans le code : paramètres et types, à la demande', async (ctx) => {
+    const root = small({
+      'go.mod': 'module a\n\ngo 1.21\n',
+      'a.py': 'def aire(largeur, hauteur):\n    return largeur * hauteur\n\n\ntotal = aire(2, 3)\n',
+      'main.go': 'package main\n\nfunc aire(largeur, hauteur int) int { return largeur * hauteur }\n\nfunc main() {\n\ttotal := aire(2, 3)\n\tprintln(total)\n}\n',
+      'b.pl': 'print 1;\n',
+    });
+    const { page, errors, shot } = await launch(ctx, root);
+    const run = (id: string) => page.evaluate((i) => (window as any).__triskell.runCommand(i), id);
+    const code = () => page.locator('.editor-group .view-lines').first().innerText().then((t) => t.replace(/\u00a0/g, ' '));
+    await openFile(page, 'a.py');
+    await ready(page, 'basedpyright');
+    expect(await code()).not.toContain('largeur=');
+    await run('editor.hints');
+    await until(async () => /aire\(largeur= ?2, hauteur= ?3\)/.test(await code()), 'noms des paramètres en Python');
+    await shot('indications-python');
+    await openFile(page, 'main.go');
+    if (has('gopls')) {
+      await ready(page, 'gopls');
+      await until(async () => /total ?int\s*:= aire\(largeur: ?2, hauteur: ?3\)/.test(await code()), 'types et paramètres en Go');
+      await shot('indications-go');
+    }
+    await run('editor.hints');
+    await until(async () => !(await code()).includes('largeur:'), 'indications masquées');
+    await openFile(page, 'b.pl');
+    await run('editor.hints');
+    await page.waitForSelector('.toast:has-text("Indisponible pour ce langage")');
+    expect(errors).toEqual([]);
+  });
+
   test('aller à l’implémentation et au type : gopls, Python, et message sans gopls', async (ctx) => {
     const files = {
       'go.mod': 'module exemple\n\ngo 1.22\n',
@@ -4451,7 +4554,7 @@ else csv([['nom'], [data.clients.rows[0][1]]]);
     expect(await page.locator('.db-grid td.changed').getAttribute('title')).toBe('Avant : t');
     expect(await page.locator('.db-tables .row:has-text("commandes") .db-delta').innerText()).toBe('−1');
     await shot('sql-changements');
-    await page.click('[title^="Repère"]');
+    await page.click('.panel [title^="Repère"]');
     await page.waitForSelector('.db-changes', { state: 'detached' });
     expect(await page.locator('.db-delta').count()).toBe(0);
 

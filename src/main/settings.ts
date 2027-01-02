@@ -18,7 +18,7 @@ export const DEFAULTS: Settings = {
   tools: {},
   lsp: {
     basedpyright: { analysis: { typeCheckingMode: 'standard', autoImportCompletions: true, diagnosticMode: 'openFilesOnly' } },
-    gopls: { staticcheck: true, usePlaceholders: true, completeUnimported: true },
+    gopls: { staticcheck: true, usePlaceholders: true, completeUnimported: true, hints: { parameterNames: true, assignVariableTypes: true, rangeVariableTypes: true, constantValues: true } },
   },
   containers: '',
   databases: {},

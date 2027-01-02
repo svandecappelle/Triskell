@@ -69,6 +69,7 @@ const CAPABILITIES: lsp.ClientCapabilities = {
     implementation: {},
     typeDefinition: {},
     callHierarchy: {},
+    inlayHint: {},
     references: {},
     rename: { prepareSupport: false },
     formatting: {},
@@ -333,7 +334,8 @@ export class LanguageClients {
       p.items.map(({ section }) => (section ? (server.settings[section] ?? section.split('.').reduce<any>((v, k) => v?.[k], server.settings) ?? null) : server.settings)));
     rpc.on('workspace/workspaceFolders', () => [{ uri: monaco.Uri.file(client.root).toString(), name: basename(client.root) }]);
     rpc.on('workspace/applyEdit', async (p: lsp.ApplyWorkspaceEditParams) => ({ applied: await this.applyEdit(p.edit) }));
-    for (const m of ['client/registerCapability', 'client/unregisterCapability', 'window/workDoneProgress/create', 'workspace/diagnostic/refresh', 'workspace/semanticTokens/refresh', 'workspace/inlayHint/refresh', 'workspace/codeLens/refresh']) rpc.on(m, () => null);
+    for (const m of ['client/registerCapability', 'client/unregisterCapability', 'window/workDoneProgress/create', 'workspace/diagnostic/refresh', 'workspace/semanticTokens/refresh', 'workspace/codeLens/refresh']) rpc.on(m, () => null);
+    rpc.on('workspace/inlayHint/refresh', () => (this.hintsChanged.fire(), null));
     rpc.on('window/showMessage', (p: lsp.ShowMessageParams) => p.type <= (server.id.startsWith('triskell-') ? 2 : 1) && toast(named(client.root, tr`${server.id} : ${p.message}`), 'error'));
     rpc.on('$/progress', ({ token, value }: { token: lsp.ProgressToken; value?: lsp.WorkDoneProgressBegin | lsp.WorkDoneProgressReport | lsp.WorkDoneProgressEnd }) => {
       if (value?.kind === 'begin') {
@@ -504,6 +506,20 @@ export class LanguageClients {
     return out.filter((l) => loaded.has(l.uri.toString()));
   }
 
+  /** Déclarations du fichier ; absentes sans serveur prêt. */
+  async symbols(model: monaco.editor.ITextModel, token?: monaco.CancellationToken): Promise<monaco.languages.DocumentSymbol[] | undefined> {
+    const r = await this.ask<(lsp.DocumentSymbol | lsp.SymbolInformation)[]>(this.for(model, 'documentSymbolProvider')[0], 'textDocument/documentSymbol', { textDocument: { uri: uriOf(model) } }, token);
+    return r?.map(symbol);
+  }
+
+  /** Les indications dans le code sont à redemander. */
+  private readonly hintsChanged = new monaco.Emitter<void>();
+  /** Pourquoi ce fichier n'aura pas d'indications, le cas échéant. */
+  noHints(model: monaco.editor.ITextModel): string | undefined {
+    if (!BEYOND.has(model.getLanguageId())) return tr`Indisponible pour ce langage`;
+    return this.needsGopls(model) ? tr`Les indications dans le code demandent gopls : ajoutez-le depuis « Outils de langage »` : undefined;
+  }
+
   /** Change avec le texte et les serveurs : les positions données avant ne valent plus. */
   revision = 0;
 
@@ -654,6 +670,22 @@ export class LanguageClients {
       }),
       ...(!BEYOND.has(language) ? [] : [
         L.registerImplementationProvider(language, { provideImplementation: (model, position, token) => this.beyond(model, position, 'implementation', token) }),
+        L.registerInlayHintsProvider(language, {
+          onDidChangeInlayHints: this.hintsChanged.event,
+          provideInlayHints: async (model, range, token) => {
+            const r = await this.ask<lsp.InlayHint[]>(this.for(model, 'inlayHintProvider')[0], 'textDocument/inlayHint', { textDocument: { uri: uriOf(model) }, range: toRange(range) }, token);
+            return {
+              hints: (r ?? []).map((i) => ({
+                label: typeof i.label === 'string' ? i.label : i.label.map((p) => p.value).join(''),
+                position: { lineNumber: i.position.line + 1, column: i.position.character + 1 },
+                kind: i.kind as monaco.languages.InlayHintKind | undefined,
+                paddingLeft: i.paddingLeft,
+                paddingRight: i.paddingRight,
+              })),
+              dispose() {},
+            };
+          },
+        }),
         L.registerTypeDefinitionProvider(language, { provideTypeDefinition: (model, position, token) => this.beyond(model, position, 'typeDefinition', token) }),
       ]),
       L.registerReferenceProvider(language, {
@@ -683,10 +715,7 @@ export class LanguageClients {
         provideDocumentRangeFormattingEdits: (model, range, options, token) => this.formatRange(model, range, options, token),
       }),
       L.registerDocumentSymbolProvider(language, {
-        provideDocumentSymbols: async (model, token) => {
-          const r = await this.ask<(lsp.DocumentSymbol | lsp.SymbolInformation)[]>(this.for(model, 'documentSymbolProvider')[0], 'textDocument/documentSymbol', { textDocument: { uri: uriOf(model) } }, token);
-          return (r ?? []).map(symbol);
-        },
+        provideDocumentSymbols: async (model, token) => (await this.symbols(model, token)) ?? [],
       }),
       L.registerCodeActionProvider(language, {
         provideCodeActions: async (model, range, context, token) => {

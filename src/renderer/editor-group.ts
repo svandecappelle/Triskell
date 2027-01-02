@@ -71,6 +71,8 @@ export class Group {
   private readonly codeHost = h('div', { class: 'editor-host monaco-component' });
   /** Auteur de chaque ligne, à gauche du code et hors de l'éditeur ; rempli par annotations.ts. */
   readonly blame = h('div', { class: 'blame', hidden: true });
+  /** Chemin du fichier et déclarations autour du curseur ; rempli par landmarks.ts. */
+  readonly crumbs = h('nav', { class: 'crumbs', hidden: true, ariaLabel: tr`Chemin dans le code` });
   private readonly diffBar = h('div', { class: 'diff-bar', hidden: true });
   private readonly diffHost = h('div', { class: 'editor-host monaco-component', hidden: true });
   private readonly empty = h('div', { class: 'empty' },
@@ -79,7 +81,7 @@ export class Group {
   private readonly bpDecorations: monaco.editor.IEditorDecorationsCollection;
   private readonly currentLine: monaco.editor.IEditorDecorationsCollection;
 
-  constructor(private readonly area: EditorArea) {
+  constructor(readonly area: EditorArea) {
     const options: monaco.editor.IEditorOptions = {
       automaticLayout: true,
       glyphMargin: true,
@@ -91,13 +93,13 @@ export class Group {
       fixedOverflowWidgets: true,
       dropIntoEditor: { enabled: false },
     };
-    this.editor = monaco.editor.create(this.codeHost, { ...options, model: null });
+    this.editor = monaco.editor.create(this.codeHost, { ...options, inlayHints: { enabled: area.hints ? 'on' : 'off' }, model: null });
     keepQuickFix(this.editor);
     this.panes = new MergePanes(this.editor, h('div', { class: 'code-area' }, this.blame, this.codeHost), options);
     this.diffEditor = monaco.editor.createDiffEditor(this.diffHost, { ...options, readOnly: true, originalEditable: false });
     this.bpDecorations = this.editor.createDecorationsCollection();
     this.currentLine = this.editor.createDecorationsCollection();
-    this.element = h('div', { class: 'editor-group' }, h('div', { class: 'tab-row' }, this.tabBar, this.splitButton), this.diffBar, this.panes.element, this.diffHost, this.preview.element, this.response.element, this.empty);
+    this.element = h('div', { class: 'editor-group' }, h('div', { class: 'tab-row' }, this.tabBar, this.splitButton), this.crumbs, this.diffBar, this.panes.element, this.diffHost, this.preview.element, this.response.element, this.empty);
     this.preview.onWeb = (url) => area.onOpenUrl(url);
     this.preview.onFile = (path, anchor) => void attempt(() => area.followLink(this, path, anchor));
     this.editor.onDidChangeModelLanguage(() => this.renderTools());
@@ -150,6 +152,7 @@ export class Group {
     action('triskell.breakpoint', tr`Ajouter ou retirer un point d’arrêt (F9)`, 1, (line) => area.toggleBreakpoint(line));
     action('triskell.condition', tr`Point d’arrêt : condition, passages, message…`, 2, (line) => area.editBreakpoint(line));
     this.editor.addAction({ id: 'triskell.reveal', label: tr`Afficher dans l’explorateur`, contextMenuGroupId: 'navigation', contextMenuOrder: 10, run: () => area.onReveal() });
+    this.editor.addAction({ id: 'triskell.bookmark', label: tr`Ajouter ou retirer un marque-page (Ctrl+F9)`, contextMenuGroupId: 'navigation', contextMenuOrder: 11, run: (e) => area.bookmarks.toggle(this.path, e.getPosition()!.lineNumber) });
     this.editor.addAction({ id: 'triskell.calls', label: tr`Hiérarchie des appels`, contextMenuGroupId: 'navigation', contextMenuOrder: 5, precondition: 'editorLangId == go || editorLangId == python', run: () => area.onCalls() });
     const generate = (what: 'test' | 'implement', label: string, order: number) =>
       this.editor.addAction({ id: `triskell.go.${what}`, label, contextMenuGroupId: '1_modification', contextMenuOrder: order, precondition: 'editorLangId == go', run: () => area.onGenerate(what) });

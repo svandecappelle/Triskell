@@ -8,6 +8,7 @@ import { type Encoding, isAscii, missing } from '../shared/encoding';
 import type { LineChoice } from '../shared/hunk-lines';
 import type { Edit } from '../shared/search';
 import type { FileData, Session } from '../shared/types';
+import { Bookmarks } from './bookmarks';
 import { api, basename, chosenLanguages, folderOf, isAbsolute, isUntitled, languageOf, onWindows, pathOf, settingsOf, titleOf, untitled, withSlashes, workspace } from './context';
 import { type Doc, editedIn, Group, isMarkdown, isReadOnly, previewKey, responseKey, type Tab } from './editor-group';
 import type { HttpRun } from './http';
@@ -98,6 +99,7 @@ export class EditorArea {
   readonly element = h('main', { class: 'editor-area' });
   readonly breakpoints: Breakpoints = new Map();
   readonly exceptions: ChosenExceptions = new Map();
+  readonly bookmarks = new Bookmarks();
   /** Les boutons au-dessus du code sont à redemander. */
   readonly lenses = new monaco.Emitter<any>();
   stoppedAt?: { path: string; line: number };
@@ -372,6 +374,14 @@ export class EditorArea {
     return groups.find((g) => g.editor.getModel() === model)?.editor ?? groups.find((g) => g.active?.diff?.modified === model)?.diffEditorAt('modified');
   }
 
+  /** Noms des paramètres et types déduits, écrits dans le code. */
+  hints = localStorage.getItem('inlay-hints') === 'on';
+  toggleHints(): void {
+    this.hints = !this.hints;
+    localStorage.setItem('inlay-hints', this.hints ? 'on' : 'off');
+    for (const g of [...this.groups, ...(this.spare ? [this.spare] : [])]) g.editor.updateOptions({ inlayHints: { enabled: this.hints ? 'on' : 'off' } });
+  }
+
   setFontSize(fontSize: number): void {
     this.fontOptions = { fontSize, fontFamily: "'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace" };
     for (const g of [...this.groups, ...(this.spare ? [this.spare] : [])]) g.setFont(this.fontOptions);
@@ -596,6 +606,7 @@ export class EditorArea {
       active: shown(this.groups[0]),
       split: this.isSplit ? { active: shown(this.groups[1]), focused: this.current === this.groups[1], ratio: this.ratio } : undefined,
       breakpoints: [...this.breakpoints].flatMap(([path, list]) => list.map(({ line, condition, hitCondition, logMessage }) => ({ path, line, condition, hitCondition, logMessage }))),
+      bookmarks: this.bookmarks.all(),
       exceptions: Object.fromEntries(this.exceptions),
       languages: Object.fromEntries(chosenLanguages),
     };
@@ -607,6 +618,8 @@ export class EditorArea {
     for (const [path, id] of Object.entries(session.languages ?? {})) chosenLanguages.set(path, id);
     for (const { path, ...breakpoint } of session.breakpoints) this.breakpoints.set(path, [...(this.breakpoints.get(path) ?? []), breakpoint]);
     for (const [language, chosen] of Object.entries(session.exceptions ?? {})) this.exceptions.set(language, chosen);
+    // Avant les fichiers : chacun retrouve ses lignes en s'ouvrant.
+    this.bookmarks.restore(session.bookmarks);
     const [left] = this.groups;
     if (session.split) this.ratio = session.split.ratio;
     for (const { path, side, view, unsaved, folder, preview, encoding } of session.tabs) {
@@ -970,6 +983,7 @@ export class EditorArea {
     this.docs.clear();
     for (const m of monaco.editor.getModels()) m.dispose();
     this.breakpoints.clear();
+    this.bookmarks.clear();
     this.exceptions.clear();
     chosenLanguages.clear();
     this.changed();
@@ -977,6 +991,7 @@ export class EditorArea {
 
   /** Suit un renommage dans l'explorateur, dossiers compris. */
   async renamed(from: string, to: string): Promise<void> {
+    this.bookmarks.renamed(from, to);
     for (const doc of [...this.docs.values()].filter((d) => d.path === from || d.path.startsWith(`${from}/`))) {
       await this.replace(doc, to + doc.path.slice(from.length));
     }
