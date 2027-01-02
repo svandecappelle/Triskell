@@ -51,6 +51,24 @@ test('recherche, parcours et frontière du dossier', async () => {
   expect(files.isInside('/a/b', '/a/b/..c')).toBe(true);
 });
 
+test('langages présents : dépendances écartées, arrêt dès que tous sont vus, limite', async () => {
+  const root = tempDir('triskell-langages-');
+  const add = (name: string) => (mkdirSync(join(root, name, '..'), { recursive: true }), writeFileSync(join(root, name), ''));
+  add('README.md');
+  add('node_modules/x/outil.py');
+  add('.venv/lib/a.pl');
+  expect(await files.languages(root)).toEqual([]);
+  add('src/interne/types.pyi');
+  expect(await files.languages(root)).toEqual(['python']);
+  add('src/main.go');
+  add('t/base.t');
+  expect((await files.languages(root)).sort()).toEqual(['go', 'perl', 'python']);
+  // Le plus proche de la racine d'abord.
+  add('zero.pm');
+  expect(await files.languages(root, 1)).toEqual(['perl']);
+  expect(await files.languages(join(root, 'absent'))).toEqual([]);
+});
+
 test('surveillance : modification signalée, dossiers ignorés passés sous silence', async () => {
   const root = project();
   mkdirSync(join(root, '__pycache__'));

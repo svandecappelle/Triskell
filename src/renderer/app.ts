@@ -224,8 +224,20 @@ lsp.onState = (states) => {
   serversReady = now;
   const icons = { ready: 'pass', starting: 'loading', busy: 'loading', stopped: 'error' };
   const words = { ready: tr`prêt`, starting: tr`démarrage…`, busy: tr`en cours…`, stopped: tr`arrêté` };
-  status.servers.replaceChildren(...states.map((s) => h('span', { class: `server ${s.state}`, title: tr`${s.id} : ${words[s.state]}${s.detail ? ` (${s.detail})` : ''}` }, icon(icons[s.state], icons[s.state] === 'loading' ? 'codicon-modifier-spin' : ''), s.id)));
+  status.servers.replaceChildren(...states.map((s) => h('button', { class: `server ${s.state}`, title: `${tr`${s.id} : ${words[s.state]}${s.detail ? ` (${s.detail})` : ''}`}\n${tr`Cliquer pour le redémarrer`}`, onclick: () => void attempt(() => pickServer(s.id)) }, icon(icons[s.state], icons[s.state] === 'loading' ? 'codicon-modifier-spin' : ''), s.id)));
 };
+/** Redémarre un serveur du projet affiché, ou en lance un qui attendait un fichier de son langage. */
+async function pickServer(selected?: string): Promise<void> {
+  const { root, trusted } = activeFolder() ?? {};
+  if (!root || !trusted) return toast(tr`Ce dossier n’est pas approuvé`);
+  const all = lsp.available(root).then((servers) => [
+    ...servers.map((s) => ({ label: s.running ? tr`Redémarrer ${s.id}` : tr`Démarrer ${s.id}`, detail: languageName(s.language), value: s.id, icon: s.running ? 'debug-restart' : 'play' })),
+    { label: tr`Tout redémarrer`, value: '', icon: 'refresh' },
+  ]);
+  const id = await pick(tr`Serveur de langage à redémarrer ou à démarrer`, all, { selected });
+  if (id === null) return;
+  await (id ? lsp.relaunch(root, id) : lsp.restart());
+}
 sqlFiles.onRun = (sql) => {
   panel.show('database');
   void attempt(() => panel.database.runText(sql));
@@ -560,6 +572,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'test.coverage': { label: tr`Lancer tous les tests avec la couverture`, run: () => (showView('tests'), tests.runAll(true)) },
   'test.hideCoverage': { label: tr`Masquer la couverture`, run: () => tests.showCoverage() },
   'terminal.new': { label: tr`Nouveau terminal`, keys: 'ctrl+shift+t', run: () => panel.newTerminal() },
+  'lsp.pick': { label: tr`Redémarrer ou démarrer un serveur de langage…`, run: () => pickServer() },
   'lsp.restart': { label: tr`Redémarrer les serveurs de langage`, run: () => lsp.restart() },
   'settings.user': { label: tr`Réglages globaux (tous les projets)`, keys: 'ctrl+,', run: async () => editors.open(await api.settingsFile('user')) },
   'settings.workspace': { label: tr`Réglages du projet`, run: async () => editors.open(await api.settingsFile('workspace', activeFolder().root)) },

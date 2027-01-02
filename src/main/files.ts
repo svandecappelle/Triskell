@@ -4,7 +4,8 @@ import type { Encoding } from '../shared/encoding';
 import { type EditorConfig, type FileStyle, parseEditorConfig, styleFrom } from '../shared/editorconfig';
 import { imageType } from '../shared/markdown';
 import { PYTEST_CONFIGS, PYTEST_FILES, pytestFiles } from '../shared/pytest';
-import type { Entry, FileData } from '../shared/types';
+import { languageOf } from '../shared/language';
+import type { Entry, FileData, Language } from '../shared/types';
 import { decode, encode } from './encoding';
 import { dirname, join, matchesGlob, relative, isAbsolute } from './paths';
 import { tr } from '../shared/i18n';
@@ -118,6 +119,29 @@ export async function allFiles(root: string, limit = 50_000): Promise<string[]> 
     if (out.length >= limit) break;
   }
   return out;
+}
+
+/**
+ * Langages des fichiers du dossier, dépendances écartées. Par niveaux, le plus proche de la racine d'abord :
+ * on s'arrête dès que tous sont vus, ou après `limit` fichiers.
+ */
+export async function languages(root: string, limit = 50_000): Promise<Language[]> {
+  const found = new Set<Language>();
+  const todo = [root];
+  let seen = 0;
+  for (const dir of todo) {
+    for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (e.isDirectory()) {
+        if (!IGNORED.has(e.name)) todo.push(join(dir, e.name));
+        continue;
+      }
+      seen++;
+      const language = languageOf(e.name);
+      if (language) found.add(language);
+    }
+    if (found.size === 3 || seen >= limit) break;
+  }
+  return [...found];
 }
 
 export const MAX_HITS = 5000;

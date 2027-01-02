@@ -186,11 +186,31 @@ export class LanguageClients {
 
   /** Relance tout : le projet principal aussitôt, les autres pour les langages de leurs fichiers ouverts. */
   async restart(): Promise<void> {
+    const before = this.projects.get(workspace.root)?.started ?? [];
     this.stop();
     this.running = true;
     const models = monaco.editor.getModels();
     for (const m of models) this.modelOpened(m);
-    if (workspace.trusted) await Promise.all([...LANGUAGES].map((l) => this.wake(workspace.root, l)));
+    if (!workspace.trusted) return;
+    // Les autres langages attendent qu'on ouvre un de leurs fichiers : un serveur inutile prend de la mémoire pour rien.
+    const { root } = workspace;
+    const present = await api.lspLanguages(root).catch(() => [...LANGUAGES]);
+    await Promise.all([...new Set([...present, ...before])].map((l) => this.wake(root, l)));
+  }
+
+  /** Serveurs que ce projet peut avoir, lancés ou non : `running` absent pour ceux qui attendent un fichier de leur langage. */
+  async available(root: string): Promise<{ id: string; language: string; running?: boolean }[]> {
+    return (await api.lspServers(root)).map(({ id, language }) => ({ id, language, running: this.clients.find((c) => c.root === root && c.server.id === id && !c.stopped) && true }));
+  }
+
+  /** Relance un seul serveur, sans toucher aux autres ; s'il attendait encore, le lance avec ceux de son langage. */
+  async relaunch(root: string, id: string): Promise<void> {
+    const server = (await api.lspServers(root)).find((s) => s.id === id);
+    if (!server) return;
+    if (!this.projects.get(root)?.started.has(server.language)) return this.wake(root, server.language);
+    this.crashes.delete(`${root}\0${id}`);
+    this.drop(this.clients.filter((c) => c.root === root && c.server.id === id));
+    await this.start(server, root);
   }
 
   private drop(clients: Client[]): void {

@@ -73,6 +73,9 @@ Sans réglage, `.venv` ou `venv` à la racine du projet est utilisé pour Python
 
 ### Serveurs de langage
 
+À l'ouverture d'un projet, seuls démarrent les serveurs des langages dont il contient des fichiers. Les autres attendent qu'on ouvre un de leurs fichiers.
+Pour en redémarrer un, cliquez sur son nom dans la barre d'état. La commande **Redémarrer ou démarrer un serveur de langage…** (Ctrl+Maj+P) montre aussi ceux qui attendent, et **Tout redémarrer**.
+
 `lsp` a une partie par serveur. Par défaut :
 
 ```json
