@@ -38,6 +38,7 @@ export const BUILTIN: Record<string, Theme> = {
   nord: theme('Nord', 'dark', '2e3440 2b303b 272c36 434c5e e5e9f0 a7b1c4 88c0d0 1f2a33 3b4252 465a70 e58c95 ebcb8b a3be8c', '8f9bb3 81a1c1 a3be8c b48ead 8fbcbb d8dee9 81a1c1'),
   monokai: theme('Monokai', 'dark', '272822 1f201b 1b1c18 45463c f8f8f2 b0ae9c a6e22e 1a2305 36372e 4c4d40 ff6d95 e6db74 a6e22e', '9a957d ff5c93 e6db74 ae81ff 66d9ef f8f8f2 ff5c93'),
   gruvbox: theme('Gruvbox', 'dark', '282828 222222 1d2021 45403c ebdbb2 b5a797 fabd2f 2a2104 353230 504536 fb6a57 fabd2f b8bb26', '9f9283 fb4934 b8bb26 d3869b fabd2f 83a598 fe8019'),
+  'black-blue': theme('Black & Blue', 'dark', '111434 181b40 0b0d28 363a68 e6eaf8 a0a9d0 57dcfb 040720 23274f 24407c ff85b3 f0c49c 7fe3bd', '8792c4 5cb8ff efc4b5 ef93cf 57edfb cfd8ff a4cdf0'),
   'solarized-dark': theme(tr`Solarized sombre`, 'dark', '002b36 05313d 00252f 17505e c3cfcf 8ea3a6 2aa198 00171c 0b3d4a 11505c f0716e d3a21a a3b81b', '7f9599 a3b81b 2aa198 e07bb0 d3a21a 4aa3df 93a1a1'),
   'solarized-light': theme(tr`Solarized clair`, 'light', 'fdf6e3 f3ecd9 f7f0dd dcd3b8 3f5259 5d6c70 1a6f9e ffffff e9e1cb d3dfd9 c22b28 8b6700 5d6e00', '6d7a7a 5d6e00 1f7a73 b0307a 8b6700 1a6f9e 4c5f66'),
   'github-light': theme(tr`GitHub clair`, 'light', 'ffffff f6f8fa f6f8fa d1d9e0 1f2328 59636e 0969da ffffff e9edf1 cfe4ff c21c27 8a5b00 1a7f37', '59636e cf222e 0a3069 0550ae 953800 1f2328 0550ae'),
