@@ -2,28 +2,31 @@ import { expect, test } from 'vitest';
 // @ts-expect-error script de construction sans types
 import { loadSeti } from '../scripts/seti.mjs';
 import { fileIcon } from '../src/shared/file-icons';
-import { BUILTIN, luminance, resolveTheme } from '../src/shared/themes';
+import { BUILTIN, customFrom, hardToRead, luminance, resolveTheme } from '../src/shared/themes';
 
-const contrast = (a: string, b: string) => {
-  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
-  return (x + 0.05) / (y + 0.05);
-};
+test.for(Object.entries(BUILTIN))('thème %s : textes lisibles', ([, theme]) => {
+  expect(hardToRead(theme).map((l) => `${l.key}/${l.on} ${l.ratio.toFixed(2)} < ${l.min}`)).toEqual([]);
+  expect(theme.base).toBe(luminance(theme.colors.bg) > 0.35 ? 'light' : 'dark');
+});
 
-test.for(Object.entries(BUILTIN))('thème %s : textes lisibles', ([, { base, colors: c, syntax }]) => {
-  const low: string[] = [];
-  const check = (what: string, a: string, b: string, min: number) => {
-    const r = contrast(a, b);
-    if (!(r >= min)) low.push(`${what} ${r.toFixed(2)} < ${min}`);
-  };
-  for (const on of ['bg', 'side', 'panel', 'selection', 'hover'] as const) check(`text/${on}`, c.text, c[on], 4.5);
-  for (const on of ['bg', 'side', 'panel'] as const) {
-    check(`muted/${on}`, c.muted, c[on], 4.5);
-    for (const k of ['accent', 'error', 'warning', 'ok'] as const) check(`${k}/${on}`, c[k], c[on], 4);
-  }
-  check('accentText', c.accentText, c.accent, 4.5);
-  for (const [k, v] of Object.entries(syntax)) check(`syntax.${k}`, v, c.bg, 4);
-  expect(low).toEqual([]);
-  expect(base).toBe(luminance(c.bg) > 0.35 ? 'light' : 'dark');
+test('couleur peu lisible : nommée, avec le fond en cause', () => {
+  const { nord } = BUILTIN;
+  const on = (colors: object, syntax = {}) => hardToRead({ ...nord, colors: { ...nord.colors, ...colors }, syntax: { ...nord.syntax, ...syntax } }).map((l) => `${l.key}/${l.on}`);
+  expect(on({ muted: nord.colors.bg })).toEqual(['muted/bg', 'muted/side', 'muted/panel']);
+  expect(on({}, { comment: nord.colors.bg })).toEqual(['comment/bg']);
+});
+
+test('thème écrit dans les réglages : toutes ses couleurs, ou ses seules différences s’il en prolonge un autre', () => {
+  const { colors, syntax } = BUILTIN.nord;
+  const red = { ...colors, accent: '#ff0000' };
+  expect(customFrom('neuf', 'Neuf', red, syntax)).toEqual({ label: 'Neuf', colors: red, syntax });
+  const custom = { enfant: { extends: 'nord', colors: { bg: colors.bg } }, nord: { colors: { text: '#ffffff' } } };
+  // « bg » était écrit : il le reste, même égal à celui du parent.
+  expect(customFrom('enfant', 'Enfant', { ...red, text: '#ffffff' }, syntax, custom)).toEqual({ label: 'Enfant', extends: 'nord', colors: { bg: colors.bg, accent: '#ff0000' }, syntax: {} });
+  // Thème intégré retouché : il garde son nom et continue de suivre l'original.
+  const retouche = customFrom('nord', 'Nord', red, syntax, custom);
+  expect(retouche).toEqual({ label: 'Nord', colors: { text: colors.text, accent: '#ff0000' }, syntax: {} });
+  expect(resolveTheme('nord', { nord: retouche }).theme.colors).toEqual(red);
 });
 
 test('thèmes personnalisés : héritage, retouche d’un thème intégré, valeurs fautives', () => {

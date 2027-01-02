@@ -31,11 +31,12 @@ import { type Keymap, keymapOf, KEYMAPS } from '../shared/keymap';
 import { BUILTIN, SECRET_THEME } from '../shared/themes';
 import { remoteUri } from '../shared/remote';
 import type { Folder, RecentTarget, Settings, Task } from '../shared/types';
-import { applyTheme as setTheme, currentTheme, onSystemTheme } from './theme';
+import { applyTheme as setTheme, onSystemTheme } from './theme';
+import { ThemeEditor } from './theme-editor';
 import { ToolsView } from './tools';
 import { Updates } from './updates';
 import { Zoom } from './zoom';
-import { ask, attempt, cleanError, h, icon, pick, resizable, toast } from './ui';
+import { attempt, cleanError, h, icon, pick, resizable, toast } from './ui';
 import { locale, tr } from '../shared/i18n';
 
 document.documentElement.lang = locale();
@@ -56,6 +57,7 @@ const tools = new ToolsView();
 const panel = new Panel(new CallsView(lsp, (uri) => editors.ensureModel(uri)));
 const session = new SessionKeeper(editors);
 const remote = new RemoteAccess();
+const themeEditor = new ThemeEditor();
 const keymaps = new Keymaps(editors, (id) => runCommand(id));
 
 // ---- disposition ----
@@ -97,7 +99,7 @@ const welcome = h('div', { class: 'welcome' });
 const sideHandle = h('div', { class: 'handle vertical', role: 'separator' });
 const panelHandle = h('div', { class: 'handle horizontal', role: 'separator' });
 const center = h('div', { class: 'center' }, editors.element, panelHandle, panel.element);
-const workbench = h('div', { class: 'workbench', hidden: true }, activity, sidebar, sideHandle, center);
+const workbench = h('div', { class: 'workbench', hidden: true }, activity, sidebar, sideHandle, center, themeEditor.element);
 document.getElementById('app')!.append(remote.banner, welcome, workbench, h('footer', { class: 'status' }, ...Object.values(status)));
 
 function showView(id: ViewId): void {
@@ -135,6 +137,12 @@ function applyTheme(id?: string): void {
   rain.set(matrixShown() && workspace.settings.matrixRain);
 }
 onSystemTheme(() => applyTheme());
+themeEditor.onPreview = () => applyTheme();
+themeEditor.onClosed = () => editors.editor.focus();
+themeEditor.onSaved = async (id) => {
+  await loadSettings();
+  if (workspace.settings.theme !== id) toast(tr`Les réglages de ce projet imposent un autre thème.`);
+};
 applyTheme();
 
 async function loadSettings(): Promise<void> {
@@ -532,7 +540,7 @@ const commands: Record<string, { label: string; keys?: string; hidden?: () => bo
   'theme.pick': { label: tr`Choisir un thème de couleurs…`, run: pickTheme },
   'keymap.pick': { label: tr`Raccourcis clavier : par défaut, Neovim ou Emacs…`, run: pickKeymap },
   'language.pick': { label: tr`Langue de l’interface (language)…`, run: pickInterfaceLanguage },
-  'theme.create': { label: tr`Personnaliser le thème de couleurs…`, run: createTheme },
+  'theme.create': { label: tr`Personnaliser le thème de couleurs…`, run: () => themeEditor.open() },
   matrix: { label: '', hidden: () => true, run: () => wakeUp(() => chooseTheme(SECRET_THEME)) },
   'matrix.rain': { label: tr`Pluie de code derrière l’éditeur : activer ou couper`, hidden: () => !matrixShown(), run: toggleRain },
   'update.check': { label: tr`Rechercher une mise à jour de Triskell…`, run: () => updates.check() },
@@ -571,6 +579,7 @@ function openSearch(replace: boolean): void {
 }
 
 async function pickTheme(): Promise<void> {
+  if (themeEditor.editing) return toast(tr`Enregistrez ou fermez d’abord le thème en cours de modification.`);
   const own = workspace.settings.themes;
   const id = await pick(tr`Thème de couleurs (flèches pour l’aperçu)`, [
     { value: 'auto', label: tr`Automatique`, detail: tr`clair ou sombre, comme le système` },
@@ -619,19 +628,6 @@ async function pickInterfaceLanguage(): Promise<void> {
   languageOffered = false;
   await api.chooseLanguage(id as Settings['language']);
   await loadSettings();
-}
-
-/** Copie toutes les couleurs du thème affiché dans les réglages, prêtes à être modifiées. */
-async function createTheme(): Promise<void> {
-  const label = (await ask(tr`Nom du nouveau thème`))?.trim();
-  if (!label) return;
-  const id = label.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'theme';
-  if (Object.hasOwn(BUILTIN, id) || id === 'auto') return toast(tr`« ${label} » est le nom d’un thème intégré`, 'error');
-  const { colors, syntax } = currentTheme().theme;
-  await api.createTheme(id, { label, colors, syntax });
-  await loadSettings();
-  await editors.open(await api.settingsFile('user'));
-  toast(tr`Modifiez les couleurs puis enregistrez : le thème s’applique aussitôt.`);
 }
 
 async function goToFile(): Promise<void> {

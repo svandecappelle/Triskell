@@ -7,9 +7,19 @@ import { toast } from './ui';
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
 export const onSystemTheme = (run: () => void) => systemDark.addEventListener('change', run);
 
-/** Sans argument, le thème des réglages ; avec, un aperçu. */
-export function currentTheme(id = workspace.settings.theme ?? 'auto'): { theme: Theme; problems: string[] } {
+/** Thème en cours de modification, affiché à la place de celui des réglages. */
+let edited: Theme | undefined;
+export const previewTheme = (theme?: Theme) => void (edited = theme);
+
+/** Sans argument, le thème en cours de modification ou celui des réglages ; avec, un aperçu. */
+export function currentTheme(chosen?: string): { theme: Theme; problems: string[] } {
+  if (!chosen && edited) return { theme: edited, problems: [] };
+  const id = chosen ?? workspace.settings.theme ?? 'auto';
   return resolveTheme(id === 'auto' ? (systemDark.matches ? 'dark' : 'light') : id, workspace.settings.themes);
+}
+
+export function setColors(element: HTMLElement, { colors }: Theme): void {
+  for (const k of COLOR_KEYS) element.style.setProperty(`--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`, colors[k]);
 }
 
 let reported = '';
@@ -20,8 +30,8 @@ export function applyTheme(id?: string): void {
   reported = text;
   const root = document.documentElement;
   root.dataset.theme = theme.base;
-  root.classList.toggle('matrix', (id ?? workspace.settings.theme) === SECRET_THEME);
-  for (const k of COLOR_KEYS) root.style.setProperty(`--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`, theme.colors[k]);
+  root.classList.toggle('matrix', (id ?? (edited ? undefined : workspace.settings.theme)) === SECRET_THEME);
+  setColors(root, theme);
   monaco.editor.defineTheme('triskell', monacoTheme(theme));
   monaco.editor.setTheme('triskell');
 }

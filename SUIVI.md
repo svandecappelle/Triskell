@@ -43,6 +43,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [ ] **49. Docker Compose** : services du projet, même pas encore créés ; tout lancer, arrêter ou reconstruire. Arrêter ferait un `stop`, jamais un `down`, qui supprime les conteneurs. *À trancher.*
 - [ ] **50. État des conteneurs** : santé, mémoire et processeur, raison d'un arrêt (code de sortie, manque de mémoire). *À trancher, avec le 49.*
 - [ ] **51. Fichiers d'un conteneur** : les parcourir, en lecture seule. *À trancher.*
+- [x] **56. Éditeur de thème** : créer, modifier, dupliquer et supprimer ses thèmes à l'écran, avec aperçu immédiat et couleurs peu lisibles signalées.
 
 ## Par langage
 
