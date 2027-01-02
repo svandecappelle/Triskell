@@ -1,6 +1,6 @@
 # Suivi de Triskell
 
-Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les nouvelles idées à la fin de leur partie.
+Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les nouvelles idées à la fin de leur partie. *À trancher* : idée notée, pas encore décidée.
 
 ## Au quotidien
 
@@ -29,7 +29,7 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
   - [ ] plus tard, si besoin : environnements (dev, recette) à choisir dans une liste ; `xpath` dans les `.hurl`
 - [x] **22. Charge de Triskell** : processeur et mémoire, sur le poste et sur le serveur SSH, en barres ou sur quinze minutes.
 - [ ] **23. Historique local des fichiers** : retrouver une version enregistrée plus tôt, même sans commit.
-- [ ] **24. Lecteur de journaux** : suivre un fichier, local ou distant, avec filtre par niveau et JSON mis en forme.
+- [ ] **24. Lecteur de journaux** : suivre un fichier, local ou distant, avec filtre par niveau et JSON mis en forme ; servirait aussi aux journaux des conteneurs.
 - [ ] **25. Extraits de code** : personnels, ou partagés dans le projet.
 - [x] **36. Aperçu Markdown** : fichier mis en forme à côté du texte, suivi pendant la frappe.
 - [x] **38. Fichiers Latin-1 et Windows-1252** : ouverts et enregistrés dans leur encodage, y compris pour la recherche, Git et le renommage Perl.
@@ -40,6 +40,9 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 - [x] **43. Mettre en forme la sélection seulement**, pour ne pas reformater un vieux fichier en entier.
   - [ ] essai avec un vrai perltidy
 - [ ] **45. Vue SQL : SQLite et MySQL**, en plus de PostgreSQL.
+- [ ] **49. Docker Compose** : services du projet, même pas encore créés ; tout lancer, arrêter ou reconstruire. Arrêter ferait un `stop`, jamais un `down`, qui supprime les conteneurs. *À trancher.*
+- [ ] **50. État des conteneurs** : santé, mémoire et processeur, raison d'un arrêt (code de sortie, manque de mémoire). *À trancher, avec le 49.*
+- [ ] **51. Fichiers d'un conteneur** : les parcourir, en lecture seule. *À trancher.*
 
 ## Par langage
 
@@ -58,13 +61,18 @@ Idées et travaux à venir. Cocher en terminant, avec le commit ; ajouter les no
 ## Git et équipe
 
 - [x] **7. Conflits en trois volets** : votre version, l'autre et le résultat côte à côte.
-- [ ] **8. Pull requests** : lister, relire et commenter. *Il faut choisir le service (GitHub, GitLab…) et un accès pour tester.*
+- [ ] **8. Pull requests** : lister, relire, commenter et voir la CI. *Il faut choisir le service (GitHub, GitLab…) et un accès pour tester.*
 - [x] **33. Git : débloquer au lieu d'afficher une erreur** : remiser le temps de changer de branche ou de récupérer, récupérer puis envoyer après un envoi refusé, double-clic pour changer de branche.
 - [x] **29. Git : préparer un commit plus vite** : sélection de plusieurs fichiers, indexer quelques lignes d'un bloc, modifier dans la comparaison, passer au fichier modifié suivant.
 - [x] **30. Git : vue plus lisible** : bouton « Synchroniser ↓2 ↑3 », fichiers en arbre ou en liste avec le nombre de lignes, actions toujours visibles sur la ligne choisie.
 - [x] **31. Git : s'y retrouver dans l'historique** : recherche par message, auteur ou identifiant ; comparer deux commits ou deux branches.
 - [x] **34. État Git dans l'explorateur** : lettre et couleur des fichiers modifiés, point sur les dossiers qui en contiennent, éléments ignorés en gris.
 - [ ] **32. Git : se rattraper** : annuler la dernière action, réorganiser les commits non envoyés. *Délicat : réécrit l'historique.*
+  - [ ] retrouver un commit ou une branche perdus (`reflog`), sans rien réécrire : peut se faire en premier. *À trancher.*
+- [ ] **52. Git : étiquettes (tags)** : créer, envoyer, comparer deux versions. *À trancher.*
+- [ ] **53. Git : remiser seulement les fichiers choisis**. *À trancher.*
+- [ ] **54. Git : plusieurs branches ouvertes à la fois** (`worktree`), pour relire une branche sans toucher au travail en cours. *À trancher.*
+- [ ] **55. Git : historique d'une fonction ou des lignes choisies**. *À trancher.*
 
 ## Avant de diffuser à l'équipe
 
